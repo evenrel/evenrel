@@ -432,6 +432,16 @@ type OauthAuthorizationRequest struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type OidcActiveLoginSession struct {
+	SessionID       string             `json:"session_id"`
+	UserID          string             `json:"user_id"`
+	Email           string             `json:"email"`
+	EmailVerifiedAt pgtype.Timestamptz `json:"email_verified_at"`
+	DisplayName     string             `json:"display_name"`
+	AvatarUrl       string             `json:"avatar_url"`
+	ExpiresAt       interface{}        `json:"expires_at"`
+}
+
 type OidcLoginCode struct {
 	ID                    string             `json:"id"`
 	CodeHash              []byte             `json:"code_hash"`
@@ -463,6 +473,12 @@ type OidcLoginRequest struct {
 	CreatedAt             pgtype.Timestamptz `json:"created_at"`
 	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
 	ConsumedAt            pgtype.Timestamptz `json:"consumed_at"`
+}
+
+type OidcUserinfoToken struct {
+	CodeID    string             `json:"code_id"`
+	TokenHash []byte             `json:"token_hash"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 }
 
 type Operator struct {
