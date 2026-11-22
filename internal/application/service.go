@@ -236,14 +236,15 @@ func isLoopbackHost(host string) bool {
 }
 
 type OAuthClient struct {
-	ID               string
-	SpaceID          string
-	Name             string
-	ClientID         string
-	RedirectURIs     []string
-	AllowedScopes    []string
-	ClientSecretHash []byte
-	HumanOIDCEnabled bool
+	ID                  string
+	SpaceID             string
+	Name                string
+	ClientID            string
+	RedirectURIs        []string
+	AllowedScopes       []string
+	ClientSecretHash    []byte
+	HumanOIDCEnabled    bool
+	HumanOIDCGeneration int64
 }
 
 type AuthorizationCode struct {
@@ -458,7 +459,7 @@ func (s *Service) OAuthClient(ctx context.Context, clientID string) (OAuthClient
 	if err := json.Unmarshal(row.AllowedScopes, &allowedScopes); err != nil {
 		return OAuthClient{}, apierr.New("temporarily_unavailable", "client metadata is invalid")
 	}
-	return OAuthClient{ID: row.ID, SpaceID: row.SpaceID, Name: row.Name, ClientID: row.ClientID, RedirectURIs: redirectURIs, AllowedScopes: allowedScopes, ClientSecretHash: row.ClientSecretHash, HumanOIDCEnabled: row.HumanOidcEnabled}, nil
+	return OAuthClient{ID: row.ID, SpaceID: row.SpaceID, Name: row.Name, ClientID: row.ClientID, RedirectURIs: redirectURIs, AllowedScopes: allowedScopes, ClientSecretHash: row.ClientSecretHash, HumanOIDCEnabled: row.HumanOidcEnabled, HumanOIDCGeneration: row.HumanOidcGeneration}, nil
 }
 
 func (s *Service) OAuthClientInstalled(ctx context.Context, applicationID, spaceID string) (bool, error) {
@@ -498,7 +499,7 @@ func (s *Service) OAuthClientByIDTx(ctx context.Context, q *db.Queries, id strin
 	if json.Unmarshal(row.RedirectUris, &redirects) != nil || json.Unmarshal(row.AllowedScopes, &scopes) != nil {
 		return OAuthClient{}, apierr.New("temporarily_unavailable", "client metadata is invalid")
 	}
-	return OAuthClient{ID: row.ID, SpaceID: row.SpaceID, Name: row.Name, ClientID: row.ClientID, RedirectURIs: redirects, AllowedScopes: scopes, ClientSecretHash: row.ClientSecretHash, HumanOIDCEnabled: row.HumanOidcEnabled}, nil
+	return OAuthClient{ID: row.ID, SpaceID: row.SpaceID, Name: row.Name, ClientID: row.ClientID, RedirectURIs: redirects, AllowedScopes: scopes, ClientSecretHash: row.ClientSecretHash, HumanOIDCEnabled: row.HumanOidcEnabled, HumanOIDCGeneration: row.HumanOidcGeneration}, nil
 }
 
 // AuthenticateOAuthClient resolves a registered OAuth client and verifies its

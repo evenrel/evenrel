@@ -1,0 +1,279 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/plystra/auth/internal/application"
+	"github.com/plystra/auth/internal/security"
+	"github.com/plystra/auth/internal/store"
+	"github.com/plystra/auth/internal/testdb"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"golang.org/x/oauth2"
+)
+
+// httptest's TLS client routes this certificate-valid hostname to its listener.
+const rpTestIssuer = "https://auth.example.com"
+
+// Run the actual serve binary in its own network namespace. The CLI's health
+// listener and the three interaction planes can then coexist with other tests
+// or local deployments. The issuer terminates TLS in front of the principal plane.
+func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmacKey string) *httptest.Server {
+	t.Helper()
+	ctx := t.Context()
+	binary := filepath.Join(t.TempDir(), "plystra-auth")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", binary, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build Auth server: %v\n%s", err, out)
+	}
+	dbURL := func(raw string) string {
+		t.Helper()
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal("invalid database fixture URL")
+		}
+		u.Host = dbAddress
+		return u.String()
+	}
+	mux := http.NewServeMux()
+	issuer := httptest.NewTLSServer(mux)
+	t.Cleanup(issuer.Close)
+	key := func() string {
+		var raw [32]byte
+		_, _ = rand.Read(raw[:])
+		return base64.StdEncoding.EncodeToString(raw[:])
+	}
+	process, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image: "alpine:3.22", ImagePlatform: "linux/" + runtime.GOARCH, Cmd: []string{"/usr/local/bin/plystra-auth", "serve"},
+			Files: []testcontainers.ContainerFile{{HostFilePath: binary, ContainerFilePath: "/usr/local/bin/plystra-auth", FileMode: 0555}},
+			Env: map[string]string{
+				"PLYSTRA_AUTH_DATABASE_URL": dbURL(database.AppURL), "PLYSTRA_AUTH_MIGRATION_DATABASE_URL": dbURL(database.OwnerURL),
+				"PLYSTRA_AUTH_ISSUER": rpTestIssuer, "PLYSTRA_AUTH_SESSION_HMAC_KEYS": hmacKey,
+				"PLYSTRA_AUTH_DATA_KEY": key(), "PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": key(),
+			},
+			ExposedPorts: []string{"8080/tcp"},
+			WaitingFor:   wait.ForHTTP("/.well-known/openid-configuration").WithPort("8080/tcp"),
+		}, Started: true,
+	})
+	if process != nil {
+		t.Cleanup(func() { _ = process.Terminate(context.Background()) })
+	}
+	if err != nil {
+		t.Fatalf("start Auth process: %v", err)
+	}
+	backend, err := process.PortEndpoint(ctx, "8080/tcp", "http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := url.Parse(backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.Handle("/", httputil.NewSingleHostReverseProxy(target))
+	return issuer
+}
+
+func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
+	ctx := t.Context()
+	harness, err := testdb.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = harness.Close(context.Background()) })
+	database, err := harness.Clone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close(context.Background()) })
+	st, err := store.Open(ctx, database.AppURL)
+	if err != nil {
+		t.Fatal("open Auth fixture database")
+	}
+	t.Cleanup(st.Close)
+
+	const subject, email, clientID = "usr_oidc_process", "relying-party@example.test", "app_oidc_process"
+	password, clientSecret, hmacKey := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+	passwordHash, err := security.DefaultPasswordHasher().Hash(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO users (id,email,email_normalized,password_hash,email_verified_at,status,display_name)
+        VALUES ($1,$2,$2,$3,now(),'active','RP test account')`, subject, email, passwordHash); err != nil {
+		t.Fatal(err)
+	}
+	var host string
+	var port int
+	if err := st.Pool.QueryRow(ctx, `SELECT host(inet_server_addr()), inet_server_port()`).Scan(&host, &port); err != nil {
+		t.Fatal(err)
+	}
+	issuer := startOIDCTestIssuer(t, database, net.JoinHostPort(host, strconv.Itoa(port)), hmacKey)
+	client := issuer.Client()
+	ctx = oidc.ClientContext(ctx, client)
+	provider, err := oidc.NewProvider(ctx, rpTestIssuer)
+	if err != nil {
+		t.Fatal("independent RP could not discover issuer", err)
+	}
+	endpoint := provider.Endpoint()
+	endpoint.AuthStyle = oauth2.AuthStyleInHeader
+	rp := httptest.NewUnstartedServer(nil)
+	redirectURI := "http://" + rp.Listener.Addr().String() + "/callback"
+	redirects, err := json.Marshal([]string{redirectURI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO applications (id,space_id,name,client_id,redirect_uris,client_secret_hash,human_oidc_enabled)
+       SELECT $1,id,'Relying party',$1,$2,$3,true FROM spaces WHERE slug='default'`, clientID, redirects, application.HMACClientSecretHash([]byte(hmacKey), clientSecret)); err != nil {
+		t.Fatal(err)
+	}
+	state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+	config := oauth2.Config{ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID, "email"}, Endpoint: endpoint}
+	authorize := config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+	result := make(chan *oauth2.Token, 1)
+	rp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/callback" || r.URL.Query().Get("state") != state || r.URL.Query().Get("code") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		tokens, err := config.Exchange(oidc.ClientContext(r.Context(), client), r.URL.Query().Get("code"), oauth2.VerifierOption(verifier))
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		select {
+		case result <- tokens:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusConflict)
+		}
+	})
+	rp.Start()
+	t.Cleanup(rp.Close)
+
+	request := func(method, path, bearer string, input any, out any) int {
+		t.Helper()
+		var body io.Reader
+		if input != nil {
+			b, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = bytes.NewReader(b)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, path, body)
+		if err != nil {
+			t.Fatal("could not construct RP request")
+		}
+		if input != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal("RP request could not complete")
+		}
+		defer func() { _ = res.Body.Close() }()
+		if out != nil {
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("%s %s returned %d", method, req.URL.Path, res.StatusCode)
+			}
+			if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+				t.Fatalf("invalid %s response", req.URL.Path)
+			}
+		}
+		return res.StatusCode
+	}
+	var pending struct {
+		Handle string   `json:"request_id"`
+		Scopes []string `json:"scopes"`
+	}
+	request(http.MethodGet, authorize, "", nil, &pending)
+	if pending.Handle == "" || !slices.Equal(pending.Scopes, config.Scopes) {
+		t.Fatal("unexpected disclosure request")
+	}
+	var attempt struct {
+		Data struct {
+			ID   string `json:"attempt_id"`
+			Next string `json:"next_step"`
+		} `json:"data"`
+	}
+	request(http.MethodPost, rpTestIssuer+"/v1/auth/sign-in", "", map[string]string{"email": email}, &attempt)
+	if attempt.Data.Next != "password" || attempt.Data.ID == "" {
+		t.Fatal("issuer did not start password authentication")
+	}
+	var signedIn struct {
+		Data struct {
+			Tokens struct {
+				Access string `json:"access_token"`
+			} `json:"tokens"`
+		} `json:"data"`
+	}
+	request(http.MethodPost, rpTestIssuer+"/v1/auth/sign-in/"+attempt.Data.ID, "", map[string]string{"password": password}, &signedIn)
+	var consent struct {
+		Redirect string `json:"redirect_to"`
+	}
+	request(http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access, map[string]string{"request_id": pending.Handle, "decision": "approve"}, &consent)
+	callback, err := url.Parse(consent.Redirect)
+	registered, parseErr := url.Parse(redirectURI)
+	if err != nil || parseErr != nil || callback.Scheme != registered.Scheme || callback.Host != registered.Host || callback.Path != registered.Path {
+		t.Fatal("unexpected consent callback")
+	}
+	incorrect := *callback
+	query := incorrect.Query()
+	query.Set("state", oauth2.GenerateVerifier())
+	incorrect.RawQuery = query.Encode()
+	if status := request(http.MethodGet, incorrect.String(), "", nil, nil); status != http.StatusBadRequest {
+		t.Fatal("RP accepted an uncorrelated callback")
+	}
+	if status := request(http.MethodGet, consent.Redirect, "", nil, nil); status != http.StatusNoContent {
+		t.Fatalf("independent RP rejected callback with status %d", status)
+	}
+	var token *oauth2.Token
+	select {
+	case token = <-result:
+	default:
+		t.Fatal("RP callback did not complete the client_secret_basic and PKCE exchange")
+	}
+	rawID, ok := token.Extra("id_token").(string)
+	if !ok || rawID == "" || token.AccessToken == "" || token.RefreshToken != "" {
+		t.Fatal("invalid login token response")
+	}
+	claims, err := provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, rawID)
+	if err != nil || claims.Issuer != rpTestIssuer || !slices.Equal(claims.Audience, []string{clientID}) || claims.Nonce != nonce || claims.Subject != subject {
+		t.Fatal("independent RP rejected signature, issuer, audience, subject, expiry or nonce")
+	}
+	info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	if err != nil || info.Subject != claims.Subject || info.Email != email || !info.EmailVerified {
+		t.Fatal("independent RP did not receive the verified email for the ID Token subject")
+	}
+	var disclosed map[string]json.RawMessage
+	if err := info.Claims(&disclosed); err != nil || len(disclosed) != 3 {
+		t.Fatal("UserInfo returned fields outside openid and email")
+	}
+	for _, path := range []string{"/oauth/userinfo", "/v1/me"} {
+		if status := request(http.MethodGet, rpTestIssuer+path, rawID, nil, nil); status != http.StatusUnauthorized {
+			t.Fatalf("ID Token on %s returned %d", path, status)
+		}
+	}
+}

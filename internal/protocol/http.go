@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -62,10 +63,32 @@ func (h HTTP) Register(mux route.HandlerMux) {
 }
 func (h HTTP) metadata(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimRight(h.Issuer, "/")
-	writeJSON(w, http.StatusOK, map[string]any{"issuer": h.Issuer, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token", "revocation_endpoint": base + "/oauth/revoke", "jwks_uri": base + "/.well-known/jwks.json", "userinfo_endpoint": base + "/oauth/userinfo", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"}, "code_challenge_methods_supported": []string{"S256"}})
+	document := map[string]any{
+		"issuer": h.Issuer, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token",
+		"revocation_endpoint": base + "/oauth/revoke", "jwks_uri": base + "/.well-known/jwks.json", "userinfo_endpoint": base + "/oauth/userinfo",
+		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"},
+		"code_challenge_methods_supported": []string{"S256"},
+	}
+	if r.URL.Path == "/.well-known/openid-configuration" {
+		document["subject_types_supported"] = []string{"public"}
+		document["id_token_signing_alg_values_supported"] = []string{"ES256"}
+		document["scopes_supported"] = []string{"openid", "email", "profile"}
+		document["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic", "client_secret_post", "none"}
+	}
+	writeJSON(w, http.StatusOK, document)
 }
 func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	q, queryErr := url.ParseQuery(r.URL.RawQuery)
+	if queryErr != nil {
+		writeErr(w, apierr.New("invalid_request", "authorization query is invalid"))
+		return
+	}
+	for _, values := range q {
+		if len(values) != 1 {
+			writeErr(w, apierr.New("invalid_request", "authorization parameters must appear once"))
+			return
+		}
+	}
 	if q.Get("response_type") != "code" || q.Get("client_id") == "" || q.Get("redirect_uri") == "" {
 		writeErr(w, apierr.New("invalid_request", "response_type, client_id and redirect_uri are required"))
 		return
@@ -94,6 +117,25 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scopes := uniqueScopes(strings.Fields(q.Get("scope")))
+	if containsString(scopes, "openid") {
+		if q.Get("resource") != "" {
+			writeErr(w, apierr.New("invalid_target", "user sign-in does not accept a business resource"))
+			return
+		}
+		handle, expiresAt, err := h.Applications.StartOIDCLogin(r.Context(), application.OIDCLoginRequestInput{
+			ApplicationID: client.ID, ClientID: client.ClientID, RedirectURI: q.Get("redirect_uri"), Scope: scopes,
+			State: q.Get("state"), Nonce: q.Get("nonce"), CodeChallenge: challenge,
+		})
+		if err != nil {
+			writeProtocolErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"request_id": handle.Value(), "expires_at": expiresAt, "client_id": client.ClientID,
+			"client_name": client.Name, "scopes": scopes, "redirect_uri": q.Get("redirect_uri"),
+		})
+		return
+	}
 	if len(scopes) == 0 || len(scopes) > 100 {
 		writeErr(w, apierr.New("invalid_scope", "at least one scope is required"))
 		return
@@ -140,7 +182,7 @@ func (h HTTP) consent(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RequestID   string   `json:"request_id"`
 		Decision    string   `json:"decision"`
-		MemberID    string   `json:"member_id"`
+		MemberID    *string  `json:"member_id"`
 		Permissions []string `json:"permissions"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
@@ -154,10 +196,24 @@ func (h HTTP) consent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apierr.New("invalid_request", "authorization decision body is invalid"))
 		return
 	}
-	redirectTo, err := (application.OAuthConsent{Applications: h.Applications, Agents: h.Agents, Authorization: h.Authorization, Sessions: h.Sessions}).Decide(r.Context(), application.OAuthConsentInput{
-		RequestID: secret.New(body.RequestID), AccessToken: secret.New(strings.Fields(r.Header.Get("Authorization"))[1]), UserID: claims.Subject, Decision: body.Decision,
-		MemberID: body.MemberID, Permissions: body.Permissions,
-	})
+	bearer := secret.New(strings.Fields(r.Header.Get("Authorization"))[1])
+	var redirectTo string
+	if strings.HasPrefix(body.RequestID, application.OIDCLoginRequestPrefix) {
+		if body.MemberID != nil || body.Permissions != nil {
+			writeErr(w, apierr.New("invalid_request", "user sign-in does not select a member or business permissions"))
+			return
+		}
+		redirectTo, err = h.Applications.DecideOIDCLogin(r.Context(), h.Sessions, secret.New(body.RequestID), bearer, body.Decision)
+	} else {
+		var memberID string
+		if body.MemberID != nil {
+			memberID = *body.MemberID
+		}
+		redirectTo, err = (application.OAuthConsent{Applications: h.Applications, Agents: h.Agents, Authorization: h.Authorization, Sessions: h.Sessions}).Decide(r.Context(), application.OAuthConsentInput{
+			RequestID: secret.New(body.RequestID), AccessToken: bearer, UserID: claims.Subject, Decision: body.Decision,
+			MemberID: memberID, Permissions: body.Permissions,
+		})
+	}
 	if err != nil {
 		writeProtocolErr(w, err)
 		return
@@ -170,6 +226,10 @@ func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grantType := r.Form.Get("grant_type")
+	if _, _, basic := r.BasicAuth(); basic && grantType != "authorization_code" && grantType != "refresh_token" {
+		writeOAuthErr(w, apierr.New("invalid_client", "client authentication is not used with this grant"))
+		return
+	}
 	if grantType == "urn:ietf:params:oauth:grant-type:token-exchange" && r.Form.Get("actor_token") != "" {
 		h.tokenExchange(w, r)
 		return
@@ -222,6 +282,10 @@ func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h HTTP) authorizationCodeToken(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.Form.Get("code"), "olc_") {
+		h.exchangeHumanLogin(w, r)
+		return
+	}
 	if h.Applications == nil || h.Agents == nil || h.Sessions == nil {
 		writeErr(w, apierr.New("temporarily_unavailable", "authorization code exchange is unavailable"))
 		return
@@ -313,6 +377,10 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Fields(r.Header.Get("Authorization"))
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
 		writeErr(w, apierr.New("invalid_token", "a bearer access token is required"))
+		return
+	}
+	if strings.HasPrefix(parts[1], userInfoPrefix) {
+		h.humanUserInfo(w, r, parts[1])
 		return
 	}
 	claims, active, err := h.Sessions.Introspect(r.Context(), parts[1], security.DefaultApplicationAudience)

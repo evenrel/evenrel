@@ -525,7 +525,7 @@ func (q *Queries) GetActiveInstallationForKeyRestriction(ctx context.Context, ar
 
 const getApplicationByClientID = `-- name: GetApplicationByClientID :one
 SELECT id, space_id, name, redirect_uris, allowed_scopes, client_id, client_secret_hash,
-       visibility, review_status, human_oidc_enabled, status, created_at
+       visibility, review_status, human_oidc_enabled, human_oidc_generation, status, created_at
 FROM applications
 WHERE client_id = $1
 LIMIT 1
@@ -536,18 +536,19 @@ type GetApplicationByClientIDParams struct {
 }
 
 type GetApplicationByClientIDRow struct {
-	ID               string             `json:"id"`
-	SpaceID          string             `json:"space_id"`
-	Name             string             `json:"name"`
-	RedirectUris     []byte             `json:"redirect_uris"`
-	AllowedScopes    []byte             `json:"allowed_scopes"`
-	ClientID         string             `json:"client_id"`
-	ClientSecretHash []byte             `json:"client_secret_hash"`
-	Visibility       string             `json:"visibility"`
-	ReviewStatus     string             `json:"review_status"`
-	HumanOidcEnabled bool               `json:"human_oidc_enabled"`
-	Status           string             `json:"status"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                  string             `json:"id"`
+	SpaceID             string             `json:"space_id"`
+	Name                string             `json:"name"`
+	RedirectUris        []byte             `json:"redirect_uris"`
+	AllowedScopes       []byte             `json:"allowed_scopes"`
+	ClientID            string             `json:"client_id"`
+	ClientSecretHash    []byte             `json:"client_secret_hash"`
+	Visibility          string             `json:"visibility"`
+	ReviewStatus        string             `json:"review_status"`
+	HumanOidcEnabled    bool               `json:"human_oidc_enabled"`
+	HumanOidcGeneration int64              `json:"human_oidc_generation"`
+	Status              string             `json:"status"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 }
 
 func (q *Queries) GetApplicationByClientID(ctx context.Context, arg GetApplicationByClientIDParams) (GetApplicationByClientIDRow, error) {
@@ -564,6 +565,7 @@ func (q *Queries) GetApplicationByClientID(ctx context.Context, arg GetApplicati
 		&i.Visibility,
 		&i.ReviewStatus,
 		&i.HumanOidcEnabled,
+		&i.HumanOidcGeneration,
 		&i.Status,
 		&i.CreatedAt,
 	)
@@ -689,7 +691,7 @@ func (q *Queries) GetInstallationTarget(ctx context.Context, arg GetInstallation
 
 const getOAuthClientByID = `-- name: GetOAuthClientByID :one
 SELECT id, space_id, name, redirect_uris, allowed_scopes, client_id, client_secret_hash,
-       visibility, review_status, human_oidc_enabled, status, created_at
+       visibility, review_status, human_oidc_enabled, human_oidc_generation, status, created_at
 FROM applications
 WHERE id = $1
 FOR UPDATE
@@ -700,18 +702,19 @@ type GetOAuthClientByIDParams struct {
 }
 
 type GetOAuthClientByIDRow struct {
-	ID               string             `json:"id"`
-	SpaceID          string             `json:"space_id"`
-	Name             string             `json:"name"`
-	RedirectUris     []byte             `json:"redirect_uris"`
-	AllowedScopes    []byte             `json:"allowed_scopes"`
-	ClientID         string             `json:"client_id"`
-	ClientSecretHash []byte             `json:"client_secret_hash"`
-	Visibility       string             `json:"visibility"`
-	ReviewStatus     string             `json:"review_status"`
-	HumanOidcEnabled bool               `json:"human_oidc_enabled"`
-	Status           string             `json:"status"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	ID                  string             `json:"id"`
+	SpaceID             string             `json:"space_id"`
+	Name                string             `json:"name"`
+	RedirectUris        []byte             `json:"redirect_uris"`
+	AllowedScopes       []byte             `json:"allowed_scopes"`
+	ClientID            string             `json:"client_id"`
+	ClientSecretHash    []byte             `json:"client_secret_hash"`
+	Visibility          string             `json:"visibility"`
+	ReviewStatus        string             `json:"review_status"`
+	HumanOidcEnabled    bool               `json:"human_oidc_enabled"`
+	HumanOidcGeneration int64              `json:"human_oidc_generation"`
+	Status              string             `json:"status"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 }
 
 func (q *Queries) GetOAuthClientByID(ctx context.Context, arg GetOAuthClientByIDParams) (GetOAuthClientByIDRow, error) {
@@ -728,6 +731,7 @@ func (q *Queries) GetOAuthClientByID(ctx context.Context, arg GetOAuthClientByID
 		&i.Visibility,
 		&i.ReviewStatus,
 		&i.HumanOidcEnabled,
+		&i.HumanOidcGeneration,
 		&i.Status,
 		&i.CreatedAt,
 	)

@@ -351,7 +351,7 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 			}
 		}
 		request := r.WithContext(ctx)
-		if validate != nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
+		if validate != nil && strings.TrimSpace(r.Header.Get("Authorization")) != "" && !usesProtocolCredential(p, r) {
 			if err := validate(ctx, string(p), r.Header.Get("Authorization")); err != nil {
 				if auditFailure != nil {
 					if auditErr := auditFailure(ctx, p, credentialType(r.Header.Get("Authorization")), credentialErrorCode(err)); auditErr != nil {
@@ -369,6 +369,24 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 		}
 		next.ServeHTTP(w, request)
 	})
+}
+
+// These credentials are verified by the named protocol handler. Neither
+// represents a principal-plane session on any other route.
+func usesProtocolCredential(p Plane, r *http.Request) bool {
+	if p != Principal {
+		return false
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/oauth/userinfo":
+		parts := strings.Fields(r.Header.Get("Authorization"))
+		return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && strings.HasPrefix(parts[1], "oui_")
+	case r.Method == http.MethodPost && r.URL.Path == "/oauth/token":
+		_, _, ok := r.BasicAuth()
+		return ok
+	default:
+		return false
+	}
 }
 
 func transportRateLimitKey(p Plane, ip net.IP) string {

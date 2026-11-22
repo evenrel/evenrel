@@ -272,14 +272,14 @@ SELECT id FROM ancestors;
 
 -- name: GetApplicationByClientID :one
 SELECT id, space_id, name, redirect_uris, allowed_scopes, client_id, client_secret_hash,
-       visibility, review_status, human_oidc_enabled, status, created_at
+       visibility, review_status, human_oidc_enabled, human_oidc_generation, status, created_at
 FROM applications
 WHERE client_id = sqlc.arg(client_id)
 LIMIT 1;
 
 -- name: GetOAuthClientByID :one
 SELECT id, space_id, name, redirect_uris, allowed_scopes, client_id, client_secret_hash,
-       visibility, review_status, human_oidc_enabled, status, created_at
+       visibility, review_status, human_oidc_enabled, human_oidc_generation, status, created_at
 FROM applications
 WHERE id = sqlc.arg(id)
 FOR UPDATE;
