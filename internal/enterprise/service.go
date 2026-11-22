@@ -1,6 +1,7 @@
 package enterprise
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -18,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +53,7 @@ const (
 	maxRoleMappings       = 100
 	maxIdentityGroups     = 200
 	maxExternalSubjectLen = 512
+	maxDiscoveryBytes     = 256 << 10
 	domainTXTLabel        = "_plystra-auth"
 )
 
@@ -137,13 +140,6 @@ type CallbackInput struct {
 	SAMLResponse string
 }
 
-type discoveryDocument struct {
-	Issuer                string `json:"issuer"`
-	AuthorizationEndpoint string `json:"authorization_endpoint"`
-	TokenEndpoint         string `json:"token_endpoint"`
-	JWKSURI               string `json:"jwks_uri"`
-}
-
 type samlConnectionDetails struct {
 	EntityID    string
 	SSOURL      string
@@ -157,7 +153,7 @@ type idTokenClaims struct {
 	EmailVerified  bool                       `json:"email_verified"`
 	Name           string                     `json:"name"`
 	Nonce          string                     `json:"nonce"`
-	Groups         []string                   `json:"groups"`
+	Groups         []string                   `json:"-"`
 	VerifiedClaims map[string]json.RawMessage `json:"-"`
 	SAMLAttributes map[string][]string        `json:"-"`
 }
@@ -239,24 +235,11 @@ func (s *Service) CreateConnection(ctx context.Context, actorMemberID, spaceID s
 		if s.Authorization == nil {
 			return apierr.New("unavailable", "authorization is unavailable")
 		}
-		decision, err := s.Authorization.CheckMutationTx(ctx, q, authorization.CheckRequest{
-			MemberID: actorMemberID, Permission: "auth.connections:manage", ResourceSpace: spaceID,
-		})
-		if err != nil {
+		if err := s.Authorization.CheckSSOConnectionCreateTx(ctx, q, actorMemberID, spaceID, connectionID, in.RoleMappings); err != nil {
 			return err
-		}
-		if decision.Effect != engine.Allow {
-			return &apierr.Error{Code: decision.Code, Message: "The authorization engine denied this operation."}
 		}
 		if _, err := q.GetSpace(ctx, db.GetSpaceParams{ID: spaceID}); err != nil {
 			return err
-		}
-		for _, roleID := range uniqueRoleIDs(in.RoleMappings) {
-			if _, err := q.GetRoleInSpace(ctx, db.GetRoleInSpaceParams{ID: roleID, SpaceID: spaceID}); errors.Is(err, pgx.ErrNoRows) {
-				return apierr.New("validation_failed", "role mapping references a role outside this Space")
-			} else if err != nil {
-				return err
-			}
 		}
 		if _, required := stepup.RequirementFromContext(ctx); required {
 			if s.StepUp == nil {
@@ -270,7 +253,7 @@ func (s *Service) CreateConnection(ctx context.Context, actorMemberID, spaceID s
 			ID: connectionID, SpaceID: spaceID, Name: in.Name, Provider: in.Provider,
 			Issuer: in.Issuer, ClientID: in.ClientID, ClientSecretCiphertext: ciphertext,
 			RedirectUri: redirectURI, GroupsClaim: in.GroupsClaim, RoleMappings: mappings,
-			CoversSubtree: in.CoversSubtree,
+			CoversSubtree: in.CoversSubtree, ConfiguredByMemberID: optionalDirectoryText(actorMemberID), ConfiguredByUserID: actorUserID(ctx, actorMemberID),
 		}
 		if samlDetails != nil {
 			params.SamlEntityID = pgtype.Text{String: samlDetails.EntityID, Valid: true}
@@ -653,7 +636,7 @@ func (s *Service) Start(ctx context.Context, connectionID, requestedRedirectURI 
 	if row.Provider == "saml" {
 		return s.startSAML(ctx, row, redirectURI)
 	}
-	doc, _, err := s.discovery(ctx, row.Issuer)
+	provider, err := s.discovery(ctx, row.Issuer)
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -696,7 +679,7 @@ func (s *Service) Start(ctx context.Context, connectionID, requestedRedirectURI 
 	query.Set("nonce", nonce)
 	query.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
 	query.Set("code_challenge_method", "S256")
-	return StartResult{AuthorizationURL: doc.AuthorizationEndpoint + "?" + query.Encode(), State: state, ExpiresAt: expiresAt}, nil
+	return StartResult{AuthorizationURL: provider.Endpoint().AuthURL + "?" + query.Encode(), State: state, ExpiresAt: expiresAt}, nil
 }
 
 func (s *Service) startSAML(ctx context.Context, row db.SsoConnection, redirectURI string) (StartResult, error) {
@@ -813,7 +796,7 @@ func (s *Service) Callback(ctx context.Context, in CallbackInput) (account.AuthR
 	if err != nil {
 		return account.AuthResult{}, apierr.New("temporarily_unavailable", "SSO state is unavailable")
 	}
-	doc, provider, err := s.discovery(ctx, row.Issuer)
+	provider, err := s.discovery(ctx, row.Issuer)
 	if err != nil {
 		return account.AuthResult{}, err
 	}
@@ -837,9 +820,6 @@ func (s *Service) Callback(ctx context.Context, in CallbackInput) (account.AuthR
 	}
 	if claims.Nonce == "" || !equalDigest(state.NonceHash, claims.Nonce) || claims.Subject == "" || len(claims.Subject) > maxExternalSubjectLen || claims.Email == "" || !claims.EmailVerified {
 		return account.AuthResult{}, apierr.New("invalid_grant", "the OIDC identity is not valid for this connection")
-	}
-	if err := validateIssuer(doc.Issuer); err != nil || doc.Issuer != row.Issuer {
-		return account.AuthResult{}, apierr.New("invalid_grant", "the OIDC issuer is invalid")
 	}
 	result, err := s.finishCallback(ctx, row, state, claims)
 	if err != nil {
@@ -904,8 +884,7 @@ func (s *Service) callbackSAML(ctx context.Context, row db.SsoConnection, in Cal
 	}
 	claims := idTokenClaims{
 		Subject: info.NameID, Email: email, EmailVerified: true,
-		Name:   firstSAMLValue(info.Values, "displayName", "DisplayName", "name", "Name"),
-		Groups: firstSAMLValues(info.Values, "groups", "Groups", "memberOf", "MemberOf"),
+		Name: firstSAMLValue(info.Values, "displayName", "DisplayName", "name", "Name"),
 	}
 	claims.SAMLAttributes = make(map[string][]string, len(info.Values))
 	if len(info.Assertions) != 1 {
@@ -918,6 +897,7 @@ func (s *Service) callbackSAML(ctx context.Context, row db.SsoConnection, in Cal
 			}
 		}
 	}
+	claims.Groups = claims.SAMLAttributes[row.GroupsClaim]
 	return s.finishCallback(ctx, row, state, claims)
 }
 
@@ -960,15 +940,6 @@ func firstSAMLValue(values saml2.Values, names ...string) string {
 	return ""
 }
 
-func firstSAMLValues(values saml2.Values, names ...string) []string {
-	for _, name := range names {
-		if all := values.GetAll(name); len(all) > 0 {
-			return all
-		}
-	}
-	return nil
-}
-
 func validSAMLIdentity(email string) bool {
 	email = strings.TrimSpace(strings.ToLower(email))
 	if email == "" || len(email) > 320 || strings.ContainsAny(email, "\r\n") {
@@ -983,8 +954,7 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 	if email == "" || len(email) > 320 || strings.ContainsAny(email, "\r\n") {
 		return account.AuthResult{}, apierr.New("invalid_grant", "the OIDC email claim is invalid")
 	}
-	groups := claims.Groups
-	if len(groups) > maxIdentityGroups {
+	if len(claims.Groups) > maxIdentityGroups {
 		return account.AuthResult{}, apierr.New("invalid_grant", "the OIDC groups claim is too large")
 	}
 	hint, err := s.directorySSOHint(ctx, connection, claims)
@@ -996,7 +966,8 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 	userName := displayName(claims, email)
 	var userCreated time.Time
 	err = s.Store.InTx(ctx, func(q *db.Queries) error {
-		if err := lockDirectorySSOTx(ctx, q, connection, hint); err != nil {
+		plan, err := lockSSOLoginTx(ctx, q, connection, claims, hint)
+		if err != nil {
 			return err
 		}
 		lockedConnection, err := q.LockSSOConnection(ctx, db.LockSSOConnectionParams{ID: connection.ID})
@@ -1005,6 +976,10 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 		}
 		if lockedConnection.Status != "active" {
 			return apierr.New("forbidden", "SSO connection is disabled")
+		}
+		if lockedConnection.ConfiguredByMemberID != connection.ConfiguredByMemberID || lockedConnection.ConfiguredByUserID != connection.ConfiguredByUserID ||
+			lockedConnection.GroupsClaim != connection.GroupsClaim || !bytes.Equal(lockedConnection.RoleMappings, connection.RoleMappings) {
+			return apierr.New("conflict", "SSO mapping changed; restart sign-in")
 		}
 		active, err := q.AreSpaceAncestorsActive(ctx, db.AreSpaceAncestorsActiveParams{SpaceID: connection.SpaceID})
 		if err != nil {
@@ -1035,6 +1010,9 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 			userEmail, userStatus, userCreated, userName = identity.Email, identity.Status, identity.CreatedAt.Time, identity.DisplayName
 		} else {
 			external, err := q.GetExternalIdentity(ctx, db.GetExternalIdentityParams{Issuer: connection.Issuer, Subject: claims.Subject})
+			if (err == nil || errors.Is(err, pgx.ErrNoRows)) && external.UserID != plan.userID {
+				return apierr.New("conflict", "SSO identity changed; restart sign-in")
+			}
 			if errors.Is(err, pgx.ErrNoRows) {
 				if existing, emailErr := q.GetUserByEmail(ctx, db.GetUserByEmailParams{EmailNormalized: email}); emailErr == nil {
 					_ = existing
@@ -1057,7 +1035,6 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 				if _, err := q.CreateExternalIdentity(ctx, db.CreateExternalIdentityParams{ID: string(ids.New[ids.ID]("ext")), UserID: userID, Issuer: connection.Issuer, Subject: claims.Subject}); err != nil {
 					return err
 				}
-				newMembership = true
 			} else if err != nil {
 				return err
 			} else {
@@ -1075,7 +1052,20 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 				userEmail, userStatus, userCreated = user.Email, user.Status, user.CreatedAt.Time
 			}
 			member, memberErr := q.GetMemberForUser(ctx, db.GetMemberForUserParams{UserID: userID, SpaceID: connection.SpaceID})
+			if (memberErr == nil || errors.Is(memberErr, pgx.ErrNoRows)) && member.ID != plan.memberID {
+				return apierr.New("conflict", "SSO membership changed; restart sign-in")
+			}
 			if errors.Is(memberErr, pgx.ErrNoRows) {
+				if !slices.ContainsFunc(plan.roles, func(role db.LockSSOMappingRolesRow) bool { return role.Name == "member" }) {
+					return apierr.New("temporarily_unavailable", "the Space has no default member role")
+				}
+				if s.Authorization == nil {
+					return apierr.New("unavailable", "authorization is unavailable")
+				}
+				if err := s.Authorization.CheckSSOLoginGrantsTx(ctx, q, connection.ConfiguredByMemberID.String, connection.ConfiguredByUserID.String,
+					connection.SpaceID, connection.ID, plan.mapped, plan.roles); err != nil {
+					return err
+				}
 				createdMember, createErr := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{ID: string(ids.New[ids.MemberID]("mem")), SpaceID: connection.SpaceID, Name: displayName(claims, email), Type: "human", BindingPolicy: "single"})
 				if createErr != nil {
 					return createErr
@@ -1092,14 +1082,10 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 			}
 		}
 		if newMembership {
-			roles, err := s.rolesForLogin(ctx, q, connection, groups)
-			if err != nil {
-				return err
-			}
-			for _, roleID := range roles {
+			for _, role := range plan.roles {
 				if _, err := q.CreateGrant(ctx, db.CreateGrantParams{
 					ID: string(ids.New[ids.GrantID]("grt")), SpaceID: connection.SpaceID,
-					RoleID: pgtype.Text{String: roleID, Valid: true}, GranteeMemberID: pgtype.Text{String: memberID, Valid: true},
+					RoleID: pgtype.Text{String: role.ID, Valid: true}, GranteeMemberID: pgtype.Text{String: memberID, Valid: true},
 					Scope: "space", AnchorSpaceID: pgtype.Text{String: connection.SpaceID, Valid: true}, GrantedBy: connection.ID,
 				}); err != nil {
 					return err
@@ -1143,75 +1129,54 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 	return account.AuthResult{User: account.User{ID: userID, Email: userEmail, EmailVerified: true, Status: userStatus, DisplayName: userName, CreatedAt: userCreated}, Tokens: &tokens}, nil
 }
 
-func (s *Service) rolesForLogin(ctx context.Context, q *db.Queries, connection db.SsoConnection, groups []string) ([]string, error) {
-	defaultRole, err := q.GetRoleByNameInSpace(ctx, db.GetRoleByNameInSpaceParams{SpaceID: connection.SpaceID, Name: "member"})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, apierr.New("temporarily_unavailable", "the Space has no default member role")
-	}
-	if err != nil {
-		return nil, err
-	}
-	var mappings map[string]string
-	if err := json.Unmarshal(connection.RoleMappings, &mappings); err != nil {
-		return nil, err
-	}
-	roles := []string{defaultRole.ID}
-	seen := map[string]struct{}{defaultRole.ID: {}}
-	for _, group := range groups {
-		roleID, ok := mappings[group]
-		if !ok {
-			continue
-		}
-		if _, ok := seen[roleID]; ok {
-			continue
-		}
-		if _, err := q.GetRoleInSpace(ctx, db.GetRoleInSpaceParams{ID: roleID, SpaceID: connection.SpaceID}); errors.Is(err, pgx.ErrNoRows) {
-			return nil, apierr.New("temporarily_unavailable", "an SSO role mapping references a missing role")
-		} else if err != nil {
-			return nil, err
-		}
-		seen[roleID] = struct{}{}
-		roles = append(roles, roleID)
-	}
-	return roles, nil
-}
-
-func (s *Service) discovery(ctx context.Context, issuer string) (discoveryDocument, *oidc.Provider, error) {
+func (s *Service) discovery(ctx context.Context, issuer string) (*oidc.Provider, error) {
 	if err := validateIssuer(issuer); err != nil {
-		return discoveryDocument{}, nil, err
+		return nil, err
 	}
 	client := s.httpClient()
 	requestCtx := context.WithValue(ctx, oauth2.HTTPClient, client)
 	discoveryURL := strings.TrimRight(issuer, "/") + "/.well-known/openid-configuration"
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, discoveryURL, nil)
 	if err != nil {
-		return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC discovery is unavailable")
+		return nil, apierr.New("temporarily_unavailable", "OIDC discovery is unavailable")
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC discovery is unavailable")
+		return nil, apierr.New("temporarily_unavailable", "OIDC discovery is unavailable")
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC discovery is unavailable")
+		return nil, apierr.New("temporarily_unavailable", "OIDC discovery is unavailable")
 	}
-	var doc discoveryDocument
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&doc); err != nil {
-		return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC discovery is invalid")
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDiscoveryBytes+1))
+	if err != nil || len(body) > maxDiscoveryBytes {
+		return nil, apierr.New("temporarily_unavailable", "OIDC discovery is invalid")
 	}
-	if doc.Issuer != issuer || doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
-		return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC discovery is invalid")
+	var doc oidc.ProviderConfig
+	if err := json.Unmarshal(body, &doc); err != nil || doc.IssuerURL != issuer {
+		return nil, apierr.New("temporarily_unavailable", "OIDC discovery is invalid")
 	}
-	for _, endpoint := range []string{doc.AuthorizationEndpoint, doc.TokenEndpoint, doc.JWKSURI} {
+	for _, endpoint := range []string{doc.AuthURL, doc.TokenURL, doc.JWKSURL} {
 		if err := validateEndpoint(endpoint, issuer); err != nil {
-			return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC discovery contains an unsafe endpoint")
+			return nil, apierr.New("temporarily_unavailable", "OIDC discovery contains an unsafe endpoint")
 		}
 	}
-	provider, err := oidc.NewProvider(requestCtx, issuer)
-	if err != nil {
-		return discoveryDocument{}, nil, apierr.New("temporarily_unavailable", "OIDC provider discovery is unavailable")
+	if doc.Algorithms != nil {
+		doc.Algorithms = slices.DeleteFunc(doc.Algorithms, func(alg string) bool {
+			switch alg {
+			case oidc.RS256, oidc.RS384, oidc.RS512, oidc.ES256, oidc.ES384, oidc.ES512,
+				oidc.PS256, oidc.PS384, oidc.PS512, oidc.EdDSA:
+				return false
+			default:
+				return true
+			}
+		})
+		if len(doc.Algorithms) == 0 {
+			return nil, apierr.New("temporarily_unavailable", "OIDC discovery contains no supported signing algorithm")
+		}
 	}
-	return doc, provider, nil
+	// The code exchange and signature verifier must use the metadata checked above.
+	return doc.NewProvider(requestCtx), nil
 }
 
 func parseIDToken(ctx context.Context, provider *oidc.Provider, raw, clientID, groupsClaim string) (idTokenClaims, error) {
@@ -1227,15 +1192,9 @@ func parseIDToken(ctx context.Context, provider *oidc.Provider, raw, clientID, g
 	if err := token.Claims(&claims.VerifiedClaims); err != nil {
 		return idTokenClaims{}, err
 	}
-	if groupsClaim != "" && groupsClaim != "groups" {
-		var rawClaims map[string]json.RawMessage
-		if err := token.Claims(&rawClaims); err != nil {
+	if value, ok := claims.VerifiedClaims[groupsClaim]; ok {
+		if err := json.Unmarshal(value, &claims.Groups); err != nil {
 			return idTokenClaims{}, err
-		}
-		if value, ok := rawClaims[groupsClaim]; ok {
-			if err := json.Unmarshal(value, &claims.Groups); err != nil {
-				return idTokenClaims{}, err
-			}
 		}
 	}
 	return claims, nil
@@ -1454,19 +1413,6 @@ func displayName(claims idTokenClaims, email string) string {
 		name = name[:128]
 	}
 	return name
-}
-
-func uniqueRoleIDs(mappings map[string]string) []string {
-	seen := make(map[string]struct{}, len(mappings))
-	roles := make([]string, 0, len(mappings))
-	for _, roleID := range mappings {
-		if _, ok := seen[roleID]; ok {
-			continue
-		}
-		seen[roleID] = struct{}{}
-		roles = append(roles, roleID)
-	}
-	return roles
 }
 
 func connectionFromRow(row db.CreateSSOConnectionRow) Connection {
