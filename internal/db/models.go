@@ -118,6 +118,7 @@ type Application struct {
 	ReviewStatus               string             `json:"review_status"`
 	PendingManifestPermissions []byte             `json:"pending_manifest_permissions"`
 	HumanOidcEnabled           bool               `json:"human_oidc_enabled"`
+	HumanOidcGeneration        int64              `json:"human_oidc_generation"`
 }
 
 type ApplicationInstallation struct {
@@ -429,6 +430,39 @@ type OauthAuthorizationRequest struct {
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	ConsumedAt    pgtype.Timestamptz `json:"consumed_at"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type OidcLoginCode struct {
+	ID                    string             `json:"id"`
+	CodeHash              []byte             `json:"code_hash"`
+	RequestID             string             `json:"request_id"`
+	ApplicationID         string             `json:"application_id"`
+	ApplicationGeneration int64              `json:"application_generation"`
+	UserID                string             `json:"user_id"`
+	SessionID             string             `json:"session_id"`
+	RedirectUri           string             `json:"redirect_uri"`
+	Scope                 string             `json:"scope"`
+	Nonce                 string             `json:"nonce"`
+	CodeChallenge         string             `json:"code_challenge"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt            pgtype.Timestamptz `json:"consumed_at"`
+}
+
+type OidcLoginRequest struct {
+	ID                    string             `json:"id"`
+	RequestHash           []byte             `json:"request_hash"`
+	ApplicationID         string             `json:"application_id"`
+	ApplicationGeneration int64              `json:"application_generation"`
+	RedirectUri           string             `json:"redirect_uri"`
+	Scope                 string             `json:"scope"`
+	State                 string             `json:"state"`
+	Nonce                 string             `json:"nonce"`
+	CodeChallenge         string             `json:"code_challenge"`
+	Status                string             `json:"status"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt            pgtype.Timestamptz `json:"consumed_at"`
 }
 
 type Operator struct {
