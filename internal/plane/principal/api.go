@@ -427,7 +427,7 @@ func principalStepUpOperation(operation string) bool {
 		"domains.list", "domains.create", "domains.verify", "domains.delete",
 		"directories.list", "directories.create", "directories.update", "directories.delete":
 		return true
-	case "members.bindings.create", "members.bindings.revoke", "assignment_rights.list", "assignment_rights.create", "assignment_rights.revoke", "me.agents.create", "me.agents.rotate", "me.factors.create", "me.factors.delete", "approvals.approve", "approvals.reject", "applications.register", "applications.update", "applications.keys.create", "applications.keys.rotate", "installations.create", "invitations.create":
+	case "members.bindings.create", "members.bindings.revoke", "assignment_rights.list", "assignment_rights.create", "assignment_rights.revoke", "me.agents.create", "me.agents.rotate", "me.factors.create", "me.factors.delete", "approvals.approve", "approvals.reject", "applications.register", "applications.update", "applications.oauth_client_secret.rotate", "applications.keys.create", "applications.keys.rotate", "installations.create", "invitations.create":
 		return true
 	default:
 		return false

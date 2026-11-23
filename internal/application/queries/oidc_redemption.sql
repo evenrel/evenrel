@@ -30,3 +30,11 @@ JOIN oidc_active_login_sessions s ON s.session_id = c.session_id AND s.user_id =
 WHERE t.token_hash = sqlc.arg(token_hash) AND t.expires_at > statement_timestamp()
   AND a.human_oidc_enabled AND a.status = 'active'
   AND (a.visibility <> 'public' OR a.review_status = 'approved');
+
+-- name: GetOIDCUserInfoApplication :one
+SELECT c.application_id FROM oidc_userinfo_tokens t JOIN oidc_login_codes c ON c.id = t.code_id
+WHERE t.token_hash = sqlc.arg(token_hash);
+
+-- name: RevokeOIDCUserInfoForApplication :exec
+DELETE FROM oidc_userinfo_tokens t USING oidc_login_codes c
+WHERE t.code_id = c.id AND c.application_id = sqlc.arg(application_id) AND t.token_hash = sqlc.arg(token_hash);

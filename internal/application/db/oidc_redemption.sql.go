@@ -138,3 +138,34 @@ func (q *Queries) GetOIDCUserInfo(ctx context.Context, arg GetOIDCUserInfoParams
 	)
 	return i, err
 }
+
+const getOIDCUserInfoApplication = `-- name: GetOIDCUserInfoApplication :one
+SELECT c.application_id FROM oidc_userinfo_tokens t JOIN oidc_login_codes c ON c.id = t.code_id
+WHERE t.token_hash = $1
+`
+
+type GetOIDCUserInfoApplicationParams struct {
+	TokenHash []byte `json:"token_hash"`
+}
+
+func (q *Queries) GetOIDCUserInfoApplication(ctx context.Context, arg GetOIDCUserInfoApplicationParams) (string, error) {
+	row := q.db.QueryRow(ctx, getOIDCUserInfoApplication, arg.TokenHash)
+	var application_id string
+	err := row.Scan(&application_id)
+	return application_id, err
+}
+
+const revokeOIDCUserInfoForApplication = `-- name: RevokeOIDCUserInfoForApplication :exec
+DELETE FROM oidc_userinfo_tokens t USING oidc_login_codes c
+WHERE t.code_id = c.id AND c.application_id = $1 AND t.token_hash = $2
+`
+
+type RevokeOIDCUserInfoForApplicationParams struct {
+	ApplicationID string `json:"application_id"`
+	TokenHash     []byte `json:"token_hash"`
+}
+
+func (q *Queries) RevokeOIDCUserInfoForApplication(ctx context.Context, arg RevokeOIDCUserInfoForApplicationParams) error {
+	_, err := q.db.Exec(ctx, revokeOIDCUserInfoForApplication, arg.ApplicationID, arg.TokenHash)
+	return err
+}

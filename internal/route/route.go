@@ -367,6 +367,10 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 				return
 			}
 		}
+		if err := checkOAuthSecretIdempotency(request, p); err != nil {
+			writeRouteError(w, ctx, err)
+			return
+		}
 		if manager != nil && isWriteMethod(r.Method) {
 			serveIdempotent(w, request, next, p, manager, nil)
 			return
@@ -385,9 +389,9 @@ func usesProtocolCredential(p Plane, r *http.Request) bool {
 	case isUserInfoRead(r):
 		parts := strings.Fields(r.Header.Get("Authorization"))
 		return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && strings.HasPrefix(parts[1], "oui_")
-	case r.Method == http.MethodPost && r.URL.Path == "/oauth/token":
-		_, _, ok := r.BasicAuth()
-		return ok
+	case r.Method == http.MethodPost && (r.URL.Path == "/oauth/token" || r.URL.Path == "/oauth/revoke"):
+		scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		return strings.EqualFold(scheme, "Basic")
 	default:
 		return false
 	}

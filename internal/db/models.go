@@ -104,21 +104,25 @@ type ApiKeyGraceSecret struct {
 }
 
 type Application struct {
-	ID                         string             `json:"id"`
-	SpaceID                    string             `json:"space_id"`
-	Name                       string             `json:"name"`
-	RedirectUris               []byte             `json:"redirect_uris"`
-	AllowedScopes              []byte             `json:"allowed_scopes"`
-	ClientID                   string             `json:"client_id"`
-	ClientSecretHash           []byte             `json:"client_secret_hash"`
-	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
-	ManifestPermissions        []byte             `json:"manifest_permissions"`
-	Visibility                 string             `json:"visibility"`
-	Status                     string             `json:"status"`
-	ReviewStatus               string             `json:"review_status"`
-	PendingManifestPermissions []byte             `json:"pending_manifest_permissions"`
-	HumanOidcEnabled           bool               `json:"human_oidc_enabled"`
-	HumanOidcGeneration        int64              `json:"human_oidc_generation"`
+	ID                           string             `json:"id"`
+	SpaceID                      string             `json:"space_id"`
+	Name                         string             `json:"name"`
+	RedirectUris                 []byte             `json:"redirect_uris"`
+	AllowedScopes                []byte             `json:"allowed_scopes"`
+	ClientID                     string             `json:"client_id"`
+	ClientSecretHash             []byte             `json:"client_secret_hash"`
+	CreatedAt                    pgtype.Timestamptz `json:"created_at"`
+	ManifestPermissions          []byte             `json:"manifest_permissions"`
+	Visibility                   string             `json:"visibility"`
+	Status                       string             `json:"status"`
+	ReviewStatus                 string             `json:"review_status"`
+	PendingManifestPermissions   []byte             `json:"pending_manifest_permissions"`
+	HumanOidcEnabled             bool               `json:"human_oidc_enabled"`
+	HumanOidcGeneration          int64              `json:"human_oidc_generation"`
+	TokenEndpointAuthMethod      string             `json:"token_endpoint_auth_method"`
+	OauthClientSecretHash        []byte             `json:"oauth_client_secret_hash"`
+	OauthPreviousSecretHash      []byte             `json:"oauth_previous_secret_hash"`
+	OauthPreviousSecretExpiresAt pgtype.Timestamptz `json:"oauth_previous_secret_expires_at"`
 }
 
 type ApplicationInstallation struct {
