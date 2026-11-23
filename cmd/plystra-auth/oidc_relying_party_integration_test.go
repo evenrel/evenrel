@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,7 @@ import (
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/store"
 	"github.com/plystra/auth/internal/testdb"
+	"github.com/pquerna/otp/totp"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"golang.org/x/oauth2"
@@ -466,11 +468,72 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	})
 
 	t.Run("public client uses PKCE and receives only the subject", func(t *testing.T) {
-		const publicClientID = "app_oidc_public_process"
-		if _, err := st.Pool.Exec(ctx, `INSERT INTO applications (id,space_id,name,client_id,redirect_uris,human_oidc_enabled)
-           SELECT $1,id,'Public relying party',$1,$2,true FROM spaces WHERE slug='default'`, publicClientID, redirects); err != nil {
+		// This isolated deployment admits new publishers. The end user's
+		// unbound session stays separate from the publisher's Space and MFA.
+		if _, err := st.Pool.Exec(ctx, `UPDATE instance_settings SET registration_mode='open', require_email_verification=false WHERE id`); err != nil {
 			t.Fatal(err)
 		}
+		post := func(path, bearer string, input, out any) {
+			t.Helper()
+			if status := request(t, http.MethodPost, rpTestIssuer+path, bearer, input, out); status != http.StatusOK {
+				t.Fatalf("publisher POST %s returned %d", path, status)
+			}
+		}
+		type tokens struct {
+			Access  string `json:"access_token"`
+			Refresh string `json:"refresh_token"`
+		}
+		var publisher struct{ Data struct{ Tokens tokens } }
+		publisherPassword := oauth2.GenerateVerifier()
+		post("/v1/auth/sign-up", "", map[string]string{"email": "publisher@example.test", "password": publisherPassword}, &publisher)
+		var space struct {
+			Data struct{ Space, Member struct{ ID string } }
+		}
+		post("/v1/spaces", publisher.Data.Tokens.Access, map[string]string{"name": "OIDC Publisher", "slug": "oidc-publisher"}, &space)
+		spaceID, memberID := space.Data.Space.ID, space.Data.Member.ID
+		var selected struct{ Data tokens }
+		post("/v1/auth/refresh", "", map[string]string{"refresh_token": publisher.Data.Tokens.Refresh, "member_id": memberID}, &selected)
+		bearer := selected.Data.Access
+		post("/v1/spaces/"+spaceID+"/grants", bearer, map[string]any{
+			"grantee": map[string]string{"member_id": memberID}, "permissions": []string{"auth.applications:manage"},
+			"scope": "space", "anchor_space_id": spaceID,
+		}, nil)
+		factor := map[string]string{"kind": "totp", "name": "Publisher"}
+		post("/v1/auth/step-up", bearer, map[string]any{"password": publisherPassword, "operation": "me.factors.create", "request": factor}, nil)
+		var enrollment struct{ Data struct{ Secret string } }
+		post("/v1/me/factors", bearer, factor, &enrollment)
+		registration := map[string]any{
+			"name": "Public PKCE client", "visibility": "private", "redirect_uris": []string{redirectURI},
+			"manifest_permissions": []string{}, "human_oidc_enabled": true,
+		}
+		path := "/v1/spaces/" + spaceID + "/applications"
+		if status := request(t, http.MethodPost, rpTestIssuer+path, bearer, registration, nil); status != http.StatusForbidden {
+			t.Fatalf("registration without a matching step-up returned %d, want 403", status)
+		}
+		mfaCode, err := totp.GenerateCode(enrollment.Data.Secret, time.Now())
+		if err != nil {
+			t.Fatal("could not generate the publisher's MFA proof")
+		}
+		proof := maps.Clone(registration)
+		proof["space_id"] = spaceID
+		post("/v1/auth/step-up", bearer, map[string]any{"mfa_code": mfaCode, "operation": "applications.register", "request": proof}, nil)
+		var registered struct {
+			Data struct {
+				ID, Visibility, Status string
+				ClientID               string   `json:"client_id"`
+				SpaceID                string   `json:"space_id"`
+				HumanOIDCEnabled       bool     `json:"human_oidc_enabled"`
+				ManifestPermissions    []string `json:"manifest_permissions"`
+				RedirectURIs           []string `json:"redirect_uris"`
+			}
+		}
+		post(path, bearer, registration, &registered)
+		app := registered.Data
+		if app.ClientID == "" || app.SpaceID != spaceID || !app.HumanOIDCEnabled || app.ManifestPermissions == nil || len(app.ManifestPermissions) != 0 ||
+			app.Visibility != "private" || app.Status != "active" || !slices.Equal(app.RedirectURIs, []string{redirectURI}) {
+			t.Fatal("publisher did not receive a login-only client registered to its Space and callback")
+		}
+		publicClientID := app.ClientID
 		public := oauth2.Config{ClientID: publicClientID, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID}, Endpoint: endpoint}
 		public.Endpoint.AuthStyle = oauth2.AuthStyleInParams
 		state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
@@ -500,6 +563,16 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		var disclosed map[string]json.RawMessage
 		if err := info.Claims(&disclosed); err != nil || len(disclosed) != 1 || disclosed["sub"] == nil {
 			t.Fatal("public client received UserInfo fields outside openid")
+		}
+		var registrations, consents, exchanges int
+		err = st.Pool.QueryRow(ctx, `SELECT
+			count(*) FILTER (WHERE action='application.register' AND member_id=$2),
+			count(*) FILTER (WHERE action='oidc.consent.approve' AND user_id=$3),
+			count(*) FILTER (WHERE action='oidc.login.exchange' AND user_id=$3)
+			FROM audit_logs WHERE application_id=$1 AND outcome='success'`,
+			app.ID, memberID, subject).Scan(&registrations, &consents, &exchanges)
+		if err != nil || registrations != 1 || consents != 1 || exchanges != 1 {
+			t.Fatal("publisher registration and end-user consent and exchange must each have their own audit event", err)
 		}
 	})
 
