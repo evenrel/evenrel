@@ -37,6 +37,11 @@ type humanRP struct {
 
 func newHumanRP(t *testing.T) *humanRP {
 	t.Helper()
+	return humanRPWithAuthMethod(t, false)
+}
+
+func humanRPWithAuthMethod(t *testing.T, managed bool) *humanRP {
+	t.Helper()
 	ctx := t.Context()
 	database, err := protocolDB.Clone(ctx)
 	if err != nil {
@@ -59,10 +64,16 @@ func newHumanRP(t *testing.T) *humanRP {
 	}
 	const client = "https://rp.example.test/client"
 	const callback = "https://rp.example.test/callback"
-	const password = "test value:+%"
+	password := "test value:+%"
 	key := []byte(strings.Repeat("k", 32))
-	if _, err := st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id,client_secret_hash,redirect_uris,human_oidc_enabled)
-		VALUES ('app_human_rp',$1,'Test RP',$2,$3,jsonb_build_array($4::text),true)`, space.ID, client, application.HMACClientSecretHash(key, password), callback); err != nil {
+	method, legacyHash := "none", application.HMACClientSecretHash(key, password)
+	var managedHash []byte
+	if managed {
+		password = "ply_ocs_" + oauth2.GenerateVerifier()
+		method, legacyHash, managedHash = "client_secret_basic", nil, application.HMACClientSecretHash(key, password)
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id,client_secret_hash,redirect_uris,human_oidc_enabled,token_endpoint_auth_method,oauth_client_secret_hash)
+		VALUES ('app_human_rp',$1,'Test RP',$2,$3,jsonb_build_array($4::text),true,$5,$6)`, space.ID, client, legacyHash, callback, method, managedHash); err != nil {
 		t.Fatal(err)
 	}
 	var mux http.ServeMux

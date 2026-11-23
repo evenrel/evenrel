@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -43,23 +42,13 @@ func (h HTTP) exchangeHumanLogin(w http.ResponseWriter, r *http.Request) {
 		writeStandardOAuthError(w, apierr.New("invalid_request", "supply the original authorization code in the form body"))
 		return
 	}
-	clientID, clientSecret := r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
-	if r.Header.Get("Authorization") != "" {
-		id, password, ok := r.BasicAuth()
-		id, idErr := url.QueryUnescape(id)
-		password, secretErr := url.QueryUnescape(password)
-		if !ok || idErr != nil || secretErr != nil || r.PostForm.Has("client_secret") || clientID != "" && clientID != id {
-			writeStandardOAuthError(w, apierr.New("invalid_client", "supply one client authentication method"))
-			return
-		}
-		clientID, clientSecret = id, password
-	}
-	if clientID == "" {
-		writeStandardOAuthError(w, apierr.New("invalid_client", "client authentication failed"))
+	client, err := oauthClientCredentials(r, true)
+	if err != nil {
+		writeStandardOAuthError(w, err)
 		return
 	}
 	tokens, err := (tokenService{applications: h.Applications, sessions: h.Sessions}).humanLoginCode(r.Context(), codeExchangeInput{
-		clientID: clientID, clientSecret: secret.New(clientSecret), code: secret.New(r.PostForm.Get("code")),
+		client: client, code: secret.New(r.PostForm.Get("code")),
 		redirectURI: r.PostForm.Get("redirect_uri"), verifier: secret.New(r.PostForm.Get("code_verifier")),
 	})
 	if err != nil {
@@ -83,18 +72,15 @@ func loginStateError(err error) error {
 var pkceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 
 func (s tokenService) humanLoginCode(ctx context.Context, in codeExchangeInput) (humanLoginTokens, error) {
-	if !pkceVerifier.MatchString(in.verifier.Value()) {
-		return humanLoginTokens{}, invalidLoginCode()
-	}
 	hash := sha256.Sum256([]byte(in.code.Value()))
 	challenge := sha256.Sum256([]byte(in.verifier.Value()))
 	var tokens humanLoginTokens
 	err := s.applications.Store.InTx(ctx, func(q *db.Queries) error {
-		client, err := s.applications.AuthenticateOAuthClientTx(ctx, q, in.clientID, in.clientSecret.Value())
+		client, err := s.applications.AuthenticateOAuthClientMethodTx(ctx, q, in.client.id, in.client.secret.Value(), in.client.method)
 		if err != nil {
 			return err
 		}
-		if !client.HumanOIDCEnabled || !slices.Contains(client.RedirectURIs, in.redirectURI) {
+		if !pkceVerifier.MatchString(in.verifier.Value()) || !client.HumanOIDCEnabled || !slices.Contains(client.RedirectURIs, in.redirectURI) {
 			return invalidLoginCode()
 		}
 		ref, err := q.GetOIDCCodeSession(ctx, db.GetOIDCCodeSessionParams{ApplicationID: client.ID, CodeHash: hash[:], RedirectUri: in.redirectURI})

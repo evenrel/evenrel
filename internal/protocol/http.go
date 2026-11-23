@@ -18,7 +18,6 @@ import (
 	"github.com/plystra/auth/internal/agent"
 	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/audit"
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/enterprise"
 	"github.com/plystra/auth/internal/route"
@@ -68,8 +67,9 @@ func (h HTTP) metadata(w http.ResponseWriter, r *http.Request) {
 		"issuer": h.Issuer, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token",
 		"revocation_endpoint": base + "/oauth/revoke", "jwks_uri": base + "/.well-known/jwks.json", "userinfo_endpoint": base + "/oauth/userinfo",
 		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
+		"code_challenge_methods_supported":           []string{"S256"},
+		"token_endpoint_auth_methods_supported":      []string{"client_secret_basic", "client_secret_post", "none"},
+		"revocation_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 	}
 	if r.URL.Path == "/.well-known/openid-configuration" {
 		document["subject_types_supported"] = []string{"public"}
@@ -225,23 +225,12 @@ func (h HTTP) consent(w http.ResponseWriter, r *http.Request) {
 func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/x-www-form-urlencoded" || r.URL.RawQuery != "" || r.URL.ForceQuery {
-		writeStandardOAuthError(w, apierr.New("invalid_request", "token parameters must be sent in the form body"))
+	if err := parseOAuthForm(r); err != nil {
+		writeStandardOAuthError(w, err)
 		return
-	}
-	if e := r.ParseForm(); e != nil {
-		writeStandardOAuthError(w, apierr.New("invalid_request", "form body is invalid"))
-		return
-	}
-	for _, values := range r.PostForm {
-		if len(values) != 1 {
-			writeStandardOAuthError(w, apierr.New("invalid_request", "token parameters must occur once"))
-			return
-		}
 	}
 	grantType := r.PostForm.Get("grant_type")
-	if _, _, basic := r.BasicAuth(); basic && grantType != "authorization_code" && grantType != "refresh_token" {
+	if (len(r.Header.Values("Authorization")) > 0 || r.PostForm.Has("client_secret")) && grantType != "authorization_code" && grantType != "refresh_token" {
 		writeOAuthErr(w, apierr.New("invalid_client", "client authentication is not used with this grant"))
 		return
 	}
@@ -254,13 +243,13 @@ func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, apierr.New("temporarily_unavailable", "agent refresh is unavailable"))
 			return
 		}
-		clientID, clientSecret, err := oauthClientCredentials(r)
+		client, err := oauthClientCredentials(r, true)
 		if err != nil {
 			writeOAuthErr(w, err)
 			return
 		}
 		tokens, scope, err := (tokenService{applications: h.Applications, agents: h.Agents, sessions: h.Sessions, authorization: h.Authorization}).refresh(
-			r.Context(), clientID, secret.New(clientSecret), secret.New(r.Form.Get("refresh_token")), r.Form.Get("resource"), r.Form.Get("scope"))
+			r.Context(), client, secret.New(r.Form.Get("refresh_token")), r.Form.Get("resource"), r.Form.Get("scope"))
 		if err != nil {
 			writeOAuthErr(w, err)
 			return
@@ -305,7 +294,7 @@ func (h HTTP) authorizationCodeToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apierr.New("temporarily_unavailable", "authorization code exchange is unavailable"))
 		return
 	}
-	clientID, clientSecret, err := oauthClientCredentials(r)
+	client, err := oauthClientCredentials(r, true)
 	if err != nil {
 		writeOAuthErr(w, err)
 		return
@@ -313,12 +302,12 @@ func (h HTTP) authorizationCodeToken(w http.ResponseWriter, r *http.Request) {
 	redirectURI := strings.TrimSpace(r.Form.Get("redirect_uri"))
 	verifier := r.Form.Get("code_verifier")
 	code := r.Form.Get("code")
-	if clientID == "" || redirectURI == "" || verifier == "" || code == "" {
+	if redirectURI == "" || verifier == "" || code == "" {
 		writeErr(w, apierr.New("invalid_request", "client_id, redirect_uri, code and code_verifier are required"))
 		return
 	}
 	tokens, scope, err := (tokenService{applications: h.Applications, agents: h.Agents, sessions: h.Sessions}).authorizationCode(r.Context(), codeExchangeInput{
-		clientID: clientID, clientSecret: secret.New(clientSecret), redirectURI: redirectURI, code: secret.New(code), verifier: secret.New(verifier),
+		client: client, redirectURI: redirectURI, code: secret.New(code), verifier: secret.New(verifier),
 		resource: strings.TrimSpace(r.Form.Get("resource")),
 	})
 	if err != nil {
@@ -350,38 +339,6 @@ func containsString(values []string, want string) bool {
 		}
 	}
 	return false
-}
-
-func (h HTTP) revoke(w http.ResponseWriter, r *http.Request) {
-	if e := r.ParseForm(); e != nil {
-		writeErr(w, apierr.New("invalid_request", "form body is invalid"))
-		return
-	}
-	raw := strings.TrimSpace(r.Form.Get("token"))
-	if raw == "" {
-		writeErr(w, apierr.New("invalid_request", "token is required"))
-		return
-	}
-	if h.Agents == nil || h.Sessions == nil {
-		writeErr(w, apierr.New("temporarily_unavailable", "token revocation is unavailable"))
-		return
-	}
-	if strings.HasPrefix(raw, "ply_rt_") {
-		ctx := audit.WithCaller(r.Context(), audit.Caller{CredentialType: "oauth_refresh_token"})
-		_, err := h.Agents.RevokeOAuthRefreshToken(ctx, raw)
-		if err != nil {
-			writeErr(w, apierr.New("temporarily_unavailable", "token revocation is unavailable"))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if err := (tokenService{agents: h.Agents, sessions: h.Sessions}).revokeOAuthAccess(r.Context(), secret.New(raw)); err != nil {
-		writeErr(w, apierr.New("temporarily_unavailable", "token revocation is unavailable"))
-		return
-	}
-	// RFC 7009 intentionally hides whether an opaque or JWT token was known.
-	w.WriteHeader(http.StatusOK)
 }
 
 func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
@@ -1136,7 +1093,8 @@ func writeOAuthErr(w http.ResponseWriter, err error) {
 	var publicErr *apierr.Error
 	if errors.As(err, &publicErr) {
 		if publicErr.Code == "invalid_client" {
-			w.Header().Set("WWW-Authenticate", `Basic realm="oauth/token"`)
+			writeStandardOAuthError(w, publicErr)
+			return
 		}
 		writeErr(w, publicErr)
 		return
@@ -1145,30 +1103,59 @@ func writeOAuthErr(w http.ResponseWriter, err error) {
 }
 
 func writeStandardOAuthError(w http.ResponseWriter, err error) {
+	writeOAuthEndpointError(w, err, "oauth/token")
+}
+
+func writeOAuthEndpointError(w http.ResponseWriter, err error, realm string) {
 	var public *apierr.Error
 	if !errors.As(err, &public) {
 		public = apierr.New("temporarily_unavailable", "OAuth operation is unavailable")
 	}
 	if public.Code == "invalid_client" {
-		w.Header().Set("WWW-Authenticate", `Basic realm="oauth/token"`)
+		w.Header().Set("WWW-Authenticate", `Basic realm="`+realm+`"`)
 	}
 	writeJSON(w, apierr.Status(public.Code), map[string]string{"error": public.Code, "error_description": public.Message})
 }
 
-func oauthClientCredentials(r *http.Request) (string, string, error) {
-	formID := strings.TrimSpace(r.Form.Get("client_id"))
-	formSecret := r.Form.Get("client_secret")
-	basicID, basicSecret, basicOK := r.BasicAuth()
-	if basicOK {
-		if formID != "" && formID != basicID {
-			return "", "", apierr.New("invalid_client", "OAuth client authentication failed")
+func parseOAuthForm(r *http.Request) error {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/x-www-form-urlencoded" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		return apierr.New("invalid_request", "OAuth parameters must be sent in the form body")
+	}
+	if err := r.ParseForm(); err != nil {
+		return apierr.New("invalid_request", "form body is invalid")
+	}
+	for _, values := range r.PostForm {
+		if len(values) != 1 {
+			return apierr.New("invalid_request", "OAuth parameters must occur once")
 		}
-		return strings.TrimSpace(basicID), basicSecret, nil
 	}
-	if formID == "" {
-		return "", "", apierr.New("invalid_request", "client_id is required")
+	return nil
+}
+
+type clientCredentials struct {
+	id, method string
+	secret     secret.String
+}
+
+func oauthClientCredentials(r *http.Request, required bool) (clientCredentials, error) {
+	formID := r.PostForm.Get("client_id")
+	if headers := r.Header.Values("Authorization"); len(headers) > 0 {
+		id, password, ok := r.BasicAuth()
+		id, idErr := url.QueryUnescape(id)
+		password, passwordErr := url.QueryUnescape(password)
+		if len(headers) != 1 || !ok || id == "" || idErr != nil || passwordErr != nil || r.PostForm.Has("client_secret") || (r.PostForm.Has("client_id") && id != formID) {
+			return clientCredentials{}, apierr.New("invalid_client", "supply one client authentication method")
+		}
+		return clientCredentials{id: id, secret: secret.New(password), method: "client_secret_basic"}, nil
 	}
-	return formID, formSecret, nil
+	if formID == "" && (required || r.PostForm.Has("client_secret") || r.PostForm.Has("client_id")) {
+		return clientCredentials{}, apierr.New("invalid_client", "OAuth client authentication failed")
+	}
+	if r.PostForm.Has("client_secret") {
+		return clientCredentials{id: formID, secret: secret.New(r.PostForm.Get("client_secret")), method: "client_secret_post"}, nil
+	}
+	return clientCredentials{id: formID, method: "none"}, nil
 }
 
 func parseAuthorizationScopes(raw string) []string {
