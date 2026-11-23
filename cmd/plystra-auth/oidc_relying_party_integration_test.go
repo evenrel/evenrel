@@ -281,6 +281,25 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	if err != nil || claims.Issuer != rpTestIssuer || !slices.Equal(claims.Audience, []string{clientID}) || claims.Nonce != nonce || claims.Subject != subject {
 		t.Fatal("independent RP rejected signature, issuer, audience, subject, expiry or nonce")
 	}
+	t.Run("relying party verification policy", func(t *testing.T) {
+		wrongAudience := verification
+		wrongAudience.ClientID = "app_other_relying_party"
+		if _, err := provider.Verifier(&wrongAudience).Verify(ctx, rawID); err == nil {
+			t.Fatal("a different relying party accepted the ID Token")
+		}
+		wrongAlgorithm := verification
+		wrongAlgorithm.SupportedSigningAlgs = []string{oidc.RS256}
+		if _, err := provider.Verifier(&wrongAlgorithm).Verify(ctx, rawID); err == nil {
+			t.Fatal("a relying party configured for RS256 accepted an ES256 ID Token")
+		}
+	})
+	t.Run("authorization code redemption is one-time", func(t *testing.T) {
+		_, err := config.Exchange(ctx, callback.Query().Get("code"), oauth2.VerifierOption(verifier))
+		var response *oauth2.RetrieveError
+		if !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusBadRequest || response.ErrorCode != "invalid_grant" {
+			t.Fatal("exchanging the redeemed authorization code did not return invalid_grant")
+		}
+	})
 	info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
 	if err != nil || info.Subject != claims.Subject || info.Email != email || !info.EmailVerified {
 		t.Fatal("independent RP did not receive the verified email for the ID Token subject")
