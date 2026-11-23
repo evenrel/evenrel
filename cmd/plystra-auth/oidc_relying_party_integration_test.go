@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/store"
@@ -42,7 +43,7 @@ const rpTestIssuer = "https://auth.example.com"
 
 // Run two independent serve processes behind a single HTTPS issuer. Switch
 // between them at explicit points rather than depending on request scheduling.
-func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmacKey string) (*httptest.Server, func()) {
+func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmacKey string, wrappingKey []byte) (*httptest.Server, func(), []string) {
 	t.Helper()
 	ctx := t.Context()
 	fixture := t.TempDir()
@@ -61,16 +62,15 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 		u.Host = dbAddress
 		return u.String()
 	}
-	var wrappingKey, dataKey [32]byte
-	_, _ = rand.Read(wrappingKey[:])
+	var dataKey [32]byte
 	_, _ = rand.Read(dataKey[:])
-	startProcess := func(name string) *httputil.ReverseProxy {
+	startProcess := func(name string) (*httputil.ReverseProxy, string) {
 		t.Helper()
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal("generate issuer fixture key", err)
 		}
-		pem, err := security.EncryptSigningKeyPEM(key, wrappingKey[:])
+		pem, err := security.EncryptSigningKeyPEM(key, wrappingKey)
 		if err != nil {
 			t.Fatal("encrypt issuer fixture key", err)
 		}
@@ -90,10 +90,10 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 					"PLYSTRA_AUTH_DATABASE_URL": dbURL(database.AppURL), "PLYSTRA_AUTH_MIGRATION_DATABASE_URL": dbURL(database.OwnerURL),
 					"PLYSTRA_AUTH_ISSUER": rpTestIssuer, "PLYSTRA_AUTH_SESSION_HMAC_KEYS": hmacKey,
 					"PLYSTRA_AUTH_DATA_KEY":                   base64.StdEncoding.EncodeToString(dataKey[:]),
-					"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(wrappingKey[:]),
+					"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(wrappingKey),
 					"PLYSTRA_AUTH_SIGNING_KEY_FILE":           containerKeyFile,
 				},
-				ExposedPorts: []string{"8080/tcp"},
+				ExposedPorts: []string{"8080/tcp", "8090/tcp"},
 				WaitingFor:   wait.ForHTTP("/.well-known/openid-configuration").WithPort("8080/tcp"),
 			}, Started: true,
 		})
@@ -111,11 +111,16 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 		if err != nil {
 			t.Fatal(err)
 		}
-		return httputil.NewSingleHostReverseProxy(target)
+		health, err := process.PortEndpoint(ctx, "8090/tcp", "http")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return httputil.NewSingleHostReverseProxy(target), health + "/readyz"
 	}
 	// Independently provisioned files may seed a pristine database. Once
 	// initialized, both processes must use the same persisted issuer key.
-	primary, peer := startProcess("primary"), startProcess("peer")
+	primary, primaryReady := startProcess("primary")
+	peer, peerReady := startProcess("peer")
 	var active atomic.Pointer[httputil.ReverseProxy]
 	active.Store(primary)
 	issuer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +133,7 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 		} else {
 			active.Store(primary)
 		}
-	}
+	}, []string{primaryReady, peerReady}
 }
 
 func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
@@ -164,7 +169,9 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	if err := st.Pool.QueryRow(ctx, `SELECT host(inet_server_addr()), inet_server_port()`).Scan(&host, &port); err != nil {
 		t.Fatal(err)
 	}
-	issuer, switchBackend := startOIDCTestIssuer(t, database, net.JoinHostPort(host, strconv.Itoa(port)), hmacKey)
+	var wrappingKey [32]byte
+	_, _ = rand.Read(wrappingKey[:])
+	issuer, switchBackend, readyURLs := startOIDCTestIssuer(t, database, net.JoinHostPort(host, strconv.Itoa(port)), hmacKey, wrappingKey[:])
 	client := issuer.Client()
 	ctx = oidc.ClientContext(ctx, client)
 	provider, err := oidc.NewProvider(ctx, rpTestIssuer)
@@ -268,7 +275,8 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	var signedIn struct {
 		Data struct {
 			Tokens struct {
-				Access string `json:"access_token"`
+				Access  string `json:"access_token"`
+				Refresh string `json:"refresh_token"`
 			} `json:"tokens"`
 		} `json:"data"`
 	}
@@ -646,6 +654,146 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 				FROM audit_logs WHERE application_id=$1 AND outcome='success'`, app.ID, memberID).Scan(&changes, &minted)
 			if err != nil || changes != 1 || minted != 1 {
 				t.Fatal("expected one audited disable and only the original successful exchange", err)
+			}
+		})
+	})
+
+	t.Run("live signer rotation and recovery across issuer instances", func(t *testing.T) {
+		owner, err := store.Open(ctx, database.OwnerURL)
+		if err != nil {
+			t.Fatal("open deployment fixture for signing key transitions")
+		}
+		t.Cleanup(owner.Close)
+		replacement, err := security.GenerateSigner(rpTestIssuer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := replacement.SealActiveSigningKey(wrappingKey[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.Pool.Exec(ctx, `INSERT INTO signing_keys (kid, issuer, private_key_ciphertext, status)
+			VALUES ($1, $2, $3, 'next')`, next.KID, next.Issuer, next.Ciphertext); err != nil {
+			t.Fatal("stage new issuer key", err)
+		}
+		both := func(check func()) {
+			t.Helper()
+			check()
+			switchBackend()
+			defer switchBackend()
+			check()
+		}
+		kid := func(raw string) string {
+			t.Helper()
+			message, err := jws.ParseString(raw)
+			if err != nil || len(message.Signatures()) != 1 {
+				t.Fatal("missing token signature")
+			}
+			id, ok := message.Signatures()[0].ProtectedHeaders().KeyID()
+			if !ok || id == "" {
+				t.Fatal("missing signing key ID")
+			}
+			return id
+		}
+		published := func(want ...string) {
+			t.Helper()
+			var set struct{ Keys []struct{ KID string } }
+			request(t, http.MethodGet, rpTestIssuer+"/.well-known/jwks.json", "", nil, &set)
+			var got []string
+			for _, key := range set.Keys {
+				got = append(got, key.KID)
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatal("issuer published the wrong signing key set")
+			}
+		}
+		oldID := kid(rawID)
+		both(func() { published(oldID) })
+		// This transaction models the deployment's committed promotion. The
+		// runtime application role only has read access to existing keys.
+		if _, err := owner.Pool.Exec(ctx, `DO $$ BEGIN
+			UPDATE signing_keys SET status='retiring' WHERE status='active';
+			UPDATE signing_keys SET status='active' WHERE status='next';
+		END $$`); err != nil {
+			t.Fatal("promote staged issuer key", err)
+		}
+		pendingCode := func() (string, string, string) {
+			t.Helper()
+			state, nonce, proof := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+			handle := startConsent(t, config, state, nonce, proof)
+			return approve(t, handle, state).Query().Get("code"), proof, nonce
+		}
+		exchange := func(code, proof, nonce string) {
+			t.Helper()
+			tokens, err := config.Exchange(ctx, code, oauth2.VerifierOption(proof))
+			if err != nil {
+				t.Fatal("RP could not exchange its code")
+			}
+			raw, _ := tokens.Extra("id_token").(string)
+			identity, err := idVerifier.Verify(ctx, raw)
+			if err != nil || identity.Subject != subject || identity.Nonce != nonce || kid(raw) != next.KID {
+				t.Fatal("live issuer did not sign with the promoted key")
+			}
+		}
+		both(func() {
+			published(oldID, next.KID)
+			exchange(pendingCode())
+		})
+		code, proof, loginNonce := pendingCode()
+		refresh := map[string]string{"refresh_token": signedIn.Data.Tokens.Refresh}
+		if _, err := owner.Pool.Exec(ctx, `UPDATE signing_keys SET private_key_ciphertext=set_byte(private_key_ciphertext, 0,
+			(get_byte(private_key_ciphertext, 0)+1)%256) WHERE kid=$1`, next.KID); err != nil {
+			t.Fatal("simulate key integrity failure", err)
+		}
+		both(func() {
+			for _, endpoint := range []struct{ path, bearer string }{
+				{"/.well-known/jwks.json", ""}, {"/v1/me/sessions", signedIn.Data.Tokens.Access},
+			} {
+				if status := request(t, http.MethodGet, rpTestIssuer+endpoint.path, endpoint.bearer, nil, nil); status != http.StatusServiceUnavailable {
+					t.Fatalf("%s with unusable key ring returned %d, want 503", endpoint.path, status)
+				}
+			}
+		})
+		for _, endpoint := range readyURLs {
+			if status := request(t, http.MethodGet, endpoint, "", nil, nil); status != http.StatusServiceUnavailable {
+				t.Fatalf("readiness with unusable key ring returned %d, want 503", status)
+			}
+		}
+		result, err := config.Exchange(ctx, code, oauth2.VerifierOption(proof))
+		var rejected *oauth2.RetrieveError
+		if result != nil || !errors.As(err, &rejected) || rejected.Response == nil ||
+			rejected.Response.StatusCode != http.StatusServiceUnavailable || rejected.ErrorCode != "temporarily_unavailable" {
+			t.Fatal("issuer did not report its unavailable signing service to the RP")
+		}
+		if status := request(t, http.MethodPost, rpTestIssuer+"/v1/auth/refresh", "", refresh, nil); status != http.StatusServiceUnavailable {
+			t.Fatalf("session refresh with unusable key ring returned %d, want 503", status)
+		}
+		if _, err := owner.Pool.Exec(ctx, `UPDATE signing_keys SET private_key_ciphertext=$1 WHERE kid=$2`, next.Ciphertext, next.KID); err != nil {
+			t.Fatal("restore the intact issuer key", err)
+		}
+		for _, endpoint := range readyURLs {
+			if status := request(t, http.MethodGet, endpoint, "", nil, nil); status != http.StatusOK {
+				t.Fatalf("readiness after restoring the key ring returned %d, want 200", status)
+			}
+		}
+		exchange(code, proof, loginNonce)
+		var renewed struct {
+			Data struct {
+				Access string `json:"access_token"`
+			}
+		}
+		request(t, http.MethodPost, rpTestIssuer+"/v1/auth/refresh", "", refresh, &renewed)
+		if kid(renewed.Data.Access) != next.KID {
+			t.Fatal("session refresh used a superseded key")
+		}
+		both(func() {
+			published(oldID, next.KID)
+			for _, access := range []string{signedIn.Data.Tokens.Access, renewed.Data.Access} {
+				if status := request(t, http.MethodGet, rpTestIssuer+"/v1/me/sessions", access, nil, nil); status != http.StatusOK {
+					t.Fatalf("valid user token during signing key overlap returned %d, want 200", status)
+				}
 			}
 		})
 	})

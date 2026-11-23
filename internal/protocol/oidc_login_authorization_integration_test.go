@@ -152,7 +152,7 @@ func TestHumanOIDCConsentBindsUnboundAccountSessionAndNeverCreatesDelegation(t *
 	}
 	codeHash := sha256.Sum256([]byte(code))
 	handleHash := sha256.Sum256([]byte(handle))
-	claims, err := f.sessions.VerifyAccess(f.tokens.AccessToken)
+	claims, err := f.sessions.VerifyAccess(t.Context(), f.tokens.AccessToken)
 	if err != nil {
 		t.Fatal(err)
 	}

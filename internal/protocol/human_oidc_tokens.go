@@ -128,7 +128,11 @@ func (s tokenService) humanLoginCode(ctx context.Context, in codeExchangeInput) 
 		if !expiry.After(now) {
 			return invalidLoginCode()
 		}
-		idToken, err := s.sessions.Signer.SignHumanIDToken(security.HumanIDToken{
+		signer, err := s.sessions.CurrentSigner(ctx, q)
+		if err != nil {
+			return err
+		}
+		idToken, err := signer.SignHumanIDToken(security.HumanIDToken{
 			UserID: ids.UserID(code.UserID), ClientID: client.ClientID, Nonce: secret.New(code.Nonce), IssuedAt: now, ExpiresAt: expiry,
 		})
 		if err != nil {

@@ -26,11 +26,12 @@ import (
 
 type Settings struct{ AccessTTL, RefreshTTL, RefreshIdleTTL time.Duration }
 type Service struct {
-	Store    *store.Store
-	Signer   *security.Signer
-	Factors  *factor.Service
-	HMACKeys [][]byte
-	Settings func(context.Context) (Settings, error)
+	Store      *store.Store
+	Signer     *security.Signer
+	LoadSigner func(context.Context, *db.Queries) (*security.Signer, error)
+	Factors    *factor.Service
+	HMACKeys   [][]byte
+	Settings   func(context.Context) (Settings, error)
 }
 type Tokens struct {
 	AccessToken  string `json:"access_token"`
@@ -107,7 +108,7 @@ func (s *Service) CreateForMemberWithMethods(ctx context.Context, userID, member
 	rid := ids.New[ids.RefreshTokenID]("rft")
 	now := time.Now().UTC()
 	exp := now.Add(st.RefreshTTL)
-	var sessionID string
+	var sessionID, jwt string
 	spaceID := ""
 	err = s.Store.InTx(ctx, func(q *db.Queries) error {
 		active, checkErr := activeUser(ctx, q, userID)
@@ -135,12 +136,12 @@ func (s *Service) CreateForMemberWithMethods(ctx context.Context, userID, member
 		}
 		sessionID = row.ID
 		_, e = q.CreateRefreshToken(ctx, db.CreateRefreshTokenParams{ID: string(rid), SessionID: row.ID, FamilyID: string(family), TokenHash: s.hashToken(refresh), ExpiresAt: pgTime(exp)})
+		if e != nil {
+			return e
+		}
+		jwt, e = s.signAccess(ctx, q, security.Claims{Subject: userID, MemberID: memberID, SpaceID: spaceID, Audience: security.DefaultApplicationAudience, ExpiresAt: now.Add(st.AccessTTL).Unix(), IssuedAt: now.Unix(), JWTID: accessID, SessionID: sessionID, Assurance: assurance, AMR: methods, Type: "user"})
 		return e
 	})
-	if err != nil {
-		return Tokens{}, err
-	}
-	jwt, err := s.Signer.Sign(security.Claims{Issuer: s.Signer.Issuer(), Subject: userID, MemberID: memberID, SpaceID: spaceID, Audience: security.DefaultApplicationAudience, ExpiresAt: now.Add(st.AccessTTL).Unix(), IssuedAt: now.Unix(), JWTID: accessID, SessionID: sessionID, Assurance: assurance, AMR: methods, Type: "user"})
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -164,6 +165,7 @@ func (s *Service) RefreshForMember(ctx context.Context, raw, requestedMemberID s
 	assurance := 1
 	var methods []string
 	rejected := false
+	var jwt string
 	err = s.Store.InTx(ctx, func(q *db.Queries) error {
 		var token db.RefreshToken
 		found := false
@@ -247,18 +249,21 @@ func (s *Service) RefreshForMember(ctx context.Context, raw, requestedMemberID s
 		if err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, "user", uid, "auth.session.refresh", sid, "success")
+		if err := audit.Write(ctx, q, "user", uid, "auth.session.refresh", sid, "success"); err != nil {
+			return err
+		}
+		jti, err := randomToken("jti_")
+		if err != nil {
+			return err
+		}
+		jwt, err = s.signAccess(ctx, q, security.Claims{Subject: uid, MemberID: memberID, SpaceID: spaceID, Audience: security.DefaultApplicationAudience, ExpiresAt: now.Add(st.AccessTTL).Unix(), IssuedAt: now.Unix(), JWTID: jti, SessionID: sid, Assurance: assurance, AMR: methods, Type: "user"})
+		return err
 	})
 	if err != nil {
 		return Tokens{}, err
 	}
 	if rejected {
 		return Tokens{}, apierr.New("invalid_grant", "refresh token has been revoked")
-	}
-	jti, _ := randomToken("jti_")
-	jwt, err := s.Signer.Sign(security.Claims{Issuer: s.Signer.Issuer(), Subject: uid, MemberID: memberID, SpaceID: spaceID, Audience: security.DefaultApplicationAudience, ExpiresAt: now.Add(st.AccessTTL).Unix(), IssuedAt: now.Unix(), JWTID: jti, SessionID: sid, Assurance: assurance, AMR: methods, Type: "user"})
-	if err != nil {
-		return Tokens{}, err
 	}
 	return Tokens{AccessToken: jwt, TokenType: "Bearer", ExpiresIn: int64(st.AccessTTL / time.Second), RefreshToken: next, SessionID: sid}, nil
 }
@@ -366,7 +371,7 @@ func (s *Service) agentAccessTx(ctx context.Context, q *db.Queries, memberID, sp
 	if expiresAt.Unix() <= now.Unix() {
 		return Tokens{}, apierr.New("invalid_grant", "delegated token would already be expired")
 	}
-	jwt, err := s.Signer.Sign(security.Claims{Issuer: s.Signer.Issuer(), Subject: memberID, MemberID: memberID, SpaceID: spaceID, Audience: audience, ExpiresAt: expiresAt.Unix(), IssuedAt: now.Unix(), JWTID: jti, Assurance: 1, AMR: []string{"agent_key"}, Actor: ownerChain, Scopes: scopes, Type: "agent", AgentTokenEpoch: agent.TokenEpoch})
+	jwt, err := s.signAccess(ctx, q, security.Claims{Subject: memberID, MemberID: memberID, SpaceID: spaceID, Audience: audience, ExpiresAt: expiresAt.Unix(), IssuedAt: now.Unix(), JWTID: jti, Assurance: 1, AMR: []string{"agent_key"}, Actor: ownerChain, Scopes: scopes, Type: "agent", AgentTokenEpoch: agent.TokenEpoch})
 	if err != nil {
 		return Tokens{}, err
 	}
@@ -481,8 +486,49 @@ func (s *Service) RevokeAllUserSessions(ctx context.Context, userID string) erro
 		return q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: userID})
 	})
 }
-func (s *Service) VerifyAccess(token string) (security.Claims, error) {
-	return s.Signer.Verify(token, time.Now().UTC(), security.DefaultApplicationAudience)
+
+// CurrentSigner resolves the ring for this operation. The local signer is used
+// only in deployments explicitly configured for ephemeral development keys.
+func (s *Service) CurrentSigner(ctx context.Context, q *db.Queries) (*security.Signer, error) {
+	if s.LoadSigner != nil {
+		if q == nil {
+			q = s.Store.RequestQueries(ctx)
+		}
+		signer, err := s.LoadSigner(ctx, q)
+		if err != nil || signer == nil {
+			return nil, apierr.New("temporarily_unavailable", "signing keys are unavailable")
+		}
+		return signer, nil
+	}
+	if s.Signer == nil {
+		return nil, apierr.New("temporarily_unavailable", "signing keys are unavailable")
+	}
+	return s.Signer, nil
+}
+
+func (s *Service) signAccess(ctx context.Context, q *db.Queries, claims security.Claims) (string, error) {
+	signer, err := s.CurrentSigner(ctx, q)
+	if err != nil {
+		return "", err
+	}
+	claims.Issuer = signer.Issuer()
+	return signer.Sign(claims)
+}
+
+func (s *Service) JWKS(ctx context.Context) (map[string]any, error) {
+	signer, err := s.CurrentSigner(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	return signer.JWKS()
+}
+
+func (s *Service) VerifyAccess(ctx context.Context, token string) (security.Claims, error) {
+	signer, err := s.CurrentSigner(ctx, nil)
+	if err != nil {
+		return security.Claims{}, err
+	}
+	return signer.Verify(token, time.Now().UTC(), security.DefaultApplicationAudience)
 }
 
 // Introspect verifies the token cryptographically and then checks the current
@@ -490,13 +536,17 @@ func (s *Service) VerifyAccess(token string) (security.Claims, error) {
 // access tokens are intentionally short lived but session revocation is meant
 // to take effect immediately for online callers.
 func (s *Service) Introspect(ctx context.Context, token, audience string) (security.Claims, bool, error) {
-	return s.IntrospectTx(ctx, s.Store.Queries(), token, audience)
+	return s.IntrospectTx(ctx, s.Store.RequestQueries(ctx), token, audience)
 }
 
 // IntrospectTx reads live identity through the supplied queries. Mutations must
 // first lock the relevant member/owner chains to stabilize status and epochs.
 func (s *Service) IntrospectTx(ctx context.Context, q *db.Queries, token, audience string) (security.Claims, bool, error) {
-	claims, err := s.Signer.Verify(token, time.Now().UTC(), audience)
+	signer, err := s.CurrentSigner(ctx, q)
+	if err != nil {
+		return security.Claims{}, false, err
+	}
+	claims, err := signer.Verify(token, time.Now().UTC(), audience)
 	if err != nil || (claims.Type != "user" && claims.Type != "access" && claims.Type != "agent") {
 		return security.Claims{}, false, nil
 	}

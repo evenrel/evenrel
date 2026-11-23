@@ -58,8 +58,13 @@ see the [Invoice SaaS backend](examples/invoice-saas/README.md).
 Run `plystra-auth migrate` before serving. In deployments that configure an encrypted
 ES256 PEM, use the same initial file, issuer and signing-key encryption key on every replica.
 The first successful startup initializes the shared PostgreSQL signing key set. Later starts
-load that set using the configured issuer and encryption key. Replacing the mounted file
-does not rotate the stored key. A malformed or unreadable stored key stops startup.
+load that set using the configured issuer and encryption key. Running replicas read the
+database ring for issuance, verification, JWKS and readiness. After a rotation commits,
+new tokens use the active key and JWKS publishes the active and retiring public keys.
+An unreadable ring makes the service unready. Requests that need its keys return HTTP
+503 until access is restored. Failed issuance rolls back the consumption of an OAuth
+authorization code or a session refresh token, allowing the caller to retry.
+The mounted file supplies the initial key when the database has no signing keys.
 Development without a configured file continues to use an ephemeral process-local key.
 
 Keep the signing-key encryption key outside PostgreSQL and available to restore its backups.

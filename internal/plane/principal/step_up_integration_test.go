@@ -600,7 +600,7 @@ func TestPrincipalSignInRequiresTOTPAfterPassword(t *testing.T) {
 	if authenticated.Data.Tokens.AccessToken == "" {
 		t.Fatal("TOTP step did not issue an access token")
 	}
-	claims, err := sessions.VerifyAccess(authenticated.Data.Tokens.AccessToken)
+	claims, err := sessions.VerifyAccess(t.Context(), authenticated.Data.Tokens.AccessToken)
 	if err != nil {
 		t.Fatal(err)
 	}

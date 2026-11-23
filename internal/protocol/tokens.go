@@ -49,16 +49,21 @@ func (s tokenService) agentKey(ctx context.Context, raw secret.String, resource 
 
 func (s tokenService) delegated(ctx context.Context, subject, actor secret.String, requested []string, resource string) (session.Tokens, string, error) {
 	resource = strings.TrimSpace(resource)
-	verified, err := s.sessions.Signer.Verify(subject.Value(), time.Now().UTC(), security.DefaultApplicationAudience)
-	if err != nil && resource != "" && resource != security.DefaultApplicationAudience {
-		verified, err = s.sessions.Signer.Verify(subject.Value(), time.Now().UTC(), resource)
-	}
-	if err != nil || verified.Type != "agent" {
-		return session.Tokens{}, "", apierr.New("invalid_grant", "subject token is invalid")
-	}
 	var tokens session.Tokens
 	var scope string
-	err = s.agents.Store.InTx(ctx, func(q *db.Queries) error {
+	err := s.agents.Store.InTx(ctx, func(q *db.Queries) error {
+		signer, err := s.sessions.CurrentSigner(ctx, q)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		verified, err := signer.Verify(subject.Value(), now, security.DefaultApplicationAudience)
+		if err != nil && resource != "" && resource != security.DefaultApplicationAudience {
+			verified, err = signer.Verify(subject.Value(), now, resource)
+		}
+		if err != nil || verified.Type != "agent" {
+			return apierr.New("invalid_grant", "subject token is invalid")
+		}
 		var client application.OAuthClient
 		if verified.Audience != security.DefaultApplicationAudience {
 			if s.applications == nil {

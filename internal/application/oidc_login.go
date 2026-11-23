@@ -104,13 +104,17 @@ func (s *Service) DecideOIDCLogin(ctx context.Context, sessions *session.Service
 	}
 	invalidRequest := apierr.New("invalid_request", "sign-in request is invalid or expired")
 	invalidToken := apierr.New("invalid_token", "an active user session is required")
-	claims, err := sessions.VerifyAccess(bearer.Value())
-	if err != nil || claims.Type != "user" || claims.SessionID == "" {
-		return "", invalidToken
-	}
 	hash := sha256.Sum256([]byte(handle.Value()))
 	var redirectTo string
-	err = s.Store.InTx(ctx, func(q *db.Queries) error {
+	err := s.Store.InTx(ctx, func(q *db.Queries) error {
+		signer, err := sessions.CurrentSigner(ctx, q)
+		if err != nil {
+			return err
+		}
+		claims, err := signer.Verify(bearer.Value(), time.Now().UTC(), security.DefaultApplicationAudience)
+		if err != nil || claims.Type != "user" || claims.SessionID == "" {
+			return invalidToken
+		}
 		appID, err := q.FindOIDCLoginRequestClient(ctx, db.FindOIDCLoginRequestClientParams{RequestHash: hash[:]})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return invalidRequest
