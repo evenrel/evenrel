@@ -30,6 +30,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/plystra/auth/internal/application"
+	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/store"
 	"github.com/plystra/auth/internal/testdb"
@@ -660,9 +661,9 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		})
 	})
 
-	t.Run("publisher secret rotation after code issuance across issuer instances", func(t *testing.T) {
-		spaceID, memberID, bearer, factorSecret := newPublisher(t, "confidential-publisher")
-		registration := map[string]any{"name": "Payroll RP", "human_oidc_enabled": true, "manifest_permissions": []string{},
+	newConfidentialClient := func(t *testing.T, spaceID, bearer, factorSecret string) (string, oauth2.Config) {
+		t.Helper()
+		registration := map[string]any{"name": "Confidential RP", "human_oidc_enabled": true, "manifest_permissions": []string{},
 			"redirect_uris": []string{redirectURI}, "token_endpoint_auth_method": "client_secret_basic"}
 		proof := maps.Clone(registration)
 		proof["space_id"] = spaceID
@@ -680,38 +681,48 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		if app.ID == "" || app.ClientID == "" || app.ClientSecret == "" || app.Method != "client_secret_basic" {
 			t.Fatal("publisher did not receive a confidential login client")
 		}
-		relyingParty := oauth2.Config{ClientID: app.ClientID, ClientSecret: app.ClientSecret, Endpoint: endpoint, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID}}
+		return app.ID, oauth2.Config{ClientID: app.ClientID, ClientSecret: app.ClientSecret, Endpoint: endpoint, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID}}
+	}
+	rotateOnPeer := func(t *testing.T, appID, bearer, factorSecret string, grace int32) application.OAuthSecretRotation {
+		t.Helper()
+		switchBackend()
+		defer switchBackend()
+		stepUpPublisher(t, bearer, factorSecret, application.RotateOAuthSecretOperation, map[string]any{"application_id": appID, "grace_period_seconds": grace}, time.Now().Add(30*time.Second))
+		var rotated struct {
+			Data application.OAuthSecretRotation
+		}
+		post(t, "/v1/applications/"+appID+"/oauth-client-secret/rotate", bearer, map[string]int32{"grace_period_seconds": grace}, &rotated)
+		return rotated.Data
+	}
+	invalidTokenClient := func(token *oauth2.Token, err error) bool {
+		var invalid *oauth2.RetrieveError
+		return token == nil && errors.As(err, &invalid) && invalid.ErrorCode == "invalid_client" && invalid.Response != nil &&
+			invalid.Response.StatusCode == http.StatusUnauthorized && invalid.Response.Header.Get("WWW-Authenticate") == `Basic realm="oauth/token"`
+	}
+
+	t.Run("publisher secret rotation after code issuance across issuer instances", func(t *testing.T) {
+		spaceID, memberID, bearer, factorSecret := newPublisher(t, "confidential-publisher")
+		appID, relyingParty := newConfidentialClient(t, spaceID, bearer, factorSecret)
+		oldSecret := relyingParty.ClientSecret
 		state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 		callback := approve(t, startConsent(t, relyingParty, state, nonce, verifier), state)
 		code := callback.Query().Get("code")
-		var rotated struct {
-			Data struct {
-				ClientSecret string `json:"client_secret"`
-				ClientID     string `json:"client_id"`
-			}
-		}
-		func() {
-			switchBackend()
-			defer switchBackend()
-			stepUpPublisher(t, bearer, factorSecret, "applications.oauth_client_secret.rotate", map[string]any{"application_id": app.ID, "grace_period_seconds": 0}, time.Now().Add(30*time.Second))
-			post(t, "/v1/applications/"+app.ID+"/oauth-client-secret/rotate", bearer, map[string]int{"grace_period_seconds": 0}, &rotated)
-		}()
-		if rotated.Data.ClientID != app.ClientID || rotated.Data.ClientSecret == "" || rotated.Data.ClientSecret == app.ClientSecret {
+		rotated := rotateOnPeer(t, appID, bearer, factorSecret, 0)
+		if rotated.ApplicationID != appID || rotated.ClientID != relyingParty.ClientID || rotated.ClientSecret == "" ||
+			rotated.ClientSecret.Value() == oldSecret || rotated.PreviousSecretExpiresAt != nil {
 			t.Fatal("peer did not rotate the original client credential")
 		}
 		stale, err := relyingParty.Exchange(ctx, code, oauth2.VerifierOption(verifier))
-		var invalid *oauth2.RetrieveError
-		if stale != nil || !errors.As(err, &invalid) || invalid.ErrorCode != "invalid_client" || invalid.Response == nil ||
-			invalid.Response.StatusCode != http.StatusUnauthorized || invalid.Response.Header.Get("WWW-Authenticate") != `Basic realm="oauth/token"` {
+		if !invalidTokenClient(stale, err) {
 			t.Fatal("the issuing process did not reject the stale client secret")
 		}
-		relyingParty.ClientSecret = rotated.Data.ClientSecret
+		relyingParty.ClientSecret = rotated.ClientSecret.Value()
 		tokens, err := relyingParty.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 		if err != nil || !tokens.Valid() {
 			t.Fatal("the current secret could not redeem the outstanding code")
 		}
 		id, _ := tokens.Extra("id_token").(string)
-		verified, err := provider.Verifier(&oidc.Config{ClientID: app.ClientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, id)
+		verified, err := provider.Verifier(&oidc.Config{ClientID: relyingParty.ClientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, id)
 		if err != nil || verified.Subject != subject || verified.Nonce != nonce {
 			t.Fatal("the relying party could not verify the original user's identity")
 		}
@@ -729,7 +740,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 				t.Fatal("could not construct a revocation request")
 			}
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.SetBasicAuth(url.QueryEscape(app.ClientID), url.QueryEscape(password))
+			req.SetBasicAuth(url.QueryEscape(relyingParty.ClientID), url.QueryEscape(password))
 			resp, err := client.Do(req)
 			if err != nil {
 				t.Fatal("revocation request failed")
@@ -748,7 +759,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		func() {
 			switchBackend()
 			defer switchBackend()
-			revoke(app.ClientSecret, http.StatusUnauthorized)
+			revoke(oldSecret, http.StatusUnauthorized)
 			userInfo, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(tokens))
 			if err != nil || userInfo.Subject != subject {
 				t.Fatal("failed revocation consumed the relying party's credential")
@@ -762,9 +773,139 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		err = st.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE action='application.register' AND member_id=$2 AND space_id=$3),
 			count(*) FILTER (WHERE action='application.oauth_client_secret.rotate' AND member_id=$2 AND space_id=$3),
 			count(*) FILTER (WHERE action='oidc.login.exchange' AND user_id=$4)
-			FROM audit_logs WHERE application_id=$1 AND outcome='success'`, app.ID, memberID, spaceID, subject).Scan(&registered, &rotations, &exchanges)
+			FROM audit_logs WHERE application_id=$1 AND outcome='success'`, appID, memberID, spaceID, subject).Scan(&registered, &rotations, &exchanges)
 		if err != nil || registered != 1 || rotations != 1 || exchanges != 1 {
 			t.Fatal("expected one publisher registration, one rotation and one successful login exchange")
+		}
+	})
+
+	t.Run("publisher secret grace is bounded across issuer instances", func(t *testing.T) {
+		spaceID, memberID, bearer, factorSecret := newPublisher(t, "confidential-grace-publisher")
+		appID, previous := newConfidentialClient(t, spaceID, bearer, factorSecret)
+		type login struct{ code, nonce, verifier string }
+		newLogin := func() login {
+			state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+			callback := approve(t, startConsent(t, previous, state, nonce, verifier), state)
+			return login{code: callback.Query().Get("code"), nonce: nonce, verifier: verifier}
+		}
+		previousLogin, currentLogin, pending := newLogin(), newLogin(), newLogin()
+
+		const grace int32 = 120
+		databaseTime := func() time.Time {
+			t.Helper()
+			var now time.Time
+			if err := st.Pool.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+				t.Fatal("could not read the issuer database clock", err)
+			}
+			return now
+		}
+		before := databaseTime()
+		rotated := rotateOnPeer(t, appID, bearer, factorSecret, grace)
+		after := databaseTime()
+		window := time.Duration(grace) * time.Second
+		if rotated.ApplicationID != appID || rotated.ClientID != previous.ClientID || rotated.ClientSecret == "" ||
+			rotated.ClientSecret.Value() == previous.ClientSecret || rotated.PreviousSecretExpiresAt == nil ||
+			rotated.PreviousSecretExpiresAt.Before(before.Add(window)) || rotated.PreviousSecretExpiresAt.After(after.Add(window)) {
+			t.Fatal("rotation did not preserve the client binding and return a database-bounded grace deadline")
+		}
+		current := previous
+		current.ClientSecret = rotated.ClientSecret.Value()
+		idVerifier := provider.Verifier(&oidc.Config{ClientID: previous.ClientID, SupportedSigningAlgs: []string{oidc.ES256}})
+		expectLogin := func(config oauth2.Config, attempt login) {
+			t.Helper()
+			tokens, err := config.Exchange(ctx, attempt.code, oauth2.VerifierOption(attempt.verifier))
+			if err != nil || !tokens.Valid() || tokens.RefreshToken != "" {
+				t.Fatal("valid confidential credentials could not redeem the login code")
+			}
+			rawID, _ := tokens.Extra("id_token").(string)
+			identity, err := idVerifier.Verify(ctx, rawID)
+			if err != nil || identity.Subject != subject || identity.Nonce != attempt.nonce {
+				t.Fatal("relying party could not verify the signed account and nonce")
+			}
+		}
+		expectLogin(previous, previousLogin)
+		func() {
+			switchBackend()
+			defer switchBackend()
+			expectLogin(current, currentLogin)
+		}()
+
+		lockCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		mutation, err := st.BeginIdempotency(lockCtx)
+		if err != nil {
+			t.Fatal("could not begin the fixture transaction", err)
+		}
+		defer func() { _ = mutation.Rollback(context.Background()) }()
+		var blockerPID int32
+		if err := st.InTx(mutation.Context(lockCtx), func(q *db.Queries) error {
+			tx, _ := q.Transaction()
+			return tx.QueryRow(lockCtx, "SELECT pg_backend_pid() FROM applications WHERE id=$1 FOR UPDATE", appID).Scan(&blockerPID)
+		}); err != nil {
+			t.Fatal("could not hold the application row lock", err)
+		}
+		rejected := make(chan bool, 1)
+		go func() {
+			tokens, err := previous.Exchange(lockCtx, pending.code, oauth2.VerifierOption(pending.verifier))
+			rejected <- invalidTokenClient(tokens, err)
+		}()
+		for {
+			var waiting bool
+			if err := st.Pool.QueryRow(lockCtx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname=current_database() AND $1 = ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&waiting); err != nil {
+				t.Fatal("could not observe the issuing process waiting on the application row", err)
+			}
+			if waiting {
+				break
+			}
+			select {
+			case <-rejected:
+				t.Fatal("the issuing process did not wait for the application row lock")
+			case <-lockCtx.Done():
+				t.Fatal(lockCtx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		// Move the fixture's cutoff to the current database clock while the exchange is
+		// waiting. This exercises the expiry boundary without waiting the whole window.
+		if err := st.InTx(mutation.Context(lockCtx), func(q *db.Queries) error {
+			tx, _ := q.Transaction()
+			changed, err := tx.Exec(lockCtx, `UPDATE applications SET oauth_previous_secret_expires_at=clock_timestamp()
+				WHERE id=$1 AND oauth_previous_secret_expires_at>clock_timestamp()`, appID)
+			if err != nil {
+				return err
+			}
+			if changed.RowsAffected() != 1 {
+				return errors.New("previous secret is no longer inside its grace window")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal("could not advance the previous secret to its expiry boundary", err)
+		}
+		if err := mutation.Commit(lockCtx); err != nil {
+			t.Fatal("could not release the application row lock", err)
+		}
+		select {
+		case invalid := <-rejected:
+			if !invalid {
+				t.Fatal("the issuing process accepted a previous secret past its deadline")
+			}
+		case <-lockCtx.Done():
+			t.Fatal(lockCtx.Err())
+		}
+		// The rejected request must leave the same code and PKCE proof usable.
+		func() {
+			switchBackend()
+			defer switchBackend()
+			expectLogin(current, pending)
+		}()
+		var rotations, exchanges int
+		if err := st.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE action='application.oauth_client_secret.rotate'
+				AND member_id=$2 AND space_id=$3 AND (metadata->>'previous_secret_expires_at')::timestamptz=$5),
+			count(*) FILTER (WHERE action='oidc.login.exchange' AND user_id=$4)
+			FROM audit_logs WHERE application_id=$1 AND outcome='success'`,
+			appID, memberID, spaceID, subject, *rotated.PreviousSecretExpiresAt).Scan(&rotations, &exchanges); err != nil || rotations != 1 || exchanges != 3 {
+			t.Fatal("expected the original grace deadline in one rotation audit and exactly three successful exchanges", err)
 		}
 	})
 
