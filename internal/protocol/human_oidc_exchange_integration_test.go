@@ -14,12 +14,16 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/credential"
 	"github.com/plystra/auth/internal/db"
+	"github.com/plystra/auth/internal/factor"
+	"github.com/plystra/auth/internal/plane/principal"
 	"github.com/plystra/auth/internal/route"
+	"github.com/plystra/auth/internal/secret"
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/session"
 	"github.com/plystra/auth/internal/store"
@@ -27,12 +31,14 @@ import (
 )
 
 type humanRP struct {
-	st       *store.Store
-	host     *httptest.Server
-	provider *oidc.Provider
-	config   oauth2.Config
-	session  session.Tokens
-	signer   *security.Signer
+	st            *store.Store
+	host          *httptest.Server
+	provider      *oidc.Provider
+	config        oauth2.Config
+	session       session.Tokens
+	signer        *security.Signer
+	applicationID string
+	factorSecret  secret.String
 }
 
 func newHumanRP(t *testing.T) *humanRP {
@@ -58,7 +64,7 @@ func humanRPWithAuthMethod(t *testing.T, managed bool) *humanRP {
 		t.Fatal(err)
 	}
 	authz := &authorization.Service{Store: st}
-	space, _, err := authz.CreateSpace(ctx, "usr_human_rp", "RP Publisher", "rp-publisher")
+	space, publisher, err := authz.CreateSpace(ctx, "usr_human_rp", "RP Publisher", "rp-publisher")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,15 +72,11 @@ func humanRPWithAuthMethod(t *testing.T, managed bool) *humanRP {
 	const callback = "https://rp.example.test/callback"
 	password := "test value:+%"
 	key := []byte(strings.Repeat("k", 32))
-	method, legacyHash := "none", application.HMACClientSecretHash(key, password)
-	var managedHash []byte
-	if managed {
-		password = "ply_ocs_" + oauth2.GenerateVerifier()
-		method, legacyHash, managedHash = "client_secret_basic", nil, application.HMACClientSecretHash(key, password)
-	}
-	if _, err := st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id,client_secret_hash,redirect_uris,human_oidc_enabled,token_endpoint_auth_method,oauth_client_secret_hash)
-		VALUES ('app_human_rp',$1,'Test RP',$2,$3,jsonb_build_array($4::text),true,$5,$6)`, space.ID, client, legacyHash, callback, method, managedHash); err != nil {
-		t.Fatal(err)
+	if !managed {
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id,client_secret_hash,redirect_uris,human_oidc_enabled)
+			VALUES ('app_human_rp',$1,'Test RP',$2,$3,jsonb_build_array($4::text),true)`, space.ID, client, application.HMACClientSecretHash(key, password), callback); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var mux http.ServeMux
 	apps := &application.Service{Store: st, HMACKeys: [][]byte{key}}
@@ -87,6 +89,12 @@ func humanRPWithAuthMethod(t *testing.T, managed bool) *humanRP {
 	sessions.Signer, err = security.GenerateSigner(issuer)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if managed {
+		sessions.Factors = &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32))}
+		authz.StepUp, apps.Authorization, apps.StepUp = sessions, authz, sessions
+		api := &principal.API{Authorization: authz, Applications: apps, Sessions: sessions, Signer: sessions.Signer, Factors: sessions.Factors}
+		api.Register(humago.New(&mux, route.HumaConfig("RP publisher", "1")))
 	}
 	(HTTP{Issuer: issuer, Applications: apps, Sessions: sessions}).Register(&mux)
 	mux.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -103,13 +111,31 @@ func humanRPWithAuthMethod(t *testing.T, managed bool) *humanRP {
 	if err != nil {
 		t.Fatal("independent relying party could not discover the provider")
 	}
-	tokens, err := sessions.Create(ctx, "usr_human_rp", nil, "test-rp-session", 1)
+	var tokens session.Tokens
+	if managed {
+		tokens, err = sessions.CreateForMember(ctx, "usr_human_rp", publisher.ID, nil, "publisher", 1)
+	} else {
+		tokens, err = sessions.Create(ctx, "usr_human_rp", nil, "test-rp-session", 1)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := oauth2.Config{ClientID: client, ClientSecret: password, RedirectURL: callback, Endpoint: provider.Endpoint()}
 	config.Endpoint.AuthStyle = oauth2.AuthStyleInHeader
-	return &humanRP{st: st, host: host, provider: provider, config: config, session: tokens, signer: sessions.Signer}
+	rp := &humanRP{st: st, host: host, provider: provider, config: config, session: tokens, signer: sessions.Signer}
+	if managed {
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO authorization_grants (id,space_id,permission_keys,grantee_member_id,scope,anchor_space_id,granted_by)
+			VALUES ('grt_rp_publisher',$1,'["auth.applications:manage"]',$2,'space',$1,$2)`, space.ID, publisher.ID); err != nil {
+			t.Fatal(err)
+		}
+		enrollment, err := sessions.Factors.BeginTOTP(ctx, "usr_human_rp", "rp@example.test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rp.factorSecret = enrollment.Secret
+		rp.registerClient(t, space.ID)
+	}
+	return rp
 }
 
 func (rp *humanRP) authorize(t *testing.T, scopes ...string) (string, string) {

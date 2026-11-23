@@ -1,8 +1,10 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,8 +16,60 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/db"
+	"github.com/pquerna/otp/totp"
 	"golang.org/x/oauth2"
 )
+
+func (rp *humanRP) publisherPost(t *testing.T, path string, body any, result any) {
+	t.Helper()
+	payload, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, rp.host.URL+path, bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal("could not create publisher request")
+	}
+	req.Header.Set("Authorization", "Bearer "+rp.session.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := rp.host.Client().Do(req)
+	if err != nil {
+		t.Fatal("publisher request failed")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("publisher %s returned HTTP %d", path, resp.StatusCode)
+	}
+	if result != nil && json.NewDecoder(resp.Body).Decode(result) != nil {
+		t.Fatal("publisher response was invalid")
+	}
+}
+
+func (rp *humanRP) provePublisherRequest(t *testing.T, operation string, body any, at time.Time) {
+	t.Helper()
+	code, err := totp.GenerateCode(rp.factorSecret.Value(), at)
+	if err != nil {
+		t.Fatal("could not generate a step-up code")
+	}
+	rp.publisherPost(t, "/v1/auth/step-up", map[string]any{"operation": operation, "request": body, "mfa_code": code}, nil)
+}
+
+func (rp *humanRP) registerClient(t *testing.T, space string) {
+	t.Helper()
+	body := map[string]any{"name": "Test RP", "manifest_permissions": []string{}, "redirect_uris": []string{rp.config.RedirectURL},
+		"human_oidc_enabled": true, "token_endpoint_auth_method": "client_secret_basic"}
+	proof := maps.Clone(body)
+	proof["space_id"] = space
+	rp.provePublisherRequest(t, "applications.register", proof, time.Now())
+	var created struct {
+		Data application.RegisteredApplication
+	}
+	rp.publisherPost(t, "/v1/spaces/"+space+"/applications", body, &created)
+	if created.Data.ClientID == "" || created.Data.ClientSecret.Value() == "" {
+		t.Fatal("registration did not return client credentials")
+	}
+	rp.applicationID, rp.config.ClientID, rp.config.ClientSecret = created.Data.ID, created.Data.ClientID, created.Data.ClientSecret.Value()
+}
 
 func clientForm(t *testing.T, endpoint string, form url.Values, method, clientID, password string) *http.Request {
 	t.Helper()
@@ -80,6 +134,14 @@ func TestPublisherManagedBasicRelyingPartyLoginAndRevocation(t *testing.T) {
 		}
 		requireInvalidClient(t, send(clientForm(t, rp.config.Endpoint.TokenURL, form, method, rp.config.ClientID, password)), "oauth/token")
 	}
+	rp.provePublisherRequest(t, application.RotateOAuthSecretOperation, map[string]any{"application_id": rp.applicationID, "grace_period_seconds": 0}, time.Now().Add(30*time.Second))
+	var rotated struct {
+		Data application.OAuthSecretRotation
+	}
+	rp.publisherPost(t, "/v1/applications/"+rp.applicationID+"/oauth-client-secret/rotate", map[string]any{"grace_period_seconds": 0}, &rotated)
+	expired := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "code_verifier": {verifier}, "redirect_uri": {rp.config.RedirectURL}}
+	requireInvalidClient(t, send(clientForm(t, rp.config.Endpoint.TokenURL, expired, "basic", rp.config.ClientID, rp.config.ClientSecret)), "oauth/token")
+	rp.config.ClientSecret = rotated.Data.ClientSecret.Value()
 	token, err := rp.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil || token == nil {
 		t.Fatal("authenticated PKCE exchange failed after rejected credentials")
@@ -102,7 +164,7 @@ func TestPublisherManagedBasicRelyingPartyLoginAndRevocation(t *testing.T) {
 		}
 		requireInvalidClient(t, revoke(rp.config.ClientID, password, method), "oauth/revoke")
 	}
-	if _, err := rp.st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id) SELECT 'app_other_rp',space_id,'Other RP','other-rp' FROM applications WHERE id='app_human_rp'`); err != nil {
+	if _, err := rp.st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id) SELECT 'app_other_rp',space_id,'Other RP','other-rp' FROM applications WHERE id=$1`, rp.applicationID); err != nil {
 		t.Fatal(err)
 	}
 	foreign := revoke("other-rp", "", "none")
