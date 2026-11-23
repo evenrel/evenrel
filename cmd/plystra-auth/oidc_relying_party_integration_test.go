@@ -327,7 +327,27 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 			})
 		}
 	})
-	// The correctly authenticated exchange must still redeem the original code.
+	t.Run("code is bound to the original verifier and redirect URI", func(t *testing.T) {
+		wrongRedirect := config
+		wrongRedirect.RedirectURL += "/"
+		for _, tc := range []struct {
+			name     string
+			client   oauth2.Config
+			verifier string
+		}{
+			{"verifier", config, oauth2.GenerateVerifier()},
+			{"redirect URI", wrongRedirect, verifier},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				credentials, err := tc.client.Exchange(ctx, callback.Query().Get("code"), oauth2.VerifierOption(tc.verifier))
+				var response *oauth2.RetrieveError
+				if credentials != nil || !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusBadRequest || response.ErrorCode != "invalid_grant" {
+					t.Fatal("exchange must reject a mismatched authorization code binding without issuing credentials")
+				}
+			})
+		}
+	})
+	// Failed exchanges must leave the original code redeemable by its legitimate client.
 	if status := request(t, http.MethodGet, callback.String(), "", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("independent RP rejected callback with status %d", status)
 	}
