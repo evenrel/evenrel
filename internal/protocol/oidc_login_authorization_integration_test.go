@@ -49,6 +49,12 @@ func (f oidcConsentFixture) start(t *testing.T, q url.Values, wantStatus int) st
 	if err != nil {
 		t.Fatal(err)
 	}
+	var before time.Time
+	if wantStatus == http.StatusOK {
+		if err := f.store.Pool.QueryRow(t.Context(), "SELECT clock_timestamp()").Scan(&before); err != nil {
+			t.Fatal(err)
+		}
+	}
 	resp, err := f.server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -66,9 +72,16 @@ func (f oidcConsentFixture) start(t *testing.T, q url.Values, wantStatus int) st
 		t.Fatal(err)
 	}
 	if wantStatus == http.StatusOK {
-		if !strings.HasPrefix(body.RequestID, "olr_") || time.Until(body.ExpiresAt) <= 0 ||
-			time.Until(body.ExpiresAt) > 5*time.Minute || !slices.Equal(body.Scopes, strings.Fields(q.Get("scope"))) {
-			t.Fatal("login request metadata did not bind expected type, lifetime or scope")
+		if !strings.HasPrefix(body.RequestID, "olr_") || !slices.Equal(body.Scopes, strings.Fields(q.Get("scope"))) {
+			t.Fatal("login request metadata did not bind the expected type or scope")
+		}
+		digest := sha256.Sum256([]byte(body.RequestID))
+		var stored, after time.Time
+		if err := f.store.Pool.QueryRow(t.Context(), "SELECT expires_at, clock_timestamp() FROM oidc_login_requests WHERE request_hash=$1", digest[:]).Scan(&stored, &after); err != nil {
+			t.Fatal(err)
+		}
+		if !body.ExpiresAt.Equal(stored) || stored.Before(before.Add(5*time.Minute)) || stored.After(after.Add(5*time.Minute)) {
+			t.Fatal("login request expiry does not match the stored five-minute lifetime")
 		}
 	} else if body.RequestID != "" {
 		t.Fatal("rejected input issued an authorization request")
