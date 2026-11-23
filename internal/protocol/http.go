@@ -408,7 +408,12 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 		}
 		user, err := h.Accounts.Me(r.Context(), claims)
 		if err != nil {
-			unauthorized("the access token is invalid")
+			var public *apierr.Error
+			if errors.As(err, &public) && public.GetStatus() == http.StatusUnauthorized {
+				unauthorized("the access token is invalid")
+			} else {
+				writeErr(w, apierr.New("temporarily_unavailable", "userinfo is unavailable"))
+			}
 			return
 		}
 		body := map[string]any{"sub": user.ID, "email": user.Email, "email_verified": user.EmailVerified}
