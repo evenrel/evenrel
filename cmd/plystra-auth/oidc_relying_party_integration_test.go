@@ -299,6 +299,35 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	if status := request(t, http.MethodGet, rpTestIssuer+"/v1/me/sessions", signedIn.Data.Tokens.Access, nil, nil); status != http.StatusOK {
 		t.Fatalf("peer rejected the primary's account access token with status %d", status)
 	}
+	t.Run("confidential client rejects missing and wrong secrets", func(t *testing.T) {
+		missing := config
+		missing.ClientSecret = ""
+		missing.Endpoint.AuthStyle = oauth2.AuthStyleInParams
+		wrong := config
+		wrong.ClientSecret = oauth2.GenerateVerifier()
+		for _, tc := range []struct {
+			name   string
+			client oauth2.Config
+		}{{"missing", missing}, {"wrong", wrong}} {
+			t.Run(tc.name, func(t *testing.T) {
+				code := callback.Query().Get("code")
+				credentials, err := tc.client.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+				var response *oauth2.RetrieveError
+				if credentials != nil || !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusUnauthorized || response.ErrorCode != "invalid_client" {
+					t.Fatal("confidential exchange must reject invalid client authentication without issuing credentials")
+				}
+				if response.Response.Header.Get("WWW-Authenticate") != `Basic realm="oauth/token"` {
+					t.Fatal("confidential exchange did not return its client authentication challenge")
+				}
+				for _, value := range []string{code, verifier, clientSecret, wrong.ClientSecret} {
+					if bytes.Contains(response.Body, []byte(value)) {
+						t.Fatal("client authentication error disclosed a credential")
+					}
+				}
+			})
+		}
+	})
+	// The correctly authenticated exchange must still redeem the original code.
 	if status := request(t, http.MethodGet, callback.String(), "", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("independent RP rejected callback with status %d", status)
 	}
