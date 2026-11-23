@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/plystra/auth/internal/application"
@@ -136,7 +138,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	endpoint := provider.Endpoint()
 	endpoint.AuthStyle = oauth2.AuthStyleInHeader
 	rp := httptest.NewUnstartedServer(nil)
-	redirectURI := "http://" + rp.Listener.Addr().String() + "/callback"
+	redirectURI := "https://" + rp.Listener.Addr().String() + "/callback"
 	redirects, err := json.Marshal([]string{redirectURI})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +149,6 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	}
 	state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 	config := oauth2.Config{ClientID: clientID, ClientSecret: clientSecret, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID, "email"}, Endpoint: endpoint}
-	authorize := config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
 	result := make(chan *oauth2.Token, 1)
 	rp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/callback" || r.URL.Query().Get("state") != state || r.URL.Query().Get("code") == "" {
@@ -166,10 +167,10 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 			w.WriteHeader(http.StatusConflict)
 		}
 	})
-	rp.Start()
+	rp.StartTLS()
 	t.Cleanup(rp.Close)
 
-	request := func(method, path, bearer string, input any, out any) int {
+	request := func(t *testing.T, method, path, bearer string, input any, out any) int {
 		t.Helper()
 		var body io.Reader
 		if input != nil {
@@ -204,21 +205,27 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 		return res.StatusCode
 	}
-	var pending struct {
-		Handle string   `json:"request_id"`
-		Scopes []string `json:"scopes"`
+	startConsent := func(t *testing.T, state, nonce, verifier string) string {
+		t.Helper()
+		var pending struct {
+			Handle string   `json:"request_id"`
+			Scopes []string `json:"scopes"`
+		}
+		authorize := config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+		request(t, http.MethodGet, authorize, "", nil, &pending)
+		if pending.Handle == "" || !slices.Equal(pending.Scopes, config.Scopes) {
+			t.Fatal("unexpected disclosure request")
+		}
+		return pending.Handle
 	}
-	request(http.MethodGet, authorize, "", nil, &pending)
-	if pending.Handle == "" || !slices.Equal(pending.Scopes, config.Scopes) {
-		t.Fatal("unexpected disclosure request")
-	}
+	handle := startConsent(t, state, nonce, verifier)
 	var attempt struct {
 		Data struct {
 			ID   string `json:"attempt_id"`
 			Next string `json:"next_step"`
 		} `json:"data"`
 	}
-	request(http.MethodPost, rpTestIssuer+"/v1/auth/sign-in", "", map[string]string{"email": email}, &attempt)
+	request(t, http.MethodPost, rpTestIssuer+"/v1/auth/sign-in", "", map[string]string{"email": email}, &attempt)
 	if attempt.Data.Next != "password" || attempt.Data.ID == "" {
 		t.Fatal("issuer did not start password authentication")
 	}
@@ -229,24 +236,33 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 			} `json:"tokens"`
 		} `json:"data"`
 	}
-	request(http.MethodPost, rpTestIssuer+"/v1/auth/sign-in/"+attempt.Data.ID, "", map[string]string{"password": password}, &signedIn)
-	var consent struct {
-		Redirect string `json:"redirect_to"`
+	request(t, http.MethodPost, rpTestIssuer+"/v1/auth/sign-in/"+attempt.Data.ID, "", map[string]string{"password": password}, &signedIn)
+	approve := func(t *testing.T, handle, state string) *url.URL {
+		t.Helper()
+		var consent struct {
+			Redirect string `json:"redirect_to"`
+		}
+		request(t, http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access, map[string]string{"request_id": handle, "decision": "approve"}, &consent)
+		callback, err := url.Parse(consent.Redirect)
+		if err != nil || callback.Query().Get("state") != state || callback.Query().Get("code") == "" {
+			t.Fatal("consent did not return a code bound to the RP state")
+		}
+		target := *callback
+		target.RawQuery = ""
+		if target.String() != redirectURI {
+			t.Fatal("unexpected consent callback")
+		}
+		return callback
 	}
-	request(http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access, map[string]string{"request_id": pending.Handle, "decision": "approve"}, &consent)
-	callback, err := url.Parse(consent.Redirect)
-	registered, parseErr := url.Parse(redirectURI)
-	if err != nil || parseErr != nil || callback.Scheme != registered.Scheme || callback.Host != registered.Host || callback.Path != registered.Path {
-		t.Fatal("unexpected consent callback")
-	}
+	callback := approve(t, handle, state)
 	incorrect := *callback
 	query := incorrect.Query()
 	query.Set("state", oauth2.GenerateVerifier())
 	incorrect.RawQuery = query.Encode()
-	if status := request(http.MethodGet, incorrect.String(), "", nil, nil); status != http.StatusBadRequest {
+	if status := request(t, http.MethodGet, incorrect.String(), "", nil, nil); status != http.StatusBadRequest {
 		t.Fatal("RP accepted an uncorrelated callback")
 	}
-	if status := request(http.MethodGet, consent.Redirect, "", nil, nil); status != http.StatusNoContent {
+	if status := request(t, http.MethodGet, callback.String(), "", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("independent RP rejected callback with status %d", status)
 	}
 	var token *oauth2.Token
@@ -259,7 +275,9 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	if !ok || rawID == "" || token.AccessToken == "" || token.RefreshToken != "" {
 		t.Fatal("invalid login token response")
 	}
-	claims, err := provider.Verifier(&oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, rawID)
+	verification := oidc.Config{ClientID: clientID, SupportedSigningAlgs: []string{oidc.ES256}}
+	idVerifier := provider.Verifier(&verification)
+	claims, err := idVerifier.Verify(ctx, rawID)
 	if err != nil || claims.Issuer != rpTestIssuer || !slices.Equal(claims.Audience, []string{clientID}) || claims.Nonce != nonce || claims.Subject != subject {
 		t.Fatal("independent RP rejected signature, issuer, audience, subject, expiry or nonce")
 	}
@@ -272,8 +290,42 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		t.Fatal("UserInfo returned fields outside openid and email")
 	}
 	for _, path := range []string{"/oauth/userinfo", "/v1/me"} {
-		if status := request(http.MethodGet, rpTestIssuer+path, rawID, nil, nil); status != http.StatusUnauthorized {
+		if status := request(t, http.MethodGet, rpTestIssuer+path, rawID, nil, nil); status != http.StatusUnauthorized {
 			t.Fatalf("ID Token on %s returned %d", path, status)
 		}
 	}
+
+	t.Run("original session sign-out", func(t *testing.T) {
+		nextState, nextVerifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+		nextHandle := startConsent(t, nextState, oauth2.GenerateVerifier(), nextVerifier)
+		next := approve(t, nextHandle, nextState)
+		nextCode := next.Query().Get("code")
+		if nextCode == callback.Query().Get("code") {
+			t.Fatal("second consent reused the already exchanged code")
+		}
+		var signOut struct{ Data struct{ Revoked bool } }
+		request(t, http.MethodPost, rpTestIssuer+"/v1/auth/sign-out", signedIn.Data.Tokens.Access, nil, &signOut)
+		if !signOut.Data.Revoked {
+			t.Fatal("auth did not revoke the originating user session")
+		}
+		if status := request(t, http.MethodGet, rpTestIssuer+"/oauth/userinfo", token.AccessToken, nil, nil); status != http.StatusUnauthorized {
+			t.Fatalf("UserInfo after sign-out returned %d", status)
+		}
+		_, err := config.Exchange(ctx, nextCode, oauth2.VerifierOption(nextVerifier))
+		var response *oauth2.RetrieveError
+		if !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusBadRequest || response.ErrorCode != "invalid_grant" {
+			t.Fatal("pending authorization code did not return invalid_grant after sign-out")
+		}
+		remaining, err := idVerifier.Verify(ctx, rawID)
+		if err != nil || remaining.Subject != claims.Subject || remaining.Nonce != nonce || !remaining.Expiry.Equal(claims.Expiry) {
+			t.Fatal("RP could not verify the previously issued, unexpired ID Token after sign-out")
+		}
+		afterExpiry := verification
+		afterExpiry.Now = func() time.Time { return claims.Expiry.Add(time.Second) }
+		_, err = provider.Verifier(&afterExpiry).Verify(ctx, rawID)
+		var expired *oidc.TokenExpiredError
+		if !errors.As(err, &expired) || !expired.Expiry.Equal(claims.Expiry) {
+			t.Fatal("RP did not reject the ID Token at the end of its validity period")
+		}
+	})
 }
