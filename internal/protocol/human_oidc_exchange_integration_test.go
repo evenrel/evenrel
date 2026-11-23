@@ -148,6 +148,57 @@ func (rp *humanRP) authorize(t *testing.T, scopes ...string) (string, string) {
 	return code, verifier
 }
 
+func TestHumanOIDCUserInfoAdvertisesBearerChallengeOnUnauthorizedResponses(t *testing.T) {
+	rp := newHumanRP(t)
+	ctx := oidc.ClientContext(t.Context(), rp.host.Client())
+	var metadata struct {
+		UserInfo string `json:"userinfo_endpoint"`
+	}
+	if err := rp.provider.Claims(&metadata); err != nil || metadata.UserInfo == "" {
+		t.Fatal("UserInfo endpoint missing from discovery")
+	}
+	code, verifier := rp.authorize(t, "openid")
+	tokens, err := rp.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	if err != nil {
+		t.Fatal("code exchange failed")
+	}
+	idToken, _ := tokens.Extra("id_token").(string)
+	if idToken == "" {
+		t.Fatal("ID Token missing from code exchange")
+	}
+	const invalid = `Bearer error="invalid_token"`
+	for _, tc := range []struct {
+		name, authorization string
+		status              int
+		challenge           string
+	}{
+		{"missing credentials", "", http.StatusUnauthorized, "Bearer"},
+		{"unsupported scheme", "Basic dGVzdA==", http.StatusUnauthorized, "Bearer"},
+		{"ID Token", "Bearer " + idToken, http.StatusUnauthorized, invalid},
+		{"unknown UserInfo token", "Bearer oui_unknown", http.StatusUnauthorized, invalid},
+		{"unavailable agent credential service", "Bearer ply_ag_fixture", http.StatusServiceUnavailable, ""},
+		{"valid UserInfo token", "Bearer " + tokens.AccessToken, http.StatusOK, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, metadata.UserInfo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.authorization != "" {
+				req.Header.Set("Authorization", tc.authorization)
+			}
+			res, err := rp.host.Client().Do(req)
+			if err != nil {
+				t.Fatal("UserInfo request failed")
+			}
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != tc.status || res.Header.Get("WWW-Authenticate") != tc.challenge {
+				t.Fatalf("unexpected UserInfo response status=%d or Bearer challenge", res.StatusCode)
+			}
+		})
+	}
+}
+
 func TestHumanOIDCInvalidationReachesPendingCodesAndIssuedUserInfo(t *testing.T) {
 	for name, change := range map[string]string{
 		"disable and reenable login": `UPDATE applications SET human_oidc_enabled=false; UPDATE applications SET human_oidc_enabled=true`,

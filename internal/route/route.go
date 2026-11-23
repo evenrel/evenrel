@@ -359,6 +359,10 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 						return
 					}
 				}
+				var public *apierr.Error
+				if p == Principal && isUserInfoRead(r) && errors.As(err, &public) && public.GetStatus() == http.StatusUnauthorized {
+					w.Header().Set("WWW-Authenticate", BearerChallenge(r.Header.Get("Authorization")))
+				}
 				writeRouteError(w, ctx, err)
 				return
 			}
@@ -378,7 +382,7 @@ func usesProtocolCredential(p Plane, r *http.Request) bool {
 		return false
 	}
 	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/oauth/userinfo":
+	case isUserInfoRead(r):
 		parts := strings.Fields(r.Header.Get("Authorization"))
 		return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && strings.HasPrefix(parts[1], "oui_")
 	case r.Method == http.MethodPost && r.URL.Path == "/oauth/token":
@@ -387,6 +391,20 @@ func usesProtocolCredential(p Plane, r *http.Request) bool {
 	default:
 		return false
 	}
+}
+
+func isUserInfoRead(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/oauth/userinfo"
+}
+
+// BearerChallenge distinguishes unsuccessful token authentication from a request
+// that did not supply a Bearer credential (RFC 6750 section 3.1).
+func BearerChallenge(authorization string) string {
+	parts := strings.Fields(authorization)
+	if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+		return `Bearer error="invalid_token"`
+	}
+	return "Bearer"
 }
 
 func transportRateLimitKey(p Plane, ip net.IP) string {

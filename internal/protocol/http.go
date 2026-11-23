@@ -378,9 +378,14 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apierr.New("temporarily_unavailable", "userinfo is unavailable"))
 		return
 	}
-	parts := strings.Fields(r.Header.Get("Authorization"))
+	authorization := r.Header.Get("Authorization")
+	unauthorized := func(message string) {
+		w.Header().Set("WWW-Authenticate", route.BearerChallenge(authorization))
+		writeErr(w, apierr.New("invalid_token", message))
+	}
+	parts := strings.Fields(authorization)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		writeErr(w, apierr.New("invalid_token", "a bearer access token is required"))
+		unauthorized("a bearer access token is required")
 		return
 	}
 	if strings.HasPrefix(parts[1], userInfoPrefix) {
@@ -393,7 +398,7 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !active {
-		writeErr(w, apierr.New("invalid_token", "the access token is invalid"))
+		unauthorized("the access token is invalid")
 		return
 	}
 	if claims.Type == "user" {
@@ -403,7 +408,7 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 		}
 		user, err := h.Accounts.Me(r.Context(), claims)
 		if err != nil {
-			writeErr(w, apierr.New("invalid_token", "the access token is invalid"))
+			unauthorized("the access token is invalid")
 			return
 		}
 		body := map[string]any{"sub": user.ID, "email": user.Email, "email_verified": user.EmailVerified}
@@ -420,7 +425,7 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"sub": claims.Subject, "member_id": claims.MemberID, "space_id": claims.SpaceID, "principal_type": "agent"})
 		return
 	}
-	writeErr(w, apierr.New("invalid_token", "the access token is invalid"))
+	unauthorized("the access token is invalid")
 }
 
 func (h HTTP) tokenExchange(w http.ResponseWriter, r *http.Request) {
