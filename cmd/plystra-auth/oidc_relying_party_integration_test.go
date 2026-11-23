@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -477,17 +478,18 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 	})
 
-	t.Run("public client uses PKCE and receives only the subject", func(t *testing.T) {
+	post := func(t *testing.T, path, bearer string, input, out any) {
+		t.Helper()
+		if status := request(t, http.MethodPost, rpTestIssuer+path, bearer, input, out); status != http.StatusOK {
+			t.Fatalf("publisher POST %s returned %d", path, status)
+		}
+	}
+	newPublisher := func(t *testing.T, slug string) (spaceID, memberID, bearer, factorSecret string) {
+		t.Helper()
 		// This isolated deployment admits new publishers. The end user's
 		// unbound session stays separate from the publisher's Space and MFA.
 		if _, err := st.Pool.Exec(ctx, `UPDATE instance_settings SET registration_mode='open', require_email_verification=false WHERE id`); err != nil {
 			t.Fatal(err)
-		}
-		post := func(path, bearer string, input, out any) {
-			t.Helper()
-			if status := request(t, http.MethodPost, rpTestIssuer+path, bearer, input, out); status != http.StatusOK {
-				t.Fatalf("publisher POST %s returned %d", path, status)
-			}
 		}
 		type tokens struct {
 			Access  string `json:"access_token"`
@@ -495,23 +497,35 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 		var publisher struct{ Data struct{ Tokens tokens } }
 		publisherPassword := oauth2.GenerateVerifier()
-		post("/v1/auth/sign-up", "", map[string]string{"email": "publisher@example.test", "password": publisherPassword}, &publisher)
+		post(t, "/v1/auth/sign-up", "", map[string]string{"email": slug + "@example.test", "password": publisherPassword}, &publisher)
 		var space struct {
 			Data struct{ Space, Member struct{ ID string } }
 		}
-		post("/v1/spaces", publisher.Data.Tokens.Access, map[string]string{"name": "OIDC Publisher", "slug": "oidc-publisher"}, &space)
-		spaceID, memberID := space.Data.Space.ID, space.Data.Member.ID
+		post(t, "/v1/spaces", publisher.Data.Tokens.Access, map[string]string{"name": "OIDC Publisher", "slug": slug}, &space)
+		spaceID, memberID = space.Data.Space.ID, space.Data.Member.ID
 		var selected struct{ Data tokens }
-		post("/v1/auth/refresh", "", map[string]string{"refresh_token": publisher.Data.Tokens.Refresh, "member_id": memberID}, &selected)
-		bearer := selected.Data.Access
-		post("/v1/spaces/"+spaceID+"/grants", bearer, map[string]any{
+		post(t, "/v1/auth/refresh", "", map[string]string{"refresh_token": publisher.Data.Tokens.Refresh, "member_id": memberID}, &selected)
+		bearer = selected.Data.Access
+		post(t, "/v1/spaces/"+spaceID+"/grants", bearer, map[string]any{
 			"grantee": map[string]string{"member_id": memberID}, "permissions": []string{"auth.applications:manage"},
 			"scope": "space", "anchor_space_id": spaceID,
 		}, nil)
 		factor := map[string]string{"kind": "totp", "name": "Publisher"}
-		post("/v1/auth/step-up", bearer, map[string]any{"password": publisherPassword, "operation": "me.factors.create", "request": factor}, nil)
+		post(t, "/v1/auth/step-up", bearer, map[string]any{"password": publisherPassword, "operation": "me.factors.create", "request": factor}, nil)
 		var enrollment struct{ Data struct{ Secret string } }
-		post("/v1/me/factors", bearer, factor, &enrollment)
+		post(t, "/v1/me/factors", bearer, factor, &enrollment)
+		return spaceID, memberID, bearer, enrollment.Data.Secret
+	}
+	stepUpPublisher := func(t *testing.T, bearer, factorSecret, operation string, proof any, at time.Time) {
+		t.Helper()
+		mfa, err := totp.GenerateCode(factorSecret, at)
+		if err != nil {
+			t.Fatal("could not generate the publisher's MFA proof")
+		}
+		post(t, "/v1/auth/step-up", bearer, map[string]any{"mfa_code": mfa, "operation": operation, "request": proof}, nil)
+	}
+	t.Run("public client uses PKCE and receives only the subject", func(t *testing.T) {
+		spaceID, memberID, bearer, factorSecret := newPublisher(t, "oidc-publisher")
 		registration := map[string]any{
 			"name": "Public PKCE client", "visibility": "private", "redirect_uris": []string{redirectURI},
 			"manifest_permissions": []string{}, "human_oidc_enabled": true,
@@ -520,13 +534,9 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		if status := request(t, http.MethodPost, rpTestIssuer+path, bearer, registration, nil); status != http.StatusForbidden {
 			t.Fatalf("registration without a matching step-up returned %d, want 403", status)
 		}
-		mfaCode, err := totp.GenerateCode(enrollment.Data.Secret, time.Now())
-		if err != nil {
-			t.Fatal("could not generate the publisher's MFA proof")
-		}
 		proof := maps.Clone(registration)
 		proof["space_id"] = spaceID
-		post("/v1/auth/step-up", bearer, map[string]any{"mfa_code": mfaCode, "operation": "applications.register", "request": proof}, nil)
+		stepUpPublisher(t, bearer, factorSecret, "applications.register", proof, time.Now())
 		var registered struct {
 			Data struct {
 				ID, Visibility, Status string
@@ -537,7 +547,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 				RedirectURIs           []string `json:"redirect_uris"`
 			}
 		}
-		post(path, bearer, registration, &registered)
+		post(t, path, bearer, registration, &registered)
 		app := registered.Data
 		if app.ClientID == "" || app.SpaceID != spaceID || !app.HumanOIDCEnabled || app.ManifestPermissions == nil || len(app.ManifestPermissions) != 0 ||
 			app.Visibility != "private" || app.Status != "active" || !slices.Equal(app.RedirectURIs, []string{redirectURI}) {
@@ -606,15 +616,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 					t.Fatal("a rejected change interrupted the user's login")
 				}
 				// Registration consumed this factor's current TOTP time step.
-				mfa, err := totp.GenerateCode(enrollment.Data.Secret, time.Now().Add(30*time.Second))
-				if err != nil {
-					t.Fatal("could not generate MFA proof for disabling login")
-				}
-				step := map[string]any{"mfa_code": mfa, "operation": "applications.update",
-					"request": map[string]any{"application_id": app.ID, "human_oidc_enabled": false}}
-				if status := request(t, http.MethodPost, rpTestIssuer+"/v1/auth/step-up", bearer, step, nil); status != http.StatusOK {
-					t.Fatalf("publisher step-up to disable login returned %d, want 200", status)
-				}
+				stepUpPublisher(t, bearer, factorSecret, "applications.update", map[string]any{"application_id": app.ID, "human_oidc_enabled": false}, time.Now().Add(30*time.Second))
 				request(t, http.MethodPatch, update, bearer, disable, &registered)
 				if registered.Data.ID != app.ID || registered.Data.HumanOIDCEnabled || registered.Data.Status != "active" {
 					t.Fatal("publisher did not disable login on the registered application")
@@ -656,6 +658,114 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 				t.Fatal("expected one audited disable and only the original successful exchange", err)
 			}
 		})
+	})
+
+	t.Run("publisher secret rotation after code issuance across issuer instances", func(t *testing.T) {
+		spaceID, memberID, bearer, factorSecret := newPublisher(t, "confidential-publisher")
+		registration := map[string]any{"name": "Payroll RP", "human_oidc_enabled": true, "manifest_permissions": []string{},
+			"redirect_uris": []string{redirectURI}, "token_endpoint_auth_method": "client_secret_basic"}
+		proof := maps.Clone(registration)
+		proof["space_id"] = spaceID
+		stepUpPublisher(t, bearer, factorSecret, "applications.register", proof, time.Now())
+		var created struct {
+			Data struct {
+				ID           string
+				ClientID     string `json:"client_id"`
+				ClientSecret string `json:"client_secret"`
+				Method       string `json:"token_endpoint_auth_method"`
+			}
+		}
+		post(t, "/v1/spaces/"+spaceID+"/applications", bearer, registration, &created)
+		app := created.Data
+		if app.ID == "" || app.ClientID == "" || app.ClientSecret == "" || app.Method != "client_secret_basic" {
+			t.Fatal("publisher did not receive a confidential login client")
+		}
+		relyingParty := oauth2.Config{ClientID: app.ClientID, ClientSecret: app.ClientSecret, Endpoint: endpoint, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID}}
+		state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+		callback := approve(t, startConsent(t, relyingParty, state, nonce, verifier), state)
+		code := callback.Query().Get("code")
+		var rotated struct {
+			Data struct {
+				ClientSecret string `json:"client_secret"`
+				ClientID     string `json:"client_id"`
+			}
+		}
+		func() {
+			switchBackend()
+			defer switchBackend()
+			stepUpPublisher(t, bearer, factorSecret, "applications.oauth_client_secret.rotate", map[string]any{"application_id": app.ID, "grace_period_seconds": 0}, time.Now().Add(30*time.Second))
+			post(t, "/v1/applications/"+app.ID+"/oauth-client-secret/rotate", bearer, map[string]int{"grace_period_seconds": 0}, &rotated)
+		}()
+		if rotated.Data.ClientID != app.ClientID || rotated.Data.ClientSecret == "" || rotated.Data.ClientSecret == app.ClientSecret {
+			t.Fatal("peer did not rotate the original client credential")
+		}
+		stale, err := relyingParty.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		var invalid *oauth2.RetrieveError
+		if stale != nil || !errors.As(err, &invalid) || invalid.ErrorCode != "invalid_client" || invalid.Response == nil ||
+			invalid.Response.StatusCode != http.StatusUnauthorized || invalid.Response.Header.Get("WWW-Authenticate") != `Basic realm="oauth/token"` {
+			t.Fatal("the issuing process did not reject the stale client secret")
+		}
+		relyingParty.ClientSecret = rotated.Data.ClientSecret
+		tokens, err := relyingParty.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		if err != nil || !tokens.Valid() {
+			t.Fatal("the current secret could not redeem the outstanding code")
+		}
+		id, _ := tokens.Extra("id_token").(string)
+		verified, err := provider.Verifier(&oidc.Config{ClientID: app.ClientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, id)
+		if err != nil || verified.Subject != subject || verified.Nonce != nonce {
+			t.Fatal("the relying party could not verify the original user's identity")
+		}
+		var discovery struct {
+			Revoke string `json:"revocation_endpoint"`
+		}
+		if err := provider.Claims(&discovery); err != nil || discovery.Revoke != rpTestIssuer+"/oauth/revoke" {
+			t.Fatal("missing issuer revocation endpoint")
+		}
+		revoke := func(password string, want int) {
+			t.Helper()
+			form := url.Values{"token": {tokens.AccessToken}}
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, discovery.Revoke, strings.NewReader(form.Encode()))
+			if err != nil {
+				t.Fatal("could not construct a revocation request")
+			}
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.SetBasicAuth(url.QueryEscape(app.ClientID), url.QueryEscape(password))
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal("revocation request failed")
+			}
+			defer func() { _ = resp.Body.Close() }()
+			if resp.StatusCode != want {
+				t.Fatalf("revocation returned HTTP %d, want %d", resp.StatusCode, want)
+			}
+			if want == http.StatusUnauthorized {
+				var denied struct{ Error string }
+				if json.NewDecoder(resp.Body).Decode(&denied) != nil || denied.Error != "invalid_client" || resp.Header.Get("WWW-Authenticate") != `Basic realm="oauth/revoke"` {
+					t.Fatal("stale client did not receive an invalid_client challenge")
+				}
+			}
+		}
+		func() {
+			switchBackend()
+			defer switchBackend()
+			revoke(app.ClientSecret, http.StatusUnauthorized)
+			userInfo, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(tokens))
+			if err != nil || userInfo.Subject != subject {
+				t.Fatal("failed revocation consumed the relying party's credential")
+			}
+			revoke(relyingParty.ClientSecret, http.StatusOK)
+		}()
+		if status := request(t, http.MethodGet, rpTestIssuer+"/oauth/userinfo", tokens.AccessToken, nil, nil); status != http.StatusUnauthorized {
+			t.Fatalf("issuing process returned HTTP %d for the revoked UserInfo token", status)
+		}
+		var registered, rotations, exchanges int
+		err = st.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE action='application.register' AND member_id=$2 AND space_id=$3),
+			count(*) FILTER (WHERE action='application.oauth_client_secret.rotate' AND member_id=$2 AND space_id=$3),
+			count(*) FILTER (WHERE action='oidc.login.exchange' AND user_id=$4)
+			FROM audit_logs WHERE application_id=$1 AND outcome='success'`, app.ID, memberID, spaceID, subject).Scan(&registered, &rotations, &exchanges)
+		if err != nil || registered != 1 || rotations != 1 || exchanges != 1 {
+			t.Fatal("expected one publisher registration, one rotation and one successful login exchange")
+		}
 	})
 
 	t.Run("live signer rotation and recovery across issuer instances", func(t *testing.T) {
