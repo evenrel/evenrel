@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +21,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,13 +38,13 @@ import (
 // httptest's TLS client routes this certificate-valid hostname to its listener.
 const rpTestIssuer = "https://auth.example.com"
 
-// Run the actual serve binary in its own network namespace. The CLI's health
-// listener and the three interaction planes can then coexist with other tests
-// or local deployments. The issuer terminates TLS in front of the principal plane.
-func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmacKey string) *httptest.Server {
+// Run two independent serve processes behind a single HTTPS issuer. Switch
+// between them at explicit points rather than depending on request scheduling.
+func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmacKey string) (*httptest.Server, func()) {
 	t.Helper()
 	ctx := t.Context()
-	binary := filepath.Join(t.TempDir(), "plystra-auth")
+	fixture := t.TempDir()
+	binary := filepath.Join(fixture, "plystra-auth")
 	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", binary, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 	if out, err := build.CombinedOutput(); err != nil {
@@ -56,43 +59,72 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 		u.Host = dbAddress
 		return u.String()
 	}
-	mux := http.NewServeMux()
-	issuer := httptest.NewTLSServer(mux)
+	var wrappingKey, dataKey [32]byte
+	_, _ = rand.Read(wrappingKey[:])
+	_, _ = rand.Read(dataKey[:])
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal("generate issuer fixture key", err)
+	}
+	pem, err := security.EncryptSigningKeyPEM(key, wrappingKey[:])
+	if err != nil {
+		t.Fatal("encrypt issuer fixture key", err)
+	}
+	keyFile := filepath.Join(fixture, "issuer.pem")
+	if err := os.WriteFile(keyFile, pem, 0600); err != nil {
+		t.Fatal("write encrypted issuer fixture key", err)
+	}
+	startProcess := func() *httputil.ReverseProxy {
+		t.Helper()
+		const containerKeyFile = "/run/issuer.pem"
+		process, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image: "alpine:3.22", ImagePlatform: "linux/" + runtime.GOARCH, Cmd: []string{"/usr/local/bin/plystra-auth", "serve"},
+				Files: []testcontainers.ContainerFile{
+					{HostFilePath: binary, ContainerFilePath: "/usr/local/bin/plystra-auth", FileMode: 0555},
+					{HostFilePath: keyFile, ContainerFilePath: containerKeyFile, FileMode: 0400},
+				},
+				Env: map[string]string{
+					"PLYSTRA_AUTH_DATABASE_URL": dbURL(database.AppURL), "PLYSTRA_AUTH_MIGRATION_DATABASE_URL": dbURL(database.OwnerURL),
+					"PLYSTRA_AUTH_ISSUER": rpTestIssuer, "PLYSTRA_AUTH_SESSION_HMAC_KEYS": hmacKey,
+					"PLYSTRA_AUTH_DATA_KEY":                   base64.StdEncoding.EncodeToString(dataKey[:]),
+					"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(wrappingKey[:]),
+					"PLYSTRA_AUTH_SIGNING_KEY_FILE":           containerKeyFile,
+				},
+				ExposedPorts: []string{"8080/tcp"},
+				WaitingFor:   wait.ForHTTP("/.well-known/openid-configuration").WithPort("8080/tcp"),
+			}, Started: true,
+		})
+		if process != nil {
+			t.Cleanup(func() { _ = process.Terminate(context.Background()) })
+		}
+		if err != nil {
+			t.Fatalf("start Auth process: %v", err)
+		}
+		backend, err := process.PortEndpoint(ctx, "8080/tcp", "http")
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, err := url.Parse(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return httputil.NewSingleHostReverseProxy(target)
+	}
+	primary, peer := startProcess(), startProcess()
+	var active atomic.Pointer[httputil.ReverseProxy]
+	active.Store(primary)
+	issuer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		active.Load().ServeHTTP(w, r)
+	}))
 	t.Cleanup(issuer.Close)
-	key := func() string {
-		var raw [32]byte
-		_, _ = rand.Read(raw[:])
-		return base64.StdEncoding.EncodeToString(raw[:])
+	return issuer, func() {
+		if active.Load() == primary {
+			active.Store(peer)
+		} else {
+			active.Store(primary)
+		}
 	}
-	process, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: "alpine:3.22", ImagePlatform: "linux/" + runtime.GOARCH, Cmd: []string{"/usr/local/bin/plystra-auth", "serve"},
-			Files: []testcontainers.ContainerFile{{HostFilePath: binary, ContainerFilePath: "/usr/local/bin/plystra-auth", FileMode: 0555}},
-			Env: map[string]string{
-				"PLYSTRA_AUTH_DATABASE_URL": dbURL(database.AppURL), "PLYSTRA_AUTH_MIGRATION_DATABASE_URL": dbURL(database.OwnerURL),
-				"PLYSTRA_AUTH_ISSUER": rpTestIssuer, "PLYSTRA_AUTH_SESSION_HMAC_KEYS": hmacKey,
-				"PLYSTRA_AUTH_DATA_KEY": key(), "PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": key(),
-			},
-			ExposedPorts: []string{"8080/tcp"},
-			WaitingFor:   wait.ForHTTP("/.well-known/openid-configuration").WithPort("8080/tcp"),
-		}, Started: true,
-	})
-	if process != nil {
-		t.Cleanup(func() { _ = process.Terminate(context.Background()) })
-	}
-	if err != nil {
-		t.Fatalf("start Auth process: %v", err)
-	}
-	backend, err := process.PortEndpoint(ctx, "8080/tcp", "http")
-	if err != nil {
-		t.Fatal(err)
-	}
-	target, err := url.Parse(backend)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mux.Handle("/", httputil.NewSingleHostReverseProxy(target))
-	return issuer
 }
 
 func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
@@ -128,7 +160,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	if err := st.Pool.QueryRow(ctx, `SELECT host(inet_server_addr()), inet_server_port()`).Scan(&host, &port); err != nil {
 		t.Fatal(err)
 	}
-	issuer := startOIDCTestIssuer(t, database, net.JoinHostPort(host, strconv.Itoa(port)), hmacKey)
+	issuer, switchBackend := startOIDCTestIssuer(t, database, net.JoinHostPort(host, strconv.Itoa(port)), hmacKey)
 	client := issuer.Client()
 	ctx = oidc.ClientContext(ctx, client)
 	provider, err := oidc.NewProvider(ctx, rpTestIssuer)
@@ -262,6 +294,11 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 	if status := request(t, http.MethodGet, incorrect.String(), "", nil, nil); status != http.StatusBadRequest {
 		t.Fatal("RP accepted an uncorrelated callback")
 	}
+	// Redeem the primary's authorization code and obtain the JWKS from its peer.
+	switchBackend()
+	if status := request(t, http.MethodGet, rpTestIssuer+"/v1/me/sessions", signedIn.Data.Tokens.Access, nil, nil); status != http.StatusOK {
+		t.Fatalf("peer rejected the primary's account access token with status %d", status)
+	}
 	if status := request(t, http.MethodGet, callback.String(), "", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("independent RP rejected callback with status %d", status)
 	}
@@ -293,6 +330,8 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 			t.Fatal("a relying party configured for RS256 accepted an ES256 ID Token")
 		}
 	})
+	// Move back to the node that issued the code to check shared consumption.
+	switchBackend()
 	t.Run("authorization code redemption is one-time", func(t *testing.T) {
 		_, err := config.Exchange(ctx, callback.Query().Get("code"), oauth2.VerifierOption(verifier))
 		var response *oauth2.RetrieveError
@@ -322,11 +361,14 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		if nextCode == callback.Query().Get("code") {
 			t.Fatal("second consent reused the already exchanged code")
 		}
+		// Sign out on the peer so the primary must observe the revocation.
+		switchBackend()
 		var signOut struct{ Data struct{ Revoked bool } }
 		request(t, http.MethodPost, rpTestIssuer+"/v1/auth/sign-out", signedIn.Data.Tokens.Access, nil, &signOut)
 		if !signOut.Data.Revoked {
 			t.Fatal("auth did not revoke the originating user session")
 		}
+		switchBackend()
 		if status := request(t, http.MethodGet, rpTestIssuer+"/oauth/userinfo", token.AccessToken, nil, nil); status != http.StatusUnauthorized {
 			t.Fatalf("UserInfo after sign-out returned %d", status)
 		}
