@@ -574,6 +574,78 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		if err != nil || registrations != 1 || consents != 1 || exchanges != 1 {
 			t.Fatal("publisher registration and end-user consent and exchange must each have their own audit event", err)
 		}
+
+		t.Run("publisher disables login across issuer instances", func(t *testing.T) {
+			waiting := startConsent(t, public, oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier())
+			pendingState, pendingProof := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+			pending := startConsent(t, public, pendingState, oauth2.GenerateVerifier(), pendingProof)
+			pendingCode := approve(t, pending, pendingState).Query().Get("code")
+
+			// Disable on the peer, then retry against the instance that issued
+			// the pending code and the UserInfo token.
+			func() {
+				switchBackend()
+				defer switchBackend()
+				update := rpTestIssuer + "/v1/applications/" + app.ID
+				disable := map[string]bool{"human_oidc_enabled": false}
+				if status := request(t, http.MethodPatch, update, bearer, disable, nil); status != http.StatusForbidden {
+					t.Fatalf("disable without a matching step-up returned %d, want 403", status)
+				}
+				live, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(credentials))
+				if err != nil || live.Subject != subject {
+					t.Fatal("a rejected change interrupted the user's login")
+				}
+				// Registration consumed this factor's current TOTP time step.
+				mfa, err := totp.GenerateCode(enrollment.Data.Secret, time.Now().Add(30*time.Second))
+				if err != nil {
+					t.Fatal("could not generate MFA proof for disabling login")
+				}
+				step := map[string]any{"mfa_code": mfa, "operation": "applications.update",
+					"request": map[string]any{"application_id": app.ID, "human_oidc_enabled": false}}
+				if status := request(t, http.MethodPost, rpTestIssuer+"/v1/auth/step-up", bearer, step, nil); status != http.StatusOK {
+					t.Fatalf("publisher step-up to disable login returned %d, want 200", status)
+				}
+				request(t, http.MethodPatch, update, bearer, disable, &registered)
+				if registered.Data.ID != app.ID || registered.Data.HumanOIDCEnabled || registered.Data.Status != "active" {
+					t.Fatal("publisher did not disable login on the registered application")
+				}
+			}()
+
+			fresh := public.AuthCodeURL(oauth2.GenerateVerifier(), oidc.Nonce(oauth2.GenerateVerifier()), oauth2.S256ChallengeOption(oauth2.GenerateVerifier()))
+			if status := request(t, http.MethodGet, fresh, "", nil, nil); status != http.StatusBadRequest {
+				t.Fatalf("new authorization request for disabled login returned %d, want 400", status)
+			}
+			if status := request(t, http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access, map[string]string{"request_id": waiting, "decision": "approve"}, nil); status != http.StatusBadRequest {
+				t.Fatalf("consent to pending request after disabling login returned %d, want 400", status)
+			}
+			redeemed, err := public.Exchange(ctx, pendingCode, oauth2.VerifierOption(pendingProof))
+			var rejected *oauth2.RetrieveError
+			if redeemed != nil || !errors.As(err, &rejected) || rejected.Response == nil || rejected.Response.StatusCode != http.StatusBadRequest || rejected.ErrorCode != "invalid_grant" {
+				t.Fatal("peer did not reject the outstanding code after disabling login")
+			}
+			if status := request(t, http.MethodGet, rpTestIssuer+"/oauth/userinfo", credentials.AccessToken, nil, nil); status != http.StatusUnauthorized {
+				t.Fatalf("issued UserInfo token after disabling login returned %d, want 401", status)
+			}
+			if status := request(t, http.MethodGet, rpTestIssuer+"/v1/me/sessions", signedIn.Data.Tokens.Access, nil, nil); status != http.StatusOK {
+				t.Fatalf("end user's own session returned %d, want 200", status)
+			}
+			unaffected, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+			if err != nil || unaffected.Subject != subject {
+				t.Fatal("the other relying party lost access to its own UserInfo")
+			}
+			remaining, err := provider.Verifier(&oidc.Config{ClientID: publicClientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, rawID)
+			if err != nil || remaining.Subject != subject || remaining.Nonce != nonce || !remaining.Expiry.Equal(verified.Expiry) {
+				t.Fatal("relying party could not verify the already issued ID Token")
+			}
+			var changes, minted int
+			err = st.Pool.QueryRow(ctx, `SELECT
+				count(*) FILTER (WHERE action='application.update' AND member_id=$2 AND metadata->>'human_oidc_enabled'='false'),
+				count(*) FILTER (WHERE action='oidc.login.exchange')
+				FROM audit_logs WHERE application_id=$1 AND outcome='success'`, app.ID, memberID).Scan(&changes, &minted)
+			if err != nil || changes != 1 || minted != 1 {
+				t.Fatal("expected one audited disable and only the original successful exchange", err)
+			}
+		})
 	})
 
 	t.Run("original session sign-out", func(t *testing.T) {
