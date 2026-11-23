@@ -117,7 +117,11 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, apierr.New("invalid_request", "redirect_uri is not registered for this client"))
 		return
 	}
-	scopes := uniqueScopes(strings.Fields(q.Get("scope")))
+	scopes := parseAuthorizationScopes(q.Get("scope"))
+	if len(scopes) == 0 {
+		writeErr(w, apierr.New("invalid_scope", "scope must contain OAuth scope tokens separated by a single space"))
+		return
+	}
 	if containsString(scopes, "openid") {
 		if q.Get("resource") != "" {
 			writeErr(w, apierr.New("invalid_target", "user sign-in does not accept a business resource"))
@@ -134,8 +138,8 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, request)
 		return
 	}
-	if len(scopes) == 0 || len(scopes) > 100 {
-		writeErr(w, apierr.New("invalid_scope", "at least one scope is required"))
+	if len(scopes) > 100 {
+		writeErr(w, apierr.New("invalid_scope", "at most 100 scopes can be requested"))
 		return
 	}
 	for _, scope := range scopes {
@@ -1133,6 +1137,20 @@ func oauthClientCredentials(r *http.Request) (string, string, error) {
 		return "", "", apierr.New("invalid_request", "client_id is required")
 	}
 	return formID, formSecret, nil
+}
+
+func parseAuthorizationScopes(raw string) []string {
+	var scopes []string
+	for scope := range strings.SplitSeq(raw, " ") {
+		// RFC 6749 section 3.3 excludes double quotes and backslashes from the printable ASCII token.
+		if scope == "" || strings.ContainsFunc(scope, func(c rune) bool {
+			return c < '!' || c > '~' || c == '"' || c == '\\'
+		}) {
+			return nil
+		}
+		scopes = append(scopes, scope)
+	}
+	return uniqueScopes(scopes)
 }
 
 func uniqueScopes(scopes []string) []string {

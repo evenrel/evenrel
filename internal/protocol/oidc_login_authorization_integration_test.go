@@ -238,6 +238,57 @@ func TestHumanOIDCConsentDisplaysClientIdentityFromRequestCreation(t *testing.T)
 	}
 }
 
+func TestAuthorizationRejectsMalformedScopeBeforeCreatingConsentRequests(t *testing.T) {
+	f := newOIDCConsentFixture(t)
+	request := func(scope string) *httptest.ResponseRecorder {
+		q := f.query()
+		q.Set("scope", scope)
+		res := httptest.NewRecorder()
+		f.handler.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/oauth/authorize?"+q.Encode(), nil))
+		return res
+	}
+	requests := func() [2]int {
+		t.Helper()
+		var counts [2]int
+		if err := f.store.Pool.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM oidc_login_requests), (SELECT count(*) FROM oauth_authorization_requests)").Scan(&counts[0], &counts[1]); err != nil {
+			t.Fatal(err)
+		}
+		return counts
+	}
+	before := requests()
+	for _, scope := range []string{"", "openid\temail", "openid\nprofile", "openid\u00a0email", "openid  email",
+		" openid", "openid ", "auth.members:read\tauth.members:read", "open\"id", "open\\id", "openid\x7f", "openid\xff"} {
+		res := request(scope)
+		var denied struct {
+			Error     struct{ Code string }
+			RequestID string `json:"request_id"`
+		}
+		if res.Code != http.StatusBadRequest || json.NewDecoder(res.Body).Decode(&denied) != nil ||
+			denied.Error.Code != "invalid_scope" || denied.RequestID != "" || res.Header().Get("Location") != "" {
+			t.Errorf("invalid scope %q was not rejected locally: status=%d", scope, res.Code)
+		}
+	}
+	if requests() != before {
+		t.Fatal("malformed scope created a pending authorization request")
+	}
+	for _, tc := range []struct {
+		scope string
+		field string
+		want  []string
+	}{
+		{"openid email openid", "scopes", []string{"openid", "email"}},
+		{"auth.members:read auth.members:read", "permissions", []string{"auth.members:read"}},
+	} {
+		res := request(tc.scope)
+		var body map[string]json.RawMessage
+		var got []string
+		if res.Code != http.StatusOK || json.NewDecoder(res.Body).Decode(&body) != nil ||
+			json.Unmarshal(body[tc.field], &got) != nil || !slices.Equal(got, tc.want) {
+			t.Fatalf("valid scope %q did not return its requested disclosure", tc.scope)
+		}
+	}
+}
+
 func TestHumanOIDCRequestsRejectMixedScopesAndStaleConfiguration(t *testing.T) {
 	f := newOIDCConsentFixture(t)
 	for _, change := range []struct{ key, value string }{
