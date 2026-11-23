@@ -34,21 +34,30 @@ type OIDCLoginRequestInput struct {
 	CodeChallenge string
 }
 
-func (s *Service) StartOIDCLogin(ctx context.Context, in OIDCLoginRequestInput) (secret.String, time.Time, error) {
+type OIDCLoginRequest struct {
+	RequestID   secret.String `json:"request_id"`
+	ExpiresAt   time.Time     `json:"expires_at"`
+	ClientID    string        `json:"client_id"`
+	ClientName  string        `json:"client_name"`
+	Scopes      []string      `json:"scopes"`
+	RedirectURI string        `json:"redirect_uri"`
+}
+
+func (s *Service) StartOIDCLogin(ctx context.Context, in OIDCLoginRequestInput) (OIDCLoginRequest, error) {
 	if !slices.Contains(in.Scope, "openid") {
-		return "", time.Time{}, apierr.New("invalid_scope", "openid is required for user sign-in")
+		return OIDCLoginRequest{}, apierr.New("invalid_scope", "openid is required for user sign-in")
 	}
 	for _, scope := range in.Scope {
 		if scope != "openid" && scope != "email" && scope != "profile" {
-			return "", time.Time{}, apierr.New("invalid_scope", "scope is not available for user sign-in")
+			return OIDCLoginRequest{}, apierr.New("invalid_scope", "scope is not available for user sign-in")
 		}
 	}
 	challenge, err := base64.RawURLEncoding.Strict().DecodeString(in.CodeChallenge)
 	if err != nil || len(challenge) != sha256.Size || len(in.CodeChallenge) != 43 || in.State == "" || in.Nonce == "" {
-		return "", time.Time{}, apierr.New("invalid_request", "state, nonce and PKCE S256 are required for user sign-in")
+		return OIDCLoginRequest{}, apierr.New("invalid_request", "state, nonce and PKCE S256 are required for user sign-in")
 	}
 	handle, digest := newOIDCLoginCredential(OIDCLoginRequestPrefix)
-	var expiresAt time.Time
+	var request OIDCLoginRequest
 	err = s.Store.InTx(ctx, func(q *db.Queries) error {
 		client, err := s.OAuthClientByIDTx(ctx, q, in.ApplicationID)
 		if err != nil {
@@ -62,13 +71,19 @@ func (s *Service) StartOIDCLogin(ctx context.Context, in OIDCLoginRequestInput) 
 			ApplicationGeneration: client.HumanOIDCGeneration, RedirectUri: in.RedirectURI,
 			Scope: strings.Join(in.Scope, " "), State: in.State, Nonce: in.Nonce, CodeChallenge: in.CodeChallenge,
 		})
-		expiresAt = expires.Time
-		return err
+		if err != nil {
+			return err
+		}
+		request = OIDCLoginRequest{
+			RequestID: handle, ExpiresAt: expires.Time, ClientID: client.ClientID,
+			ClientName: client.Name, Scopes: in.Scope, RedirectURI: in.RedirectURI,
+		}
+		return nil
 	})
 	if err != nil {
-		return "", time.Time{}, err
+		return OIDCLoginRequest{}, err
 	}
-	return handle, expiresAt, nil
+	return request, nil
 }
 
 func newOIDCLoginCredential(prefix string) (secret.String, []byte) {

@@ -185,6 +185,59 @@ func TestHumanOIDCConsentBindsUnboundAccountSessionAndNeverCreatesDelegation(t *
 	}
 }
 
+func TestHumanOIDCConsentDisplaysClientIdentityFromRequestCreation(t *testing.T) {
+	f := newOIDCConsentFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	const updatedName = "Renamed relying party"
+	edit, err := f.store.BeginIdempotency(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = edit.Rollback(context.Background()) }()
+	if err := f.store.InTx(edit.Context(ctx), func(q *db.Queries) error {
+		tx, _ := q.Transaction()
+		_, err := tx.Exec(ctx, "UPDATE applications SET name=$1 WHERE id='app_redemption'", updatedName)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	query := f.query()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/oauth/authorize?"+query.Encode(), nil)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		f.handler.ServeHTTP(response, req)
+		done <- response
+	}()
+	waitForRedemptionLock(t, ctx, f.store, done)
+	if err := edit.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	var summary struct {
+		Handle      string    `json:"request_id"`
+		ExpiresAt   time.Time `json:"expires_at"`
+		ClientID    string    `json:"client_id"`
+		ClientName  string    `json:"client_name"`
+		RedirectURI string    `json:"redirect_uri"`
+		Scopes      []string  `json:"scopes"`
+	}
+	decoder := json.NewDecoder(res.Body)
+	decoder.DisallowUnknownFields()
+	if res.Code != http.StatusOK || decoder.Decode(&summary) != nil {
+		t.Fatalf("expected the OIDC disclosure response, status=%d", res.Code)
+	}
+	if summary.ClientName != updatedName || summary.ClientID != query.Get("client_id") || summary.RedirectURI != query.Get("redirect_uri") ||
+		!slices.Equal(summary.Scopes, strings.Fields(query.Get("scope"))) || !summary.ExpiresAt.After(time.Now()) {
+		t.Fatal("consent display did not match the client metadata when the request was created")
+	}
+	if code := f.decision(t, summary.Handle, "approve", nil, http.StatusOK).Get("code"); code == "" {
+		t.Fatal("confirmed disclosure did not issue an authorization code")
+	}
+}
+
 func TestHumanOIDCRequestsRejectMixedScopesAndStaleConfiguration(t *testing.T) {
 	f := newOIDCConsentFixture(t)
 	for _, change := range []struct{ key, value string }{

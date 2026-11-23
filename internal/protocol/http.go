@@ -123,7 +123,7 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, apierr.New("invalid_target", "user sign-in does not accept a business resource"))
 			return
 		}
-		handle, expiresAt, err := h.Applications.StartOIDCLogin(r.Context(), application.OIDCLoginRequestInput{
+		request, err := h.Applications.StartOIDCLogin(r.Context(), application.OIDCLoginRequestInput{
 			ApplicationID: client.ID, ClientID: client.ClientID, RedirectURI: q.Get("redirect_uri"), Scope: scopes,
 			State: q.Get("state"), Nonce: q.Get("nonce"), CodeChallenge: challenge,
 		})
@@ -131,10 +131,7 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 			writeProtocolErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"request_id": handle.Value(), "expires_at": expiresAt, "client_id": client.ClientID,
-			"client_name": client.Name, "scopes": scopes, "redirect_uri": q.Get("redirect_uri"),
-		})
+		writeJSON(w, http.StatusOK, request)
 		return
 	}
 	if len(scopes) == 0 || len(scopes) > 100 {
