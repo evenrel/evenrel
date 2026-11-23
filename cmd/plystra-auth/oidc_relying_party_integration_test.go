@@ -237,7 +237,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 		return res.StatusCode
 	}
-	startConsent := func(t *testing.T, state, nonce, verifier string) string {
+	startConsent := func(t *testing.T, config oauth2.Config, state, nonce, verifier string) string {
 		t.Helper()
 		var pending struct {
 			Handle string   `json:"request_id"`
@@ -250,7 +250,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 		return pending.Handle
 	}
-	handle := startConsent(t, state, nonce, verifier)
+	handle := startConsent(t, config, state, nonce, verifier)
 	var attempt struct {
 		Data struct {
 			ID   string `json:"attempt_id"`
@@ -402,9 +402,47 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 	}
 
+	t.Run("public client uses PKCE and receives only the subject", func(t *testing.T) {
+		const publicClientID = "app_oidc_public_process"
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO applications (id,space_id,name,client_id,redirect_uris,human_oidc_enabled)
+           SELECT $1,id,'Public relying party',$1,$2,true FROM spaces WHERE slug='default'`, publicClientID, redirects); err != nil {
+			t.Fatal(err)
+		}
+		public := oauth2.Config{ClientID: publicClientID, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID}, Endpoint: endpoint}
+		public.Endpoint.AuthStyle = oauth2.AuthStyleInParams
+		state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+		callback := approve(t, startConsent(t, public, state, nonce, verifier), state)
+		code := callback.Query().Get("code")
+
+		switchBackend()
+		defer switchBackend()
+		credentials, err := config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		var response *oauth2.RetrieveError
+		if credentials != nil || !errors.As(err, &response) || response.Response == nil || response.Response.StatusCode != http.StatusBadRequest || response.ErrorCode != "invalid_grant" {
+			t.Fatal("another client redeemed the public client's authorization code")
+		}
+		credentials, err = public.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		if err != nil || credentials.AccessToken == "" || credentials.RefreshToken != "" {
+			t.Fatal("public client did not redeem its code using PKCE")
+		}
+		rawID, _ := credentials.Extra("id_token").(string)
+		verified, err := provider.Verifier(&oidc.Config{ClientID: publicClientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, rawID)
+		if err != nil || verified.Subject != subject || verified.Nonce != nonce || !slices.Equal(verified.Audience, []string{publicClientID}) {
+			t.Fatal("public client could not verify the signed account identity")
+		}
+		info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(credentials))
+		if err != nil || info.Subject != subject {
+			t.Fatal("public client did not receive the subject in UserInfo")
+		}
+		var disclosed map[string]json.RawMessage
+		if err := info.Claims(&disclosed); err != nil || len(disclosed) != 1 || disclosed["sub"] == nil {
+			t.Fatal("public client received UserInfo fields outside openid")
+		}
+	})
+
 	t.Run("original session sign-out", func(t *testing.T) {
 		nextState, nextVerifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-		nextHandle := startConsent(t, nextState, oauth2.GenerateVerifier(), nextVerifier)
+		nextHandle := startConsent(t, config, nextState, oauth2.GenerateVerifier(), nextVerifier)
 		next := approve(t, nextHandle, nextState)
 		nextCode := next.Query().Get("code")
 		if nextCode == callback.Query().Get("code") {
