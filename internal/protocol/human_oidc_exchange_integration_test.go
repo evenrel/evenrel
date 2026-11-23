@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/credential"
@@ -31,6 +32,7 @@ type humanRP struct {
 	provider *oidc.Provider
 	config   oauth2.Config
 	session  session.Tokens
+	signer   *security.Signer
 }
 
 func newHumanRP(t *testing.T) *humanRP {
@@ -96,7 +98,7 @@ func newHumanRP(t *testing.T) *humanRP {
 	}
 	config := oauth2.Config{ClientID: client, ClientSecret: password, RedirectURL: callback, Endpoint: provider.Endpoint()}
 	config.Endpoint.AuthStyle = oauth2.AuthStyleInHeader
-	return &humanRP{st: st, host: host, provider: provider, config: config, session: tokens}
+	return &humanRP{st: st, host: host, provider: provider, config: config, session: tokens, signer: sessions.Signer}
 }
 
 func (rp *humanRP) authorize(t *testing.T, scopes ...string) (string, string) {
@@ -146,6 +148,95 @@ func (rp *humanRP) authorize(t *testing.T, scopes ...string) (string, string) {
 		t.Fatal("unregistered callback")
 	}
 	return code, verifier
+}
+
+func TestHumanOIDCRelyingPartyVerifiesIDTokensDuringSigningKeyOverlap(t *testing.T) {
+	rp := newHumanRP(t)
+	ctx := oidc.ClientContext(t.Context(), rp.host.Client())
+	config := oidc.Config{ClientID: rp.config.ClientID, SupportedSigningAlgs: []string{oidc.ES256}}
+	verifier := rp.provider.Verifier(&config)
+
+	var metadata struct {
+		JWKSURI string `json:"jwks_uri"`
+	}
+	if err := rp.provider.Claims(&metadata); err != nil || metadata.JWKSURI != rp.host.URL+"/.well-known/jwks.json" {
+		t.Fatal("discovery did not advertise this issuer's JWKS")
+	}
+	publicKeys := func() map[string]bool {
+		t.Helper()
+		resp, err := rp.host.Client().Get(metadata.JWKSURI)
+		if err != nil {
+			t.Fatal("JWKS could not be read")
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var set struct {
+			Keys []struct {
+				ID string `json:"kid"`
+			} `json:"keys"`
+		}
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&set) != nil {
+			t.Fatal("issuer did not publish a readable JWKS")
+		}
+		keys := make(map[string]bool, len(set.Keys))
+		for _, key := range set.Keys {
+			if key.ID == "" || keys[key.ID] {
+				t.Fatal("issuer published a missing or duplicate key ID")
+			}
+			keys[key.ID] = true
+		}
+		return keys
+	}
+	login := func() string {
+		t.Helper()
+		code, pkce := rp.authorize(t, "openid")
+		tokens, err := rp.config.Exchange(ctx, code, oauth2.VerifierOption(pkce))
+		if err != nil {
+			t.Fatal("authorization code exchange failed")
+		}
+		raw, ok := tokens.Extra("id_token").(string)
+		if !ok || raw == "" {
+			t.Fatal("authorization code exchange did not return an ID Token")
+		}
+		return raw
+	}
+	old := login()
+	if _, err := verifier.Verify(ctx, old); err != nil {
+		t.Fatal("relying party rejected the original ID Token")
+	}
+	next, err := rp.signer.StageNext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys := publicKeys(); len(keys) != 1 || keys[next] {
+		t.Fatal("the staged key appeared in the active key set")
+	}
+	if err := rp.signer.PromoteNext(); err != nil {
+		t.Fatal(err)
+	}
+	replacement := login()
+	message, err := jws.ParseString(replacement)
+	if err != nil || len(message.Signatures()) != 1 {
+		t.Fatal("replacement ID Token did not have a single signature")
+	}
+	if kid, _ := message.Signatures()[0].ProtectedHeaders().KeyID(); kid != next {
+		t.Fatal("replacement ID Token was not signed by the promoted key")
+	}
+	if keys := publicKeys(); len(keys) != 2 || !keys[next] {
+		t.Fatal("the promoted and retiring keys were not published together")
+	}
+	if _, err := verifier.Verify(ctx, replacement); err != nil {
+		t.Fatal("an existing relying party did not refresh its keys for the new ID Token")
+	}
+	fresh, err := oidc.NewProvider(ctx, rp.host.URL)
+	if err != nil {
+		t.Fatal("a fresh relying party could not discover the issuer")
+	}
+	for _, raw := range []string{old, replacement} {
+		claims, err := fresh.Verifier(&config).Verify(ctx, raw)
+		if err != nil || claims.Subject != "usr_human_rp" || claims.Nonce != "rp-test-nonce" {
+			t.Fatal("a fresh relying party failed to verify a login during the signing key overlap")
+		}
+	}
 }
 
 func TestHumanOIDCUserInfoAdvertisesBearerChallengeOnUnauthorizedResponses(t *testing.T) {
