@@ -164,10 +164,7 @@ func (s *Service) DecideOIDCLogin(ctx context.Context, sessions *session.Service
 		if err != nil {
 			return invalidRequest
 		}
-		params := redirect.Query()
-		params.Del("error")
-		params.Del("code")
-		params.Set("state", request.State)
+		params := url.Values{"state": {request.State}}
 		if decision == "approve" {
 			code, digest := newOIDCLoginCredential("olc_")
 			inserted, err := q.IssueOIDCLoginCode(ctx, db.IssueOIDCLoginCodeParams{
@@ -207,7 +204,7 @@ func (s *Service) DecideOIDCLogin(ctx context.Context, sessions *session.Service
 		if !request.ExpiresAt.Time.After(time.Now().UTC()) {
 			return invalidRequest
 		}
-		redirect.RawQuery = params.Encode()
+		redirect.RawQuery = oidcLoginResponseQuery(redirect.RawQuery, params)
 		redirectTo = redirect.String()
 		return nil
 	})
@@ -215,4 +212,18 @@ func (s *Service) DecideOIDCLogin(ctx context.Context, sessions *session.Service
 		return "", err
 	}
 	return redirectTo, nil
+}
+
+func oidcLoginResponseQuery(registered string, response url.Values) string {
+	// Retain the registered query's original encoding and field order. Only the
+	// issuer supplies code, error and state in the authorization response.
+	var fields []string
+	for field := range strings.SplitSeq(registered, "&") {
+		params, err := url.ParseQuery(field)
+		if err != nil || len(params) == 0 || params.Has("code") || params.Has("error") || params.Has("state") {
+			continue
+		}
+		fields = append(fields, field)
+	}
+	return strings.Join(append(fields, response.Encode()), "&")
 }

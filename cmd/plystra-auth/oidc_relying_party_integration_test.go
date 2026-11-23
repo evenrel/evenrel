@@ -661,10 +661,10 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		})
 	})
 
-	newConfidentialClient := func(t *testing.T, spaceID, bearer, factorSecret string) (string, oauth2.Config) {
+	newConfidentialClient := func(t *testing.T, spaceID, bearer, factorSecret, callback string) (string, oauth2.Config) {
 		t.Helper()
 		registration := map[string]any{"name": "Confidential RP", "human_oidc_enabled": true, "manifest_permissions": []string{},
-			"redirect_uris": []string{redirectURI}, "token_endpoint_auth_method": "client_secret_basic"}
+			"redirect_uris": []string{callback}, "token_endpoint_auth_method": "client_secret_basic"}
 		proof := maps.Clone(registration)
 		proof["space_id"] = spaceID
 		stepUpPublisher(t, bearer, factorSecret, "applications.register", proof, time.Now())
@@ -681,7 +681,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		if app.ID == "" || app.ClientID == "" || app.ClientSecret == "" || app.Method != "client_secret_basic" {
 			t.Fatal("publisher did not receive a confidential login client")
 		}
-		return app.ID, oauth2.Config{ClientID: app.ClientID, ClientSecret: app.ClientSecret, Endpoint: endpoint, RedirectURL: redirectURI, Scopes: []string{oidc.ScopeOpenID}}
+		return app.ID, oauth2.Config{ClientID: app.ClientID, ClientSecret: app.ClientSecret, Endpoint: endpoint, RedirectURL: callback, Scopes: []string{oidc.ScopeOpenID}}
 	}
 	rotateOnPeer := func(t *testing.T, appID, bearer, factorSecret string, grace int32) application.OAuthSecretRotation {
 		t.Helper()
@@ -702,7 +702,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 
 	t.Run("publisher secret rotation after code issuance across issuer instances", func(t *testing.T) {
 		spaceID, memberID, bearer, factorSecret := newPublisher(t, "confidential-publisher")
-		appID, relyingParty := newConfidentialClient(t, spaceID, bearer, factorSecret)
+		appID, relyingParty := newConfidentialClient(t, spaceID, bearer, factorSecret, redirectURI)
 		oldSecret := relyingParty.ClientSecret
 		state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 		callback := approve(t, startConsent(t, relyingParty, state, nonce, verifier), state)
@@ -781,7 +781,7 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 
 	t.Run("publisher secret grace is bounded across issuer instances", func(t *testing.T) {
 		spaceID, memberID, bearer, factorSecret := newPublisher(t, "confidential-grace-publisher")
-		appID, previous := newConfidentialClient(t, spaceID, bearer, factorSecret)
+		appID, previous := newConfidentialClient(t, spaceID, bearer, factorSecret, redirectURI)
 		type login struct{ code, nonce, verifier string }
 		newLogin := func() login {
 			state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
@@ -906,6 +906,63 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 			FROM audit_logs WHERE application_id=$1 AND outcome='success'`,
 			appID, memberID, spaceID, subject, *rotated.PreviousSecretExpiresAt).Scan(&rotations, &exchanges); err != nil || rotations != 1 || exchanges != 3 {
 			t.Fatal("expected the original grace deadline in one rotation audit and exactly three successful exchanges", err)
+		}
+	})
+
+	t.Run("registered callback query survives consent across issuer instances", func(t *testing.T) {
+		const registeredQuery = "team=North%20Wing&route=%2f&team=South+Wing"
+		approveState, denyState := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+		receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/callback" || !strings.HasPrefix(r.URL.RawQuery, registeredQuery+"&") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			query := r.URL.Query()
+			state := query.Get("state")
+			approved := state == approveState && len(query["code"]) == 1 && query.Get("code") != "" && !query.Has("error")
+			denied := state == denyState && len(query["error"]) == 1 && query.Get("error") == "access_denied" && !query.Has("code")
+			if len(query["state"]) != 1 || (!approved && !denied) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(receiver.Close)
+		registered := receiver.URL + "/callback?" + registeredQuery
+		spaceID, _, bearer, factorSecret := newPublisher(t, "confidential-callback-publisher")
+		_, relyingParty := newConfidentialClient(t, spaceID, bearer, factorSecret, registered)
+		for _, scenario := range []struct{ decision, state string }{{"approve", approveState}, {"deny", denyState}} {
+			nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+			handle := startConsent(t, relyingParty, scenario.state, nonce, verifier)
+			var consent struct {
+				Redirect string `json:"redirect_to"`
+			}
+			func() {
+				switchBackend()
+				defer switchBackend()
+				request(t, http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access,
+					map[string]string{"request_id": handle, "decision": scenario.decision}, &consent)
+			}()
+			callback, err := url.Parse(consent.Redirect)
+			if err != nil || !strings.HasPrefix(consent.Redirect, registered+"&") {
+				t.Fatalf("%s did not retain the exact registered callback query", scenario.decision)
+			}
+			if status := request(t, http.MethodGet, callback.String(), "", nil, nil); status != http.StatusNoContent {
+				t.Fatalf("RP rejected the %s callback with status %d", scenario.decision, status)
+			}
+			if scenario.decision == "deny" {
+				continue
+			}
+			code := callback.Query().Get("code")
+			tokens, err := relyingParty.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+			if err != nil || !tokens.Valid() {
+				t.Fatal("the original callback URI and PKCE proof could not redeem the code")
+			}
+			rawID, _ := tokens.Extra("id_token").(string)
+			verified, err := provider.Verifier(&oidc.Config{ClientID: relyingParty.ClientID, SupportedSigningAlgs: []string{oidc.ES256}}).Verify(ctx, rawID)
+			if err != nil || verified.Subject != subject || verified.Nonce != nonce {
+				t.Fatal("the RP could not verify the signed account and nonce")
+			}
 		}
 	})
 
