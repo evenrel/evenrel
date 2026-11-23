@@ -68,13 +68,13 @@ func (h HTTP) metadata(w http.ResponseWriter, r *http.Request) {
 		"issuer": h.Issuer, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token",
 		"revocation_endpoint": base + "/oauth/revoke", "jwks_uri": base + "/.well-known/jwks.json", "userinfo_endpoint": base + "/oauth/userinfo",
 		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"},
-		"code_challenge_methods_supported": []string{"S256"},
+		"code_challenge_methods_supported":      []string{"S256"},
+		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 	}
 	if r.URL.Path == "/.well-known/openid-configuration" {
 		document["subject_types_supported"] = []string{"public"}
 		document["id_token_signing_alg_values_supported"] = []string{"ES256"}
 		document["scopes_supported"] = []string{"openid", "email", "profile"}
-		document["token_endpoint_auth_methods_supported"] = []string{"client_secret_basic", "client_secret_post", "none"}
 	}
 	writeJSON(w, http.StatusOK, document)
 }

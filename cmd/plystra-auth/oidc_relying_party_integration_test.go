@@ -430,6 +430,41 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 	}
 
+	t.Run("discovery advertises supported client authentication methods", func(t *testing.T) {
+		type metadata struct {
+			TokenEndpoint string   `json:"token_endpoint"`
+			Methods       []string `json:"token_endpoint_auth_methods_supported"`
+		}
+		var oauthMetadata, oidcMetadata metadata
+		request(t, http.MethodGet, rpTestIssuer+"/.well-known/oauth-authorization-server", "", nil, &oauthMetadata)
+		if err := provider.Claims(&oidcMetadata); err != nil {
+			t.Fatal("could not read the discovered OpenID provider metadata")
+		}
+		want := []string{"client_secret_basic", "client_secret_post", "none"}
+		for _, doc := range []metadata{oauthMetadata, oidcMetadata} {
+			slices.Sort(doc.Methods)
+			if doc.TokenEndpoint != endpoint.TokenURL || !slices.Equal(doc.Methods, want) {
+				t.Fatal("discovery did not advertise the token endpoint and its implemented client authentication methods")
+			}
+		}
+
+		formClient := config
+		formClient.Endpoint.TokenURL = oauthMetadata.TokenEndpoint
+		formClient.Endpoint.AuthStyle = oauth2.AuthStyleInParams
+		state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+		handle := startConsent(t, formClient, state, nonce, verifier)
+		code := approve(t, handle, state).Query().Get("code")
+		credentials, err := formClient.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		if err != nil || !credentials.Valid() {
+			t.Fatal("confidential client could not redeem its code with client_secret_post")
+		}
+		rawID, _ := credentials.Extra("id_token").(string)
+		verified, err := idVerifier.Verify(ctx, rawID)
+		if err != nil || verified.Subject != subject || verified.Nonce != nonce {
+			t.Fatal("confidential client could not verify the identity returned for client_secret_post")
+		}
+	})
+
 	t.Run("public client uses PKCE and receives only the subject", func(t *testing.T) {
 		const publicClientID = "app_oidc_public_process"
 		if _, err := st.Pool.Exec(ctx, `INSERT INTO applications (id,space_id,name,client_id,redirect_uris,human_oidc_enabled)
