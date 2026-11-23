@@ -222,6 +222,8 @@ func (h HTTP) consent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"redirect_to": redirectTo})
 }
 func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	if e := r.ParseForm(); e != nil {
 		writeErr(w, apierr.New("invalid_request", "form body is invalid"))
 		return

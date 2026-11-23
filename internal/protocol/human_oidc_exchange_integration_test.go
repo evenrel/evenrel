@@ -222,6 +222,31 @@ func TestHumanOIDCAtomicExchangeAndConcurrentRedemption(t *testing.T) {
 	}
 }
 
+func TestHumanOIDCTokenResponsesPreventHTTPStorage(t *testing.T) {
+	rp := newHumanRP(t)
+	code, verifier := rp.authorize(t, "openid")
+	form := url.Values{
+		"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {rp.config.RedirectURL}, "code_verifier": {verifier},
+	}
+	for _, want := range []int{http.StatusOK, http.StatusBadRequest} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, rp.config.Endpoint.TokenURL, strings.NewReader(form.Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.SetBasicAuth(url.QueryEscape(rp.config.ClientID), url.QueryEscape(rp.config.ClientSecret))
+		response, err := rp.host.Client().Do(req)
+		if err != nil {
+			t.Fatal("token request failed")
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != want || response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Pragma") != "no-cache" {
+			t.Fatalf("token response lacks cache protection or unexpected status: got %d, want %d", response.StatusCode, want)
+		}
+	}
+}
+
 func TestHumanOIDCRelyingPartyExchangeAndScopedUserInfo(t *testing.T) {
 	rp := newHumanRP(t)
 	ctx := oidc.ClientContext(t.Context(), rp.host.Client())
