@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/credential"
+	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/session"
@@ -244,6 +246,72 @@ func TestHumanOIDCTokenResponsesPreventHTTPStorage(t *testing.T) {
 		if response.StatusCode != want || response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Pragma") != "no-cache" {
 			t.Fatalf("token response lacks cache protection or unexpected status: got %d, want %d", response.StatusCode, want)
 		}
+	}
+}
+
+func TestHumanOIDCExchangeRejectsCodeExpiredWhileWaitingForSession(t *testing.T) {
+	rp := newHumanRP(t)
+	code, verifier := rp.authorize(t, "openid")
+	ctx, cancel := context.WithTimeout(oidc.ClientContext(t.Context(), rp.host.Client()), 15*time.Second)
+	defer cancel()
+	lockCtx, unlock := context.WithCancel(ctx)
+	defer unlock()
+	locked, released := make(chan struct{}), make(chan error, 1)
+	go func() {
+		released <- rp.st.InTx(lockCtx, func(q *db.Queries) error {
+			if _, err := q.LockSessionForStepUp(lockCtx, db.LockSessionForStepUpParams{ID: rp.session.SessionID}); err != nil {
+				return err
+			}
+			close(locked)
+			<-lockCtx.Done()
+			return lockCtx.Err()
+		})
+	}()
+	select {
+	case <-locked:
+	case err := <-released:
+		t.Fatal("could not take the login session lock", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	result := make(chan bool, 1)
+	go func() {
+		tokens, err := rp.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+		var response *oauth2.RetrieveError
+		result <- tokens == nil && errors.As(err, &response) && response.Response.StatusCode == http.StatusBadRequest && response.ErrorCode == "invalid_grant"
+	}()
+	for {
+		var waiting bool
+		if err := rp.st.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+			AND wait_event_type='Lock' AND query LIKE '%LockSessionForStepUp%')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case <-result:
+			t.Fatal("exchange bypassed its original session lock")
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	digest := sha256.Sum256([]byte(code))
+	if changed, err := rp.st.Pool.Exec(ctx, `UPDATE oidc_login_codes SET expires_at=clock_timestamp() WHERE code_hash=$1`, digest[:]); err != nil || changed.RowsAffected() != 1 {
+		t.Fatal("could not expire the waiting code", err)
+	}
+	unlock()
+	if err := <-released; !errors.Is(err, context.Canceled) {
+		t.Fatal("fixture session lock did not roll back", err)
+	}
+	if !<-result {
+		t.Fatal("expired exchange did not return invalid_grant without credentials")
+	}
+	var used, stored, audited int
+	if err := rp.st.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM oidc_login_codes WHERE consumed_at IS NOT NULL),
+		(SELECT count(*) FROM oidc_userinfo_tokens), (SELECT count(*) FROM audit_logs WHERE action='oidc.login.exchange')`).Scan(&used, &stored, &audited); err != nil || used+stored+audited != 0 {
+		t.Fatal("expired exchange consumed the code or wrote a credential or success audit", err)
 	}
 }
 
