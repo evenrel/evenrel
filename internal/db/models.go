@@ -655,6 +655,13 @@ type SignInAttempt struct {
 	PasskeySession     []byte             `json:"passkey_session"`
 }
 
+type SigningKey struct {
+	Kid                  string `json:"kid"`
+	Issuer               string `json:"issuer"`
+	PrivateKeyCiphertext []byte `json:"private_key_ciphertext"`
+	Status               string `json:"status"`
+}
+
 type Space struct {
 	ID            string             `json:"id"`
 	Name          string             `json:"name"`

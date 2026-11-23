@@ -216,6 +216,9 @@ func serve(ctx context.Context) error {
 	}
 	if c.SigningKeyFile != "" {
 		signer, e = security.NewSigner(c.SigningKeyFile, c.Issuer, []byte(signingKeyEncryptionKey))
+		if e == nil {
+			signer, e = st.InitializeSigningKeys(ctx, signer, []byte(signingKeyEncryptionKey))
+		}
 	} else {
 		signer, e = security.GenerateSigner(c.Issuer)
 	}

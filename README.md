@@ -53,6 +53,17 @@ Stop the stack with `docker compose -f docker-compose.dev.yml down`. The databas
 persists. For an application example with its own database and online authorization checks,
 see the [Invoice SaaS backend](examples/invoice-saas/README.md).
 
+### Provision signing keys
+
+Run `plystra-auth migrate` before serving. In deployments that configure an encrypted
+ES256 PEM, use the same initial file, issuer and signing-key encryption key on every replica.
+The first successful startup initializes the shared PostgreSQL signing key set. Later starts
+load that set using the configured issuer and encryption key. Replacing the mounted file
+does not rotate the stored key. A malformed or unreadable stored key stops startup.
+Development without a configured file continues to use an ephemeral process-local key.
+
+Keep the signing-key encryption key outside PostgreSQL and available to restore its backups.
+
 ## Verify a checkout
 
 Install the Go version declared in [go.mod](go.mod), Make and Docker. Run `make check` from

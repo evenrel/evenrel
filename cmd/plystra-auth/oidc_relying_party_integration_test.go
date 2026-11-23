@@ -64,20 +64,20 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 	var wrappingKey, dataKey [32]byte
 	_, _ = rand.Read(wrappingKey[:])
 	_, _ = rand.Read(dataKey[:])
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal("generate issuer fixture key", err)
-	}
-	pem, err := security.EncryptSigningKeyPEM(key, wrappingKey[:])
-	if err != nil {
-		t.Fatal("encrypt issuer fixture key", err)
-	}
-	keyFile := filepath.Join(fixture, "issuer.pem")
-	if err := os.WriteFile(keyFile, pem, 0600); err != nil {
-		t.Fatal("write encrypted issuer fixture key", err)
-	}
-	startProcess := func() *httputil.ReverseProxy {
+	startProcess := func(name string) *httputil.ReverseProxy {
 		t.Helper()
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal("generate issuer fixture key", err)
+		}
+		pem, err := security.EncryptSigningKeyPEM(key, wrappingKey[:])
+		if err != nil {
+			t.Fatal("encrypt issuer fixture key", err)
+		}
+		keyFile := filepath.Join(fixture, name+"-issuer.pem")
+		if err := os.WriteFile(keyFile, pem, 0600); err != nil {
+			t.Fatal("write encrypted issuer fixture key", err)
+		}
 		const containerKeyFile = "/run/issuer.pem"
 		process, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 			ContainerRequest: testcontainers.ContainerRequest{
@@ -113,7 +113,9 @@ func startOIDCTestIssuer(t *testing.T, database testdb.Database, dbAddress, hmac
 		}
 		return httputil.NewSingleHostReverseProxy(target)
 	}
-	primary, peer := startProcess(), startProcess()
+	// Independently provisioned files may seed a pristine database. Once
+	// initialized, both processes must use the same persisted issuer key.
+	primary, peer := startProcess("primary"), startProcess("peer")
 	var active atomic.Pointer[httputil.ReverseProxy]
 	active.Store(primary)
 	issuer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
