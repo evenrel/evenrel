@@ -36,18 +36,12 @@ type humanLoginTokens struct {
 
 func (h HTTP) exchangeHumanLogin(w http.ResponseWriter, r *http.Request) {
 	if h.Applications == nil || h.Sessions == nil {
-		writeHumanTokenError(w, apierr.New("temporarily_unavailable", "human login exchange is unavailable"))
+		writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "human login exchange is unavailable"))
 		return
 	}
-	if r.URL.RawQuery != "" || r.PostForm.Has("scope") || r.PostForm.Has("resource") {
-		writeHumanTokenError(w, apierr.New("invalid_request", "supply the original authorization code in the form body"))
+	if r.PostForm.Has("scope") || r.PostForm.Has("resource") {
+		writeStandardOAuthError(w, apierr.New("invalid_request", "supply the original authorization code in the form body"))
 		return
-	}
-	for _, values := range r.PostForm {
-		if len(values) != 1 {
-			writeHumanTokenError(w, apierr.New("invalid_request", "token parameters must occur once"))
-			return
-		}
 	}
 	clientID, clientSecret := r.PostForm.Get("client_id"), r.PostForm.Get("client_secret")
 	if r.Header.Get("Authorization") != "" {
@@ -55,13 +49,13 @@ func (h HTTP) exchangeHumanLogin(w http.ResponseWriter, r *http.Request) {
 		id, idErr := url.QueryUnescape(id)
 		password, secretErr := url.QueryUnescape(password)
 		if !ok || idErr != nil || secretErr != nil || r.PostForm.Has("client_secret") || clientID != "" && clientID != id {
-			writeHumanTokenError(w, apierr.New("invalid_client", "supply one client authentication method"))
+			writeStandardOAuthError(w, apierr.New("invalid_client", "supply one client authentication method"))
 			return
 		}
 		clientID, clientSecret = id, password
 	}
 	if clientID == "" {
-		writeHumanTokenError(w, apierr.New("invalid_client", "client authentication failed"))
+		writeStandardOAuthError(w, apierr.New("invalid_client", "client authentication failed"))
 		return
 	}
 	tokens, err := (tokenService{applications: h.Applications, sessions: h.Sessions}).humanLoginCode(r.Context(), codeExchangeInput{
@@ -69,21 +63,10 @@ func (h HTTP) exchangeHumanLogin(w http.ResponseWriter, r *http.Request) {
 		redirectURI: r.PostForm.Get("redirect_uri"), verifier: secret.New(r.PostForm.Get("code_verifier")),
 	})
 	if err != nil {
-		writeHumanTokenError(w, err)
+		writeStandardOAuthError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tokens)
-}
-
-func writeHumanTokenError(w http.ResponseWriter, err error) {
-	var public *apierr.Error
-	if !errors.As(err, &public) {
-		public = apierr.New("temporarily_unavailable", "human login exchange is unavailable")
-	}
-	if public.Code == "invalid_client" {
-		w.Header().Set("WWW-Authenticate", `Basic realm="oauth/token"`)
-	}
-	writeJSON(w, apierr.Status(public.Code), map[string]string{"error": public.Code, "error_description": public.Message})
 }
 
 func invalidLoginCode() error {
@@ -184,18 +167,18 @@ func (s tokenService) humanLoginCode(ctx context.Context, in codeExchangeInput) 
 
 func (h HTTP) humanUserInfo(w http.ResponseWriter, r *http.Request, access string) {
 	if h.Applications == nil {
-		writeHumanTokenError(w, apierr.New("temporarily_unavailable", "userinfo is unavailable"))
+		writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "userinfo is unavailable"))
 		return
 	}
 	hash := sha256.Sum256([]byte(access))
 	row, err := h.Applications.Store.Queries().GetOIDCUserInfo(r.Context(), db.GetOIDCUserInfoParams{TokenHash: hash[:]})
 	if errors.Is(err, pgx.ErrNoRows) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
-		writeHumanTokenError(w, apierr.New("invalid_token", "the access token is invalid"))
+		writeStandardOAuthError(w, apierr.New("invalid_token", "the access token is invalid"))
 		return
 	}
 	if err != nil {
-		writeHumanTokenError(w, apierr.New("temporarily_unavailable", "userinfo is unavailable"))
+		writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "userinfo is unavailable"))
 		return
 	}
 	scopes := strings.Fields(row.Scope)

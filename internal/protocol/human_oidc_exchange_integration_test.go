@@ -300,6 +300,48 @@ func TestHumanOIDCTokenResponsesPreventHTTPStorage(t *testing.T) {
 	}
 }
 
+func TestHumanOIDCTokenRejectsAmbiguousFormBeforeExchange(t *testing.T) {
+	rp := newHumanRP(t)
+	code, verifier := rp.authorize(t, "openid")
+	form := url.Values{
+		"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {rp.config.RedirectURL}, "code_verifier": {verifier},
+	}
+	const formMediaType = "application/x-www-form-urlencoded"
+	for _, tc := range []struct{ name, query, contentType, body string }{
+		{"grant in URL", "?grant_type=authorization_code", formMediaType, form.Encode()},
+		{"empty query", "?", formMediaType, form.Encode()},
+		{"repeated grant type", "", formMediaType, "grant_type=unsupported&" + form.Encode()},
+		{"repeated code", "", formMediaType, form.Encode() + "&code=duplicate"},
+		{"wrong content type", "", "text/plain", form.Encode()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, rp.config.Endpoint.TokenURL+tc.query, strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal("could not build token request")
+			}
+			req.Header.Set("Content-Type", tc.contentType)
+			req.SetBasicAuth(url.QueryEscape(rp.config.ClientID), url.QueryEscape(rp.config.ClientSecret))
+			response, err := rp.host.Client().Do(req)
+			if err != nil {
+				t.Fatal("token request failed")
+			}
+			defer func() { _ = response.Body.Close() }()
+			var body struct {
+				Error string `json:"error"`
+			}
+			if response.StatusCode != http.StatusBadRequest || json.NewDecoder(response.Body).Decode(&body) != nil || body.Error != "invalid_request" {
+				t.Fatalf("malformed token request was not rejected with invalid_request: HTTP %d", response.StatusCode)
+			}
+		})
+	}
+	ctx := oidc.ClientContext(t.Context(), rp.host.Client())
+	tokens, err := rp.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	if err != nil || tokens == nil || tokens.AccessToken == "" {
+		t.Fatal("valid exchange failed after malformed requests")
+	}
+}
+
 func TestHumanOIDCExchangeRejectsCodeExpiredWhileWaitingForSession(t *testing.T) {
 	rp := newHumanRP(t)
 	code, verifier := rp.authorize(t, "openid")

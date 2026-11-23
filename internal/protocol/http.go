@@ -225,11 +225,22 @@ func (h HTTP) consent(w http.ResponseWriter, r *http.Request) {
 func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	if e := r.ParseForm(); e != nil {
-		writeErr(w, apierr.New("invalid_request", "form body is invalid"))
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/x-www-form-urlencoded" || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		writeStandardOAuthError(w, apierr.New("invalid_request", "token parameters must be sent in the form body"))
 		return
 	}
-	grantType := r.Form.Get("grant_type")
+	if e := r.ParseForm(); e != nil {
+		writeStandardOAuthError(w, apierr.New("invalid_request", "form body is invalid"))
+		return
+	}
+	for _, values := range r.PostForm {
+		if len(values) != 1 {
+			writeStandardOAuthError(w, apierr.New("invalid_request", "token parameters must occur once"))
+			return
+		}
+	}
+	grantType := r.PostForm.Get("grant_type")
 	if _, _, basic := r.BasicAuth(); basic && grantType != "authorization_code" && grantType != "refresh_token" {
 		writeOAuthErr(w, apierr.New("invalid_client", "client authentication is not used with this grant"))
 		return
@@ -1131,6 +1142,17 @@ func writeOAuthErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, apierr.New("temporarily_unavailable", "OAuth token exchange is unavailable"))
+}
+
+func writeStandardOAuthError(w http.ResponseWriter, err error) {
+	var public *apierr.Error
+	if !errors.As(err, &public) {
+		public = apierr.New("temporarily_unavailable", "OAuth operation is unavailable")
+	}
+	if public.Code == "invalid_client" {
+		w.Header().Set("WWW-Authenticate", `Basic realm="oauth/token"`)
+	}
+	writeJSON(w, apierr.Status(public.Code), map[string]string{"error": public.Code, "error_description": public.Message})
 }
 
 func oauthClientCredentials(r *http.Request) (string, string, error) {
