@@ -286,6 +286,34 @@ func TestHumanOIDCIndependentRelyingPartyWithAuthProcess(t *testing.T) {
 		}
 		return callback
 	}
+	t.Run("consent denial is final across issuer instances", func(t *testing.T) {
+		deniedState := oauth2.GenerateVerifier()
+		deniedHandle := startConsent(t, config, deniedState, oauth2.GenerateVerifier(), oauth2.GenerateVerifier())
+		var decision struct {
+			Redirect string `json:"redirect_to"`
+		}
+		switchBackend()
+		request(t, http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access, map[string]string{"request_id": deniedHandle, "decision": "deny"}, &decision)
+		switchBackend()
+		redirect, err := url.Parse(decision.Redirect)
+		if err != nil {
+			t.Fatal("issuer did not return a valid denial redirect")
+		}
+		query := redirect.Query()
+		redirect.RawQuery = ""
+		if redirect.String() != redirectURI || query.Get("state") != deniedState || query.Get("error") != "access_denied" || query.Has("code") {
+			t.Fatal("denial was not bound to the original relying party and state")
+		}
+		status := request(t, http.MethodPost, endpoint.AuthURL, signedIn.Data.Tokens.Access, map[string]string{"request_id": deniedHandle, "decision": "approve"}, nil)
+		if status != http.StatusBadRequest {
+			t.Fatalf("peer accepted approval after consent denial: status=%d", status)
+		}
+		var codes, denials int
+		if err := st.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM oidc_login_codes),
+			(SELECT count(*) FROM audit_logs WHERE action='oidc.consent.deny' AND user_id=$1 AND application_id=$2)`, subject, clientID).Scan(&codes, &denials); err != nil || codes != 0 || denials != 1 {
+			t.Fatal("denial must commit one audit event and no authorization code", err)
+		}
+	})
 	callback := approve(t, handle, state)
 	incorrect := *callback
 	query := incorrect.Query()
