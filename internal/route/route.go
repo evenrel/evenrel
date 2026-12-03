@@ -267,6 +267,19 @@ func ContextPlane(ctx context.Context) Plane { p, _ := ctx.Value(planeKey{}).(Pl
 func WithPlane(ctx context.Context, p Plane) context.Context {
 	return context.WithValue(ctx, planeKey{}, p)
 }
+
+func isServerDecision(p Plane, r *http.Request) bool {
+	if p != Server || r.Method != http.MethodPost {
+		return false
+	}
+	switch r.URL.Path {
+	case "/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect":
+		return true
+	default:
+		return false
+	}
+}
+
 func Middleware(p Plane, next http.Handler) http.Handler {
 	return middleware(p, next, nil, nil, nil)
 }
@@ -310,6 +323,13 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		ctx := requestinfo.With(WithPlane(r.Context(), p), requestinfo.Info{ID: id, Plane: string(p), IP: net.ParseIP(host)})
+		directoryID := scimDirectory(p, r)
+		if directoryID != "" && (r.Method == http.MethodGet || isSCIMSearch(p, r)) || isServerDecision(p, r) {
+			// Bound online reads and decisions when storage stops responding.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+		}
 		if p == Server && r.Header.Get("Origin") != "" {
 			apierr.Write(w, apierr.WithRequestID(apierr.New("BROWSER_ORIGIN_REJECTED", "service endpoints do not accept browser origins"), id))
 			return
@@ -347,17 +367,25 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 				key := transportRateLimitKey(p, requestinfo.Get(ctx).IP)
 				allowed, err := rateLimit(ctx, key, limit, window)
 				if err != nil {
-					writeRouteError(w, ctx, apierr.New("UNAVAILABLE", "request rate limiting is temporarily unavailable"))
+					if directoryID != "" {
+						WriteSCIMError(w, apierr.New("temporarily_unavailable", "request rate limiting is temporarily unavailable"))
+					} else {
+						writeRouteError(w, ctx, apierr.New("UNAVAILABLE", "request rate limiting is temporarily unavailable"))
+					}
 					return
 				}
 				if !allowed {
-					writeRouteError(w, ctx, apierr.New("rate_limited", "too many requests"))
+					if directoryID != "" {
+						WriteSCIMError(w, apierr.New("rate_limited", "too many requests"))
+					} else {
+						writeRouteError(w, ctx, apierr.New("rate_limited", "too many requests"))
+					}
 					return
 				}
 			}
 		}
 		request := r.WithContext(ctx)
-		if directoryID := scimDirectory(p, r); validate != nil && directoryID != "" {
+		if validate != nil && directoryID != "" {
 			ctx = context.WithValue(ctx, scimDirectoryKey{}, directoryID)
 			request = request.WithContext(ctx)
 			if err := validate(ctx, string(p), r.Header.Get("Authorization")); err != nil {
@@ -384,7 +412,11 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 			writeRouteError(w, ctx, err)
 			return
 		}
-		if manager != nil && isWriteMethod(r.Method) {
+		if err := checkServerDecisionIdempotency(request, p); err != nil {
+			writeRouteError(w, ctx, err)
+			return
+		}
+		if manager != nil && isWriteMethod(r.Method) && !isSCIMSearch(p, r) {
 			serveIdempotent(w, request, next, p, manager, nil)
 			return
 		}
@@ -432,7 +464,7 @@ func scimDirectory(plane Plane, r *http.Request) string {
 	case http.MethodGet:
 		return directory
 	case http.MethodPost:
-		if !item {
+		if !item || id == ".search" {
 			return directory
 		}
 	case http.MethodPut, http.MethodPatch, http.MethodDelete:
@@ -441,6 +473,10 @@ func scimDirectory(plane Plane, r *http.Request) string {
 		}
 	}
 	return ""
+}
+
+func isSCIMSearch(plane Plane, r *http.Request) bool {
+	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/.search") && scimDirectory(plane, r) != ""
 }
 
 // These credentials are verified by the named protocol handler. Neither

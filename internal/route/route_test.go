@@ -257,6 +257,7 @@ type fakeIdempotencyManager struct {
 	hash         []byte
 	completed    *idempotency.Response
 	reservations int
+	begins       int
 }
 
 type fakeIdempotencyTx struct {
@@ -265,6 +266,9 @@ type fakeIdempotencyTx struct {
 }
 
 func (m *fakeIdempotencyManager) BeginIdempotency(context.Context) (idempotency.Transaction, error) {
+	m.mu.Lock()
+	m.begins++
+	m.mu.Unlock()
 	return &fakeIdempotencyTx{manager: m}, nil
 }
 
@@ -335,6 +339,103 @@ func TestIdempotencyValidatesCredentialBeforeReplayAndReusesCommittedResponse(t 
 	}
 }
 
+func TestServerDecisionsRejectIdempotencyKeys(t *testing.T) {
+	for _, path := range []string{
+		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",
+	} {
+		t.Run(path, func(t *testing.T) {
+			manager := &fakeIdempotencyManager{
+				hash:      []byte("historical request"),
+				completed: &idempotency.Response{StatusCode: http.StatusOK, Body: []byte(`{"data":{"decision":"allow"}}`)},
+			}
+			calls := 0
+			handler := MiddlewareWithIdempotency(Server, managerHandler(&calls), manager, nil)
+			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+			request.Header.Set("Authorization", "Bearer valid")
+			request.Header.Set("Idempotency-Key", "same-decision")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), `"VALIDATION_FAILED"`) || calls != 0 || manager.begins != 0 {
+				t.Fatalf("decision with replay key = %d (calls=%d, replay transactions=%d)", response.Code, calls, manager.begins)
+			}
+			request.Header.Set("Idempotency-Key", "")
+			response = httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusBadRequest || calls != 0 || manager.begins != 0 {
+				t.Fatal("empty replay key reached a decision or its replay store")
+			}
+			request.Header.Del("Idempotency-Key")
+			response = httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusCreated || calls != 1 || manager.begins != 0 {
+				t.Fatal("decision without a replay key did not reach its handler")
+			}
+		})
+	}
+}
+
+func TestServerDecisionsBoundStorageBeforeAuthentication(t *testing.T) {
+	for _, path := range []string{
+		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",
+	} {
+		t.Run(path, func(t *testing.T) {
+			called := false
+			limit := func(ctx context.Context, _ string, _ int, _ time.Duration) (bool, error) {
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 10*time.Second {
+					t.Error("decision rate limit did not receive a bounded context")
+				}
+				return false, context.DeadlineExceeded
+			}
+			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+			handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(Server, next, nil, nil, nil, nil, limit)
+			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+			request.Header.Set("Authorization", "Bearer server-test")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if called || response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), `"UNAVAILABLE"`) {
+				t.Fatal("decision did not fail closed when rate-limit storage failed")
+			}
+		})
+	}
+}
+
+func TestServerDecisionsHonorCallerDeadline(t *testing.T) {
+	for _, path := range []string{
+		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",
+	} {
+		t.Run(path, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			callerDeadline, _ := ctx.Deadline()
+			check := func(ctx context.Context) {
+				t.Helper()
+				deadline, ok := ctx.Deadline()
+				if !ok || deadline.After(callerDeadline) {
+					t.Fatal("decision extended the caller deadline")
+				}
+			}
+			validated := false
+			validate := func(ctx context.Context, _, _ string) error {
+				check(ctx)
+				validated = true
+				return nil
+			}
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				check(r.Context())
+				w.WriteHeader(http.StatusNoContent)
+			})
+			request := httptest.NewRequest(http.MethodPost, path, nil).WithContext(ctx)
+			request.Header.Set("Authorization", "Bearer server-test")
+			response := httptest.NewRecorder()
+			MiddlewareWithIdempotency(Server, next, nil, validate).ServeHTTP(response, request)
+			if !validated || response.Code != http.StatusNoContent {
+				t.Fatal("decision did not preserve the caller deadline through authentication and handling")
+			}
+		})
+	}
+}
+
 func TestCredentialValidationRunsBeforeEveryRoute(t *testing.T) {
 	called := 0
 	validated := 0
@@ -358,6 +459,133 @@ func TestCredentialValidationRunsBeforeEveryRoute(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), valid)
 	if called != 1 || validated != 2 {
 		t.Fatalf("valid credential did not reach route: called=%d validated=%d", called, validated)
+	}
+}
+
+func TestSCIMSearchUsesDirectoryCredentialAndNeverReplaysReadResults(t *testing.T) {
+	for _, collection := range []string{"Users", "Groups"} {
+		t.Run(collection, func(t *testing.T) {
+			manager := &fakeIdempotencyManager{}
+			calls := 0
+			validate := func(ctx context.Context, plane, raw string) error {
+				if plane != string(Principal) || SCIMDirectoryID(ctx) != "dir_test" || raw != "Bearer current" {
+					return apierr.New("UNAUTHENTICATED", "directory credential is invalid")
+				}
+				return nil
+			}
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if SCIMDirectoryID(r.Context()) != "dir_test" {
+					t.Fatal("handler did not receive directory scope")
+				}
+				calls++
+				w.WriteHeader(http.StatusNoContent)
+			})
+			handler := MiddlewareWithIdempotency(Principal, next, manager, validate)
+			request := func(path, token string) *httptest.ResponseRecorder {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+				r.Header.Set("Authorization", "Bearer "+token)
+				r.Header.Set("Idempotency-Key", "same-search")
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				return w
+			}
+			path := "/scim/v2/dir_test/" + collection + "/.search"
+			for range 2 {
+				res := request(path, "current")
+				if res.Code != http.StatusNoContent || res.Header().Get("Idempotency-Replayed") != "" {
+					t.Fatal("current directory search was rejected or replayed")
+				}
+			}
+			if calls != 2 || manager.reservations != 0 {
+				t.Fatal("search results entered the write replay store")
+			}
+			for _, tc := range []struct{ path, token string }{
+				{path, "revoked"},
+				{"/scim/v2/dir_other/" + collection + "/.search", "current"},
+				{"/scim/v2/dir_test/" + collection + "/not-search", "current"},
+				{"/v1/me", "current"},
+			} {
+				if res := request(tc.path, tc.token); res.Code != http.StatusUnauthorized || calls != 2 {
+					t.Fatal("search credential escaped its directory and route scope")
+				}
+			}
+		})
+	}
+}
+
+func TestSCIMReadBoundsDatabaseFailureBeforeAuthentication(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/scim/v2/dir_test/Users"},
+		{http.MethodGet, "/scim/v2/dir_test/Groups/dgrp_test"},
+		{http.MethodPost, "/scim/v2/dir_test/Users/.search"},
+		{http.MethodPost, "/scim/v2/dir_test/Groups/.search"},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			called := false
+			limit := func(ctx context.Context, _ string, _ int, _ time.Duration) (bool, error) {
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > 10*time.Second {
+					t.Error("SCIM rate limit did not receive a bounded context")
+				}
+				return false, context.DeadlineExceeded
+			}
+			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+			handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(Principal, next, nil, nil, nil, nil, limit)
+			request := httptest.NewRequest(tc.method, tc.path, nil)
+			request.Header.Set("Authorization", "Bearer directory-test")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if called || response.Code != http.StatusServiceUnavailable || response.Header().Get("Content-Type") != "application/scim+json" ||
+				!strings.Contains(response.Body.String(), `"status":"503"`) {
+				t.Fatal("SCIM read did not fail closed with a SCIM error when rate-limit storage failed")
+			}
+		})
+	}
+}
+
+func TestSCIMReadDeadlineHonorsCallerAndReachesHandler(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	callerDeadline, _ := ctx.Deadline()
+	check := func(ctx context.Context) {
+		t.Helper()
+		deadline, ok := ctx.Deadline()
+		if !ok || deadline.After(callerDeadline) {
+			t.Fatal("SCIM read extended the caller deadline")
+		}
+	}
+	validate := func(ctx context.Context, _, _ string) error {
+		check(ctx)
+		if SCIMDirectoryID(ctx) != "dir_test" {
+			t.Fatal("SCIM read did not pass directory scope to authentication")
+		}
+		return nil
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		check(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodGet, "/scim/v2/dir_test/Users", nil).WithContext(ctx)
+	response := httptest.NewRecorder()
+	MiddlewareWithIdempotency(Principal, next, nil, validate).ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("bounded SCIM read returned %d", response.Code)
+	}
+}
+
+func TestSCIMTransportRateLimitUsesSCIMError(t *testing.T) {
+	limit := func(context.Context, string, int, time.Duration) (bool, error) { return false, nil }
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("rate-limited request reached its handler") })
+	handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(Principal, next, nil, nil, nil, nil, limit)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		request := httptest.NewRequest(method, "/scim/v2/dir_test/Users", nil)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusTooManyRequests || response.Header().Get("Content-Type") != "application/scim+json" ||
+			!strings.Contains(response.Body.String(), `"status":"429"`) {
+			t.Fatal("SCIM rate limiting did not return a SCIM error")
+		}
 	}
 }
 

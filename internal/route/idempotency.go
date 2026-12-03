@@ -65,6 +65,13 @@ func checkOAuthSecretIdempotency(r *http.Request, plane Plane) error {
 	return nil
 }
 
+func checkServerDecisionIdempotency(r *http.Request, plane Plane) error {
+	if isServerDecision(plane, r) && len(r.Header.Values("Idempotency-Key")) > 0 {
+		return apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for authorization decisions or token introspection")
+	}
+	return nil
+}
+
 func isSAMLBrowserPost(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
