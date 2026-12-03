@@ -62,6 +62,18 @@ func (s *Service) assignmentRightsSnapshotTx(ctx context.Context, q *db.Queries,
 		if row.AnchorSpaceID.Valid {
 			right.Anchor = delta.Node{Kind: delta.Space, ID: row.AnchorSpaceID.String}
 		} else if row.AnchorGroupID.Valid {
+			anchorSpace, err := q.GetGroupSpaceForAuthorization(ctx, db.GetGroupSpaceForAuthorizationParams{ID: row.AnchorGroupID.String})
+			if err != nil {
+				return nil, err
+			}
+			anchor, err := q.GetGroupInSpace(ctx, db.GetGroupInSpaceParams{ID: row.AnchorGroupID.String, SpaceID: anchorSpace})
+			if err != nil {
+				return nil, err
+			}
+			// Removed groups are tombstones; their anchored rights cannot be exercised.
+			if anchor.Status == "removed" {
+				continue
+			}
 			right.Anchor = delta.Node{Kind: delta.Group, ID: row.AnchorGroupID.String}
 		} else {
 			return nil, apierr.New("INVALID_RESOURCE", "assignment right has no anchor")

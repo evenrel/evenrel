@@ -12,35 +12,9 @@ import (
 )
 
 func (s *Service) checkBindingTargetTx(ctx context.Context, q *db.Queries, actorMemberID, spaceID, memberID, identity string, validateUser bool) error {
-	member, err := q.LockMemberInSpace(ctx, db.LockMemberInSpaceParams{ID: memberID, SpaceID: spaceID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return apierr.New("NOT_FOUND", "member was not found in this Space")
-	}
+	member, err := lockBindingTargetTx(ctx, q, spaceID, memberID, identity, validateUser)
 	if err != nil {
 		return err
-	}
-	if member.Status != "active" {
-		return apierr.New("CONFLICT", "member is not active")
-	}
-	if member.Type != "human" {
-		return apierr.New("VALIDATION_FAILED", "only human members can bind a user")
-	}
-	if validateUser {
-		user, err := q.GetUserByID(ctx, db.GetUserByIDParams{ID: identity})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apierr.New("NOT_FOUND", "user was not found")
-		}
-		if err != nil {
-			return err
-		}
-		if user.Status != "active" {
-			return apierr.New("CONFLICT", "user is not active")
-		}
-		if operators, err := q.CountOperatorsForUser(ctx, db.CountOperatorsForUserParams{UserID: identity}); err != nil {
-			return err
-		} else if operators != 0 {
-			return apierr.New("CONFLICT", "an operator identity cannot become a member")
-		}
 	}
 	change, err := s.bindingAuthorityDeltaTx(ctx, q, memberID, identity, spaceID)
 	if err != nil {
@@ -67,6 +41,40 @@ func (s *Service) checkBindingTargetTx(ctx context.Context, q *db.Queries, actor
 		return apierr.New("CONFLICT", "a single-binding member can have only one active user binding")
 	}
 	return nil
+}
+
+func lockBindingTargetTx(ctx context.Context, q *db.Queries, spaceID, memberID, identity string, validateUser bool) (db.LockMemberInSpaceRow, error) {
+	member, err := q.LockMemberInSpace(ctx, db.LockMemberInSpaceParams{ID: memberID, SpaceID: spaceID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return member, apierr.New("NOT_FOUND", "member was not found in this Space")
+	}
+	if err != nil {
+		return member, err
+	}
+	if member.Status != "active" {
+		return member, apierr.New("CONFLICT", "member is not active")
+	}
+	if member.Type != "human" {
+		return member, apierr.New("VALIDATION_FAILED", "only human members can bind a user")
+	}
+	if validateUser {
+		user, err := q.GetUserByID(ctx, db.GetUserByIDParams{ID: identity})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return member, apierr.New("NOT_FOUND", "user was not found")
+		}
+		if err != nil {
+			return member, err
+		}
+		if user.Status != "active" || user.DisabledAt.Valid {
+			return member, apierr.New("CONFLICT", "user is not active")
+		}
+		if operators, err := q.CountOperatorsForUser(ctx, db.CountOperatorsForUserParams{UserID: identity}); err != nil {
+			return member, err
+		} else if operators != 0 {
+			return member, apierr.New("CONFLICT", "an operator identity cannot become a member")
+		}
+	}
+	return member, nil
 }
 
 // CheckInvitationBindingTx validates the issuing human's current authority.

@@ -47,8 +47,8 @@ func lockProvisioningUsersTx(ctx context.Context, q *db.Queries, userIDs []strin
 	return nil
 }
 
-// ApplyDirectoryAuthorityTx uses the ordinary before/after evaluator for both
-// group synchronization and binding reactivation. Callers already hold every
+// ApplyDirectoryAuthorityTx uses the ordinary before/after evaluator for
+// group synchronization. Callers already hold every
 // affected account/member and governing node lock. Preview the deterministic
 // database-only mutation under a savepoint, then restore it before checking the
 // configurator: automation cannot use newly acquired authority to cover itself.
@@ -75,23 +75,28 @@ func (s *Service) ApplyDirectoryAuthorityTx(ctx context.Context, q *db.Queries, 
 	if err := mutate(); err != nil {
 		return err
 	}
-	changes := make(map[string]delta.Result, len(memberIDs))
+	after := make(map[string]delta.Snapshot, len(memberIDs))
 	for _, id := range memberIDs {
-		after, err := s.provisioningAuthoritySnapshotTx(ctx, q, id, spaceID, kinds[id])
+		snapshot, err := s.provisioningAuthoritySnapshotTx(ctx, q, id, spaceID, kinds[id])
 		if err != nil {
 			return err
 		}
-		change, err := delta.Evaluate(before[id], after, delta.Graph{})
-		if err != nil {
-			return err
-		}
-		changes[id] = change
+		after[id] = snapshot
 	}
 	if err := q.RestoreDirectoryAuthorityPreview(ctx); err != nil {
 		return err
 	}
 	for _, id := range memberIDs {
-		change := changes[id]
+		// A group deletion can remove a scope anchor in the preview. Resolve
+		// ancestry only after restoring the original state.
+		graph, err := grantDeltaGraphTx(ctx, q, before[id], after[id])
+		if err != nil {
+			return err
+		}
+		change, err := delta.Evaluate(before[id], after[id], graph)
+		if err != nil {
+			return err
+		}
 		if len(change.Permissions) == 0 && len(change.Rights) == 0 {
 			continue
 		}
@@ -124,6 +129,53 @@ func (s *Service) ApplyDirectoryAuthorityTx(ctx context.Context, q *db.Queries, 
 		return err
 	}
 	return q.EndDirectoryAuthorityPreview(ctx)
+}
+
+// RestoreDirectoryBindingTx checks the authority gained by the returning user,
+// even when another user remains bound to the same shared member. The caller
+// holds the account, member, Space and directory locks.
+func (s *Service) RestoreDirectoryBindingTx(ctx context.Context, q *db.Queries, actorID, spaceID, memberID, userID string) error {
+	existing, err := q.HasActiveUserMemberBinding(ctx, db.HasActiveUserMemberBindingParams{UserID: userID, MemberID: memberID})
+	if err != nil {
+		return err
+	}
+	if existing {
+		member, err := lockBindingTargetTx(ctx, q, spaceID, memberID, userID, true)
+		if err != nil {
+			return err
+		}
+		if member.BindingPolicy == "single" {
+			count, err := q.CountActiveMemberBindings(ctx, db.CountActiveMemberBindingsParams{MemberID: memberID})
+			if err != nil {
+				return err
+			}
+			if count > 1 {
+				return apierr.New("CONFLICT", "a single-binding member can have only one active user binding")
+			}
+		}
+		// The binding already grants this user its current authority. Rewriting
+		// it would also erase a possible expiration.
+		return nil
+	}
+	change, err := s.bindingAuthorityDeltaTx(ctx, q, memberID, userID, spaceID)
+	if err != nil {
+		return err
+	}
+	if len(change.Permissions) != 0 || len(change.Rights) != 0 {
+		if actorID == "" {
+			return apierr.New("AUTHORITY_DELTA_NOT_COVERED", "rotate the directory token to establish a current configurator before granting authority")
+		}
+		if err := s.authorizeGroupTx(ctx, q, actorID, "auth.connections:manage", spaceID, ""); err != nil {
+			return err
+		}
+		if err := s.authorizeGroupTx(ctx, q, actorID, "auth.bindings:manage", spaceID, ""); err != nil {
+			return err
+		}
+	}
+	if err := s.checkBindingTargetTx(ctx, q, actorID, spaceID, memberID, userID, true); err != nil {
+		return err
+	}
+	return q.BindUserMember(ctx, db.BindUserMemberParams{UserID: userID, MemberID: memberID})
 }
 
 func (s *Service) provisioningAuthoritySnapshotTx(ctx context.Context, q *db.Queries, memberID, spaceID, kind string) (delta.Snapshot, error) {

@@ -102,7 +102,15 @@ func Evaluate(before, after Snapshot, graph Graph) (Result, error) {
 			result.Permissions = append(result.Permissions, candidate)
 		}
 	}
+	previousRightKeys := make(map[string]struct{}, len(previousRights))
+	for _, right := range previousRights {
+		previousRightKeys[rightKey(right)] = struct{}{}
+	}
 	for _, candidate := range nextRights {
+		// An unchanged right covers itself without consulting other anchors.
+		if _, unchanged := previousRightKeys[rightKey(candidate)]; unchanged {
+			continue
+		}
 		covered, err := rightCovered(candidate, previousRights, graph)
 		if err != nil {
 			return Result{}, err

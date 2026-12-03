@@ -373,9 +373,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 			if s.Authorization == nil {
 				return apierr.New("temporarily_unavailable", "directory authorization service is unavailable")
 			}
-			if err := s.Authorization.ApplyDirectoryAuthorityTx(ctx, q, directory.ConfiguredByMemberID.String, directory.SpaceID, "", []string{row.MemberID}, func() error {
-				return q.BindUserMember(ctx, db.BindUserMemberParams{UserID: row.UserID, MemberID: row.MemberID})
-			}); err != nil {
+			if err := s.Authorization.RestoreDirectoryBindingTx(ctx, q, directory.ConfiguredByMemberID.String, directory.SpaceID, row.MemberID, row.UserID); err != nil {
 				return err
 			}
 		}

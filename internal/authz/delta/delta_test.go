@@ -141,6 +141,26 @@ func TestEvaluateAssignmentRightCoverage(t *testing.T) {
 	}
 }
 
+func TestEvaluateUnchangedAssignmentRightsDoNotNeedAncestry(t *testing.T) {
+	parent := Right{
+		Holder: "mem_admin", Position: Node{Kind: Space, ID: "spc_root"},
+		Permissions: []string{"document:read"}, Anchor: Node{Kind: Group, ID: "grp_a"}, Descendants: true,
+	}
+	child := parent
+	child.Anchor.ID = "grp_b"
+	child.Descendants = false
+	before := Snapshot{Rights: []Right{parent, child}}
+	result, err := Evaluate(before, before, Graph{})
+	if err != nil || len(result.Rights) != 0 {
+		t.Fatalf("unchanged rights delta = %+v, %v", result, err)
+	}
+	newRight := child
+	newRight.Anchor.ID = "grp_c"
+	if _, err := Evaluate(before, Snapshot{Rights: []Right{newRight}}, Graph{}); err == nil {
+		t.Fatal("new right was evaluated without the group ancestry needed for coverage")
+	}
+}
+
 func TestAssignmentRightCoversGrantPositionAndScope(t *testing.T) {
 	graph := Graph{
 		SpaceParent: map[string]string{"spc_child": "spc_root", "spc_other": ""},

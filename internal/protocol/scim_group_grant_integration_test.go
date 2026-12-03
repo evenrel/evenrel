@@ -253,3 +253,99 @@ func TestDirectoryGroupRoleGrantAuthorizesFutureSCIMMembership(t *testing.T) {
 	client.send(t, http.MethodDelete, spacePath+"/grants/"+created.ID, admin.AccessToken, "", "", nil).requireStatus(t, http.StatusOK)
 	canReadAudit(http.StatusForbidden)
 }
+
+func TestSCIMGroupSyncRecognizesExistingBroaderScope(t *testing.T) {
+	const adminUser = "usr_sso_http_owner"
+	const permission = "auth.audit:read"
+	const jsonType = "application/json"
+	const scimType = "application/scim+json"
+	ctx := t.Context()
+	st, authz, svc, owner, spaceID, _ := newSSOHTTPFixture(t)
+	sessions := svc.Sessions
+	sessions.Factors = &factor.Service{Store: st, DataKey: svc.DataKey}
+	authz.StepUp = sessions
+	directory, err := svc.CreateDirectory(authorization.WithHumanActor(ctx, owner.ID, adminUser), owner.ID, spaceID, enterprise.DirectoryInput{Name: "Workforce"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sessions.CreateForMember(ctx, adminUser, owner.ID, nil, "directory scope test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := sessions.Factors.BeginTOTP(ctx, adminUser, "sso-http-owner@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	(&principal.API{Authorization: authz, Sessions: sessions, Enterprise: svc}).Register(humago.New(mux, route.HumaConfig("Directory scope", "1")))
+	(HTTP{Enterprise: svc}).Register(mux)
+	host := httptest.NewTLSServer(route.Middleware(route.Principal, mux))
+	t.Cleanup(host.Close)
+	client := employeeLifecycleClient{server: host}
+	spacePath := "/v1/spaces/" + spaceID
+	scimPath := "/scim/v2/" + directory.ID
+	provision := func(kind string, payload map[string]any) scimTestResource {
+		t.Helper()
+		res := client.send(t, http.MethodPost, scimPath+"/"+kind, directory.Token.Value(), scimType, "", payload)
+		if res.status != http.StatusCreated {
+			res.requireStatus(t, http.StatusCreated)
+			t.FailNow()
+		}
+		var resource scimTestResource
+		if err := json.Unmarshal(res.body, &resource); err != nil || resource.ID == "" {
+			t.Fatal("directory did not return the created resource")
+		}
+		return resource
+	}
+	anchor := employeeLifecycleData[authorization.Group](t, client.send(t, http.MethodPost, spacePath+"/groups", admin.AccessToken, jsonType, "", map[string]string{"name": "Resource group"}))
+	user := provision("Users", map[string]any{"externalId": "worker", "userName": "worker@example.test", "displayName": "Scope Worker", "active": true})
+	first := provision("Groups", map[string]any{"externalId": "first", "displayName": "First"})
+	second := provision("Groups", map[string]any{"externalId": "second", "displayName": "Second"})
+	target := provision("Groups", map[string]any{"externalId": "target", "displayName": "Target"})
+	addMember := func(group scimTestResource, status int) employeeLifecycleResponse {
+		t.Helper()
+		res := client.send(t, http.MethodPatch, scimPath+"/Groups/"+group.ID, directory.Token.Value(), scimType, group.Meta.Version, map[string]any{
+			"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
+			"Operations": []map[string]any{{"op": "add", "path": "members", "value": []map[string]string{{"value": user.ID}}}},
+		})
+		res.requireStatus(t, status)
+		return res
+	}
+	addMember(first, http.StatusOK)
+	addMember(second, http.StatusOK)
+	members := employeeLifecycleData[[]authorization.Member](t, client.send(t, http.MethodGet, spacePath+"/members?type=human", admin.AccessToken, "", "", nil))
+	var memberID string
+	for _, member := range members {
+		if member.Name == "Scope Worker" {
+			memberID = member.ID
+		}
+	}
+	if memberID == "" {
+		t.Fatal("directory employee was not discoverable through the member list")
+	}
+	employeeLifecycleData[authorization.Grant](t, client.send(t, http.MethodPost, spacePath+"/grants", admin.AccessToken, jsonType, "", map[string]any{
+		"grantee": map[string]string{"member_id": memberID}, "permissions": []string{permission}, "scope": "space",
+	}))
+	role := employeeLifecycleData[authorization.Role](t, client.send(t, http.MethodPost, spacePath+"/roles", admin.AccessToken, jsonType, "", map[string]any{
+		"name": "Scoped audit", "permissions": []string{permission},
+	}))
+	grant := authorization.GrantInput{RoleID: role.ID, Scope: "group", AnchorGroupID: anchor.ID}
+	code, err := totp.GenerateCode(enrollment.Secret.Value(), time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.send(t, http.MethodPost, "/v1/auth/step-up", admin.AccessToken, jsonType, "", map[string]any{
+		"operation": authorization.DirectoryGroupGrantOperation, "mfa_code": code,
+		"request": authorization.DirectoryGroupGrantRequest(spaceID, directory.ID, target.ID, grant),
+	}).requireStatus(t, http.StatusOK)
+	employeeLifecycleData[authorization.Grant](t, client.send(t, http.MethodPost, spacePath+"/directories/"+directory.ID+"/groups/"+target.ID+"/grants", admin.AccessToken, jsonType, "", map[string]string{
+		"role_id": role.ID, "scope": "group", "anchor_group_id": anchor.ID,
+	}))
+	addMember(target, http.StatusOK)
+	current := client.send(t, http.MethodGet, scimPath+"/Groups/"+target.ID, directory.Token.Value(), "", "", nil)
+	current.requireStatus(t, http.StatusOK)
+	var result scimTestResource
+	if err := json.Unmarshal(current.body, &result); err != nil || len(result.Members) != 1 || result.Members[0].Value != user.ID {
+		t.Fatal("successful synchronization did not persist the directory membership")
+	}
+}
