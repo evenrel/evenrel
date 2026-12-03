@@ -304,6 +304,33 @@ func (q *Queries) GetAuditMemberLocation(ctx context.Context, arg GetAuditMember
 	return i, err
 }
 
+const getGlobalAuditCursor = `-- name: GetGlobalAuditCursor :one
+SELECT occurred_at FROM audit_logs
+WHERE id = $1
+  AND ($2::text IS NULL OR action = $2)
+  AND ($3::text IS NULL OR request_id = $3)
+  AND ($4::text IS NULL OR user_id = $4)
+`
+
+type GetGlobalAuditCursorParams struct {
+	ID        string      `json:"id"`
+	Action    pgtype.Text `json:"action"`
+	RequestID pgtype.Text `json:"request_id"`
+	UserID    pgtype.Text `json:"user_id"`
+}
+
+func (q *Queries) GetGlobalAuditCursor(ctx context.Context, arg GetGlobalAuditCursorParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, getGlobalAuditCursor,
+		arg.ID,
+		arg.Action,
+		arg.RequestID,
+		arg.UserID,
+	)
+	var occurred_at pgtype.Timestamptz
+	err := row.Scan(&occurred_at)
+	return occurred_at, err
+}
+
 const getSpaceAuditCursor = `-- name: GetSpaceAuditCursor :one
 SELECT occurred_at FROM audit_logs
 WHERE id = $1 AND space_id = $2
@@ -408,6 +435,77 @@ func (q *Queries) ListAuditGroups(ctx context.Context, arg ListAuditGroupsParams
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGlobalAudit = `-- name: ListGlobalAudit :many
+SELECT id, occurred_at, actor_type, actor_id, action, resource_type, resource_id, outcome, request_id, metadata, plane, credential_type, space_id, resource_group_id, member_id, member_type, user_id, application_id, owner_chain, decision_id, deny_code, permission_key, policy_version FROM audit_logs
+WHERE ($1::timestamptz IS NULL
+       OR (occurred_at, id) < ($1::timestamptz, $2::text))
+  AND ($3::text IS NULL OR action = $3)
+  AND ($4::text IS NULL OR request_id = $4)
+  AND ($5::text IS NULL OR user_id = $5)
+ORDER BY occurred_at DESC, id DESC
+LIMIT $6
+`
+
+type ListGlobalAuditParams struct {
+	CursorAt   pgtype.Timestamptz `json:"cursor_at"`
+	CursorID   pgtype.Text        `json:"cursor_id"`
+	Action     pgtype.Text        `json:"action"`
+	RequestID  pgtype.Text        `json:"request_id"`
+	UserID     pgtype.Text        `json:"user_id"`
+	LimitCount int32              `json:"limit_count"`
+}
+
+func (q *Queries) ListGlobalAudit(ctx context.Context, arg ListGlobalAuditParams) ([]AuditLog, error) {
+	rows, err := q.db.Query(ctx, listGlobalAudit,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.Action,
+		arg.RequestID,
+		arg.UserID,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditLog{}
+	for rows.Next() {
+		var i AuditLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.OccurredAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Action,
+			&i.ResourceType,
+			&i.ResourceID,
+			&i.Outcome,
+			&i.RequestID,
+			&i.Metadata,
+			&i.Plane,
+			&i.CredentialType,
+			&i.SpaceID,
+			&i.ResourceGroupID,
+			&i.MemberID,
+			&i.MemberType,
+			&i.UserID,
+			&i.ApplicationID,
+			&i.OwnerChain,
+			&i.DecisionID,
+			&i.DenyCode,
+			&i.PermissionKey,
+			&i.PolicyVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

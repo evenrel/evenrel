@@ -59,6 +59,7 @@ var knownCapabilities = map[string]struct{}{
 	"ops:permissions:manage":  {},
 	"ops:applications:manage": {},
 	"ops:users:manage":        {},
+	"ops:audit:read":          {},
 }
 
 type Operator struct {
@@ -308,6 +309,10 @@ func (s *Service) SignIn(ctx context.Context, email, password, code string, ip n
 // Run rechecks operator and user state under locks and executes a request in the
 // same transaction as its audit record and any single-use step-up consumption.
 func (s *Service) Run(ctx context.Context, raw, operation, capability string, digest []byte, fn func(*db.Queries, Session) error) error {
+	return s.run(ctx, raw, operation, capability, digest, false, fn)
+}
+
+func (s *Service) run(ctx context.Context, raw, operation, capability string, digest []byte, checkLive bool, fn func(*db.Queries, Session) error) error {
 	var actor string
 	err := s.Store.InTx(ctx, func(q *db.Queries) error {
 		if !strings.HasPrefix(raw, "ply_ops_") {
@@ -371,7 +376,19 @@ func (s *Service) Run(ctx context.Context, raw, operation, capability string, di
 		if err := fn(q, current); err != nil {
 			return err
 		}
-		return audit.Write(ctx, q, "operator_session", row.UserID, operation, row.ID, "success")
+		if err := audit.Write(ctx, q, "operator_session", row.UserID, operation, row.ID, "success"); err != nil {
+			return err
+		}
+		if checkLive {
+			current, err := q.OperatorSessionIsCurrent(ctx, db.OperatorSessionIsCurrentParams{ID: row.ID})
+			if err != nil {
+				return err
+			}
+			if !current {
+				return invalidCredentials()
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return s.failure(ctx, actor, operation, err)

@@ -149,6 +149,7 @@ func (a *API) Register(api huma.API) {
 	route.Register(api, route.NewSpec("ops.applications.approve", "POST", "/ops/v1/applications/{id}/approve", route.Ops, "ops:applications:manage", []route.Subject{route.Human}, route.WithStepUp()), a.approvePublicApplication)
 	route.Register(api, route.NewSpec("ops.applications.reject", "POST", "/ops/v1/applications/{id}/reject", route.Ops, "ops:applications:manage", []route.Subject{route.Human}, route.WithStepUp()), a.rejectPublicApplication)
 	route.Register(api, route.NewSpec("ops.applications.suspend", "POST", "/ops/v1/applications/{id}/suspend", route.Ops, "ops:applications:manage", []route.Subject{route.Human}, route.WithStepUp()), a.suspendApplication)
+	route.Register(api, route.NewSpec("ops.audit.list", "GET", "/ops/v1/audit-logs", route.Ops, "ops:audit:read", []route.Subject{route.Human}), a.listAuditLogs)
 	route.Register(api, route.NewSpec("ops.operators.list", "GET", "/ops/v1/operators", route.Ops, "ops:operators:read", []route.Subject{route.Human}), a.listOperators)
 	route.Register(api, route.NewSpec("ops.operators.create", "POST", "/ops/v1/operators", route.Ops, "ops:operators:manage", []route.Subject{route.Human}, route.WithStepUp()), a.createOperator)
 	route.Register(api, route.NewSpec("ops.operators.update", "PATCH", "/ops/v1/operators/{id}", route.Ops, "ops:operators:manage", []route.Subject{route.Human}, route.WithStepUp()), a.updateOperator)

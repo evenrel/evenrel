@@ -68,6 +68,23 @@ VALUES (
 -- name: ListAudit :many
 SELECT id, occurred_at, actor_type, actor_id, action, resource_type, resource_id, outcome, request_id, metadata FROM audit_logs ORDER BY occurred_at DESC LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
+-- name: GetGlobalAuditCursor :one
+SELECT occurred_at FROM audit_logs
+WHERE id = sqlc.arg(id)
+  AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action))
+  AND (sqlc.narg(request_id)::text IS NULL OR request_id = sqlc.narg(request_id))
+  AND (sqlc.narg(user_id)::text IS NULL OR user_id = sqlc.narg(user_id));
+
+-- name: ListGlobalAudit :many
+SELECT * FROM audit_logs
+WHERE (sqlc.narg(cursor_at)::timestamptz IS NULL
+       OR (occurred_at, id) < (sqlc.narg(cursor_at)::timestamptz, sqlc.narg(cursor_id)::text))
+  AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action))
+  AND (sqlc.narg(request_id)::text IS NULL OR request_id = sqlc.narg(request_id))
+  AND (sqlc.narg(user_id)::text IS NULL OR user_id = sqlc.narg(user_id))
+ORDER BY occurred_at DESC, id DESC
+LIMIT sqlc.arg(limit_count);
+
 -- name: ListAuditGroups :many
 SELECT id FROM groups
 WHERE space_id = sqlc.arg(space_id)
