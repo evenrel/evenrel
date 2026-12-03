@@ -90,9 +90,14 @@ go run ./examples/invoice-saas/cmd/invoice-saas audit-status --after <evt_id> --
 ```text
 go test -race ./examples/invoice-saas/... -count=1
 go test -race ./cmd/plystra-auth -run '^TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints$' -count=1
+go test -race ./cmd/plystra-auth -run '^TestPublicOAuthInvoiceApprovalAcrossProcesses$' -count=1
 make check
 ```
 
 示例测试验证独立数据库、重复迁移、SQL 查询准备、公开 CLI、JWT 与 JWKS 安全边界、真实 HTTP、失败关闭和并发业务变更。`TestInvoiceSaaSAuditOutbox` 覆盖业务与入队回滚、River 重启恢复、响应丢失、缓存失败恢复、凭据变化、幂等窗口及秘密扫描。空库接入测试通过公开 Auth API/CLI 建立应用、安装、用户、父子 Agent 与授予，再通过独立 SaaS API 验证资源组隔离、审批后的实际业务落库、单次消费、Auth 故障、中央业务审计故障恢复后的唯一成功记录及撤销审计。专项失败测试使用可控 HTTP 响应；空库场景使用真正的 Auth 授权与审批服务。
 
-当前原生 Agent 分支已有独立业务示例；M3 的 OAuth Agent 治理受众契约及 M5/M6 完整终验仍以 [roadmap](../../../auth-docs/roadmap.md) 为准。完整托管界面、SDK 与其余平台能力继续按长期路线图实施。
+公开应用的 OAuth 审批测试启动两个 Auth 进程和一个使用独立业务库的 Invoice SaaS 进程。客户安装发布者的已审核应用并授予权限后，父 Agent 为一张草稿发票申请批准。客户核对发票金额及委托链，完成 step-up，父 Agent 再次提交并保存批准结果。父、子 Agent 均可读取已批准的版本 2。
+
+客户随后重新同意，只保留创建 Agent 的权限。两枚原令牌再次读取同一发票都返回 403。测试按决策 ID 核对两台 Auth 的解释和公开拒绝审计，再通过 `audit-status` 查验原审批的业务回执。用旧草稿重试会被拒绝，客户可将该次拒绝的业务摘要与版本 2 核对。
+
+M3 的 OAuth Agent 治理受众契约及 M5/M6 完整验收见[路线图](../../../auth-docs/roadmap.md)。完整托管界面、SDK 与其余平台能力继续按长期路线图实施。
