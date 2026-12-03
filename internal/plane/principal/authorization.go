@@ -123,7 +123,8 @@ type bindUserInput struct {
 	ID            string `path:"id"`
 	MemberID      string `path:"mid"`
 	Body          struct {
-		UserID string `json:"user_id"`
+		UserID    string  `json:"user_id"`
+		ExpiresAt *string `json:"expires_at,omitempty" format:"date-time" pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$" doc:"Optional future binding expiry, to microsecond precision. Use the same timestamp string in the step-up request."`
 	}
 }
 
@@ -395,15 +396,28 @@ func (a *API) bindUser(ctx context.Context, in *bindUserInput) (*authorizationDa
 		return nil, apierr.New("VALIDATION_FAILED", "user_id is required")
 	}
 	request := map[string]any{"operation": "members.bindings.create", "space_id": in.ID, "member_id": in.MemberID, "user_id": in.Body.UserID}
+	var expiresAt *time.Time
+	if raw := in.Body.ExpiresAt; raw != nil {
+		expires, err := time.Parse(time.RFC3339Nano, *raw)
+		if err != nil {
+			return nil, apierr.New("VALIDATION_FAILED", "expires_at must be an RFC 3339 timestamp")
+		}
+		if err := authorization.ValidateBindingExpiry(&expires); err != nil {
+			return nil, err
+		}
+		expiresAt = &expires
+		request["expires_at"] = *raw
+	}
 	actor, ctx, err := a.actorForGovernanceTarget(ctx, in.Authorization, in.ApprovalID, in.ID, in.MemberID, "auth.bindings:manage", "members.bindings.create", request)
 	if err != nil {
 		return nil, err
 	}
-	ctx, err = a.principalStepUpContext(ctx, in.Authorization, "members.bindings.create", map[string]any{"space_id": in.ID, "member_id": in.MemberID, "user_id": in.Body.UserID})
+	delete(request, "operation") // Human step-up carries the operation separately from its request.
+	ctx, err = a.principalStepUpContext(ctx, in.Authorization, "members.bindings.create", request)
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Authorization.BindUser(ctx, actor.ID, in.ID, in.MemberID, in.Body.UserID); err != nil {
+	if err := a.Authorization.BindUserUntil(ctx, actor.ID, in.ID, in.MemberID, in.Body.UserID, expiresAt); err != nil {
 		return nil, err
 	}
 	return acceptedResponse(), nil

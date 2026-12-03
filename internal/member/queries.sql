@@ -44,7 +44,7 @@ FOR UPDATE;
 -- name: CountActiveMemberBindings :one
 SELECT count(*)::bigint FROM user_members
 WHERE member_id = sqlc.arg(member_id) AND status = 'active' AND revoked_at IS NULL
-  AND (expires_at IS NULL OR expires_at > now());
+  AND (expires_at IS NULL OR expires_at > clock_timestamp());
 
 -- name: ListMemberBindings :many
 SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, u.email

@@ -791,6 +791,12 @@
       "BindUserInputBody": {
         "additionalProperties": false,
         "properties": {
+          "expires_at": {
+            "description": "Optional future binding expiry, to microsecond precision. Use the same timestamp string in the step-up request.",
+            "format": "date-time",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+            "type": "string"
+          },
           "user_id": {
             "type": "string"
           }

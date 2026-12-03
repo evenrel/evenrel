@@ -988,7 +988,7 @@ func (s *Service) ListBindings(ctx context.Context, actorMemberID, spaceID, memb
 		for _, row := range rows {
 			binding := Binding{UserID: row.UserID, MemberID: row.MemberID, Email: row.Email, Status: row.Status}
 			if row.ExpiresAt.Valid {
-				binding.ExpiresAt = row.ExpiresAt.Time.UTC().Format("2006-01-02T15:04:05Z07:00")
+				binding.ExpiresAt = row.ExpiresAt.Time.UTC().Format(time.RFC3339Nano)
 			}
 			out = append(out, binding)
 		}
@@ -998,6 +998,17 @@ func (s *Service) ListBindings(ctx context.Context, actorMemberID, spaceID, memb
 }
 
 func (s *Service) BindUser(ctx context.Context, actorMemberID, spaceID, memberID, userID string) error {
+	return s.BindUserUntil(ctx, actorMemberID, spaceID, memberID, userID, nil)
+}
+
+func ValidateBindingExpiry(expiresAt *time.Time) error {
+	if expiresAt != nil && (expiresAt.Nanosecond()%int(time.Microsecond) != 0 || !expiresAt.After(time.Now())) {
+		return apierr.New("VALIDATION_FAILED", "expires_at must be in the future with at most microsecond precision")
+	}
+	return nil
+}
+
+func (s *Service) BindUserUntil(ctx context.Context, actorMemberID, spaceID, memberID, userID string, expiresAt *time.Time) error {
 	if userID == "" {
 		return apierr.New("VALIDATION_FAILED", "user_id is required")
 	}
@@ -1014,7 +1025,14 @@ func (s *Service) BindUser(ctx context.Context, actorMemberID, spaceID, memberID
 		if err := s.checkBindingTargetTx(ctx, q, actorMemberID, spaceID, memberID, userID, true); err != nil {
 			return err
 		}
-		if err := q.BindUserMember(ctx, db.BindUserMemberParams{UserID: userID, MemberID: memberID}); err != nil {
+		if err := ValidateBindingExpiry(expiresAt); err != nil {
+			return err
+		}
+		metadata := map[string]string{"binding_user_id": userID}
+		if expiresAt != nil {
+			metadata["expires_at"] = expiresAt.UTC().Format(time.RFC3339Nano)
+		}
+		if err := q.BindUserMember(ctx, db.BindUserMemberParams{UserID: userID, MemberID: memberID, ExpiresAt: nullableTime(expiresAt)}); err != nil {
 			return err
 		}
 		version, err := q.BumpPolicyVersion(ctx, db.BumpPolicyVersionParams{ID: spaceID})
@@ -1029,7 +1047,7 @@ func (s *Service) BindUser(ctx context.Context, actorMemberID, spaceID, memberID
 			ActorType: "member", ActorID: actorMemberID, MemberID: actorMemberID,
 			Action: "member.binding.create", Outcome: "success", Permission: "auth.bindings:manage", PolicyVersion: version,
 			Resource: audit.Resource{Type: "member", ID: memberID, SpaceID: spaceID, GroupID: groupID},
-			Metadata: map[string]string{"binding_user_id": userID},
+			Metadata: metadata,
 		})
 	})
 }

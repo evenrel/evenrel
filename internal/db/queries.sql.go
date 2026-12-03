@@ -280,7 +280,7 @@ func (q *Queries) ConsumeTOTPStep(ctx context.Context, arg ConsumeTOTPStepParams
 const countActiveMemberBindings = `-- name: CountActiveMemberBindings :one
 SELECT count(*)::bigint FROM user_members
 WHERE member_id = $1 AND status = 'active' AND revoked_at IS NULL
-  AND (expires_at IS NULL OR expires_at > now())
+  AND (expires_at IS NULL OR expires_at > clock_timestamp())
 `
 
 type CountActiveMemberBindingsParams struct {

@@ -67,7 +67,8 @@ func TestAgentBindingGovernanceApprovalIsRequestBoundAndSingleUse(t *testing.T) 
 		return response
 	}
 	bindPath := fmt.Sprintf("/v1/spaces/%s/members/%s/users", spaceID, target.ID)
-	bindBody := `{"user_id":"usr_governance_target"}`
+	expiresAt := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond).Format(time.RFC3339Nano)
+	bindBody := fmt.Sprintf(`{"user_id":"usr_governance_target","expires_at":%q}`, expiresAt)
 	initial := request(http.MethodPost, bindPath, agentTokens.AccessToken, "", bindBody)
 	if initial.Code != http.StatusForbidden {
 		t.Fatalf("initial governance request = %d %s", initial.Code, initial.Body.String())
@@ -119,9 +120,13 @@ func TestAgentBindingGovernanceApprovalIsRequestBoundAndSingleUse(t *testing.T) 
 	if err != nil || businessDecision.Code != "APPROVAL_REQUIRED" {
 		t.Fatalf("governance approval reached business check = %+v, %v", businessDecision, err)
 	}
-	changed := request(http.MethodPost, bindPath, agentTokens.AccessToken, approvalID, `{"user_id":"usr_governance_other"}`)
+	changed := request(http.MethodPost, bindPath, agentTokens.AccessToken, approvalID, fmt.Sprintf(`{"user_id":"usr_governance_other","expires_at":%q}`, expiresAt))
 	if changed.Code != http.StatusForbidden || !strings.Contains(changed.Body.String(), "APPROVAL_REQUIRED") {
 		t.Fatalf("changed request retry = %d %s", changed.Code, changed.Body.String())
+	}
+	unlimited := request(http.MethodPost, bindPath, agentTokens.AccessToken, approvalID, `{"user_id":"usr_governance_target"}`)
+	if unlimited.Code != http.StatusForbidden || !strings.Contains(unlimited.Body.String(), "APPROVAL_REQUIRED") {
+		t.Fatalf("limited approval applied to an unlimited binding: status=%d", unlimited.Code)
 	}
 	if _, err := st.Pool.Exec(ctx, `
 		CREATE FUNCTION reject_governance_binding_audit() RETURNS trigger LANGUAGE plpgsql AS $$
