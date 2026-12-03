@@ -248,28 +248,29 @@ func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grantType := r.PostForm.Get("grant_type")
-	if (len(r.Header.Values("Authorization")) > 0 || r.PostForm.Has("client_secret")) && grantType != "authorization_code" && grantType != "refresh_token" {
-		writeOAuthErr(w, apierr.New("invalid_client", "client authentication is not used with this grant"))
+	const tokenExchange = "urn:ietf:params:oauth:grant-type:token-exchange"
+	if (grantType == "agent_key" || grantType == tokenExchange) && (len(r.Header.Values("Authorization")) > 0 || r.PostForm.Has("client_secret")) {
+		writeStandardOAuthError(w, apierr.New("invalid_client", "client authentication is not used with this grant"))
 		return
 	}
-	if grantType == "urn:ietf:params:oauth:grant-type:token-exchange" && r.Form.Get("actor_token") != "" {
+	if grantType == tokenExchange && r.Form.Get("actor_token") != "" {
 		h.tokenExchange(w, r)
 		return
 	}
 	if grantType == "refresh_token" {
 		if h.Agents == nil || h.Sessions == nil || h.Applications == nil {
-			writeErr(w, apierr.New("temporarily_unavailable", "agent refresh is unavailable"))
+			writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "agent refresh is unavailable"))
 			return
 		}
 		client, err := oauthClientCredentials(r, true)
 		if err != nil {
-			writeOAuthErr(w, err)
+			writeStandardOAuthError(w, err)
 			return
 		}
 		tokens, scope, err := (tokenService{applications: h.Applications, agents: h.Agents, sessions: h.Sessions, authorization: h.Authorization}).refresh(
 			r.Context(), client, secret.New(r.Form.Get("refresh_token")), r.Form.Get("resource"), r.Form.Get("scope"))
 		if err != nil {
-			writeOAuthErr(w, err)
+			writeStandardOAuthError(w, err)
 			return
 		}
 		body := map[string]any{"access_token": tokens.AccessToken, "token_type": tokens.TokenType, "expires_in": tokens.ExpiresIn, "refresh_token": tokens.RefreshToken}
@@ -283,9 +284,9 @@ func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 		h.authorizationCodeToken(w, r)
 		return
 	}
-	if grantType == "agent_key" || (grantType == "urn:ietf:params:oauth:grant-type:token-exchange" && r.Form.Get("agent_key") != "") {
+	if grantType == "agent_key" || (grantType == tokenExchange && r.Form.Get("agent_key") != "") {
 		if h.Agents == nil || h.Sessions == nil {
-			writeErr(w, apierr.New("temporarily_unavailable", "agent token exchange is unavailable"))
+			writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "agent token exchange is unavailable"))
 			return
 		}
 		credential := r.Form.Get("agent_key")
@@ -294,13 +295,20 @@ func (h HTTP) token(w http.ResponseWriter, r *http.Request) {
 		}
 		tokens, err := (tokenService{agents: h.Agents, sessions: h.Sessions}).agentKey(r.Context(), secret.New(credential), r.Form.Get("resource"))
 		if err != nil {
-			writeOAuthErr(w, err)
+			writeStandardOAuthError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"access_token": tokens.AccessToken, "token_type": tokens.TokenType, "expires_in": tokens.ExpiresIn})
 		return
 	}
-	writeErr(w, apierr.New("invalid_grant", "authorization grant is invalid or expired"))
+	switch grantType {
+	case "":
+		writeStandardOAuthError(w, apierr.New("invalid_request", "grant_type is required"))
+	case tokenExchange:
+		writeStandardOAuthError(w, apierr.New("invalid_request", "an actor token or Agent key is required"))
+	default:
+		writeStandardOAuthError(w, apierr.New("unsupported_grant_type", "the grant type is not supported"))
+	}
 }
 
 func (h HTTP) authorizationCodeToken(w http.ResponseWriter, r *http.Request) {
@@ -309,19 +317,19 @@ func (h HTTP) authorizationCodeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.Applications == nil || h.Agents == nil || h.Sessions == nil {
-		writeErr(w, apierr.New("temporarily_unavailable", "authorization code exchange is unavailable"))
+		writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "authorization code exchange is unavailable"))
 		return
 	}
 	client, err := oauthClientCredentials(r, true)
 	if err != nil {
-		writeOAuthErr(w, err)
+		writeStandardOAuthError(w, err)
 		return
 	}
 	redirectURI := strings.TrimSpace(r.Form.Get("redirect_uri"))
 	verifier := r.Form.Get("code_verifier")
 	code := r.Form.Get("code")
 	if redirectURI == "" || verifier == "" || code == "" {
-		writeErr(w, apierr.New("invalid_request", "client_id, redirect_uri, code and code_verifier are required"))
+		writeStandardOAuthError(w, apierr.New("invalid_request", "client_id, redirect_uri, code and code_verifier are required"))
 		return
 	}
 	tokens, scope, err := (tokenService{applications: h.Applications, agents: h.Agents, sessions: h.Sessions}).authorizationCode(r.Context(), codeExchangeInput{
@@ -329,7 +337,7 @@ func (h HTTP) authorizationCodeToken(w http.ResponseWriter, r *http.Request) {
 		resource: strings.TrimSpace(r.Form.Get("resource")),
 	})
 	if err != nil {
-		writeOAuthErr(w, err)
+		writeStandardOAuthError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"access_token": tokens.AccessToken, "token_type": tokens.TokenType, "expires_in": tokens.ExpiresIn, "refresh_token": tokens.RefreshToken, "scope": scope})
@@ -421,13 +429,13 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 
 func (h HTTP) tokenExchange(w http.ResponseWriter, r *http.Request) {
 	if h.Agents == nil || h.Sessions == nil || h.Authorization == nil {
-		writeErr(w, apierr.New("temporarily_unavailable", "token exchange is unavailable"))
+		writeStandardOAuthError(w, apierr.New("temporarily_unavailable", "token exchange is unavailable"))
 		return
 	}
 	tokens, scope, err := (tokenService{applications: h.Applications, agents: h.Agents, sessions: h.Sessions, authorization: h.Authorization}).delegated(
 		r.Context(), secret.New(r.Form.Get("subject_token")), secret.New(r.Form.Get("actor_token")), strings.Fields(r.Form.Get("scope")), r.Form.Get("resource"))
 	if err != nil {
-		writeOAuthErr(w, err)
+		writeStandardOAuthError(w, err)
 		return
 	}
 	response := map[string]any{"access_token": tokens.AccessToken, "token_type": tokens.TokenType, "expires_in": tokens.ExpiresIn, "issued_token_type": "urn:ietf:params:oauth:token-type:access_token"}
@@ -1321,19 +1329,6 @@ func writeProtocolErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeErr(w, apierr.New("temporarily_unavailable", "protocol operation is unavailable"))
-}
-
-func writeOAuthErr(w http.ResponseWriter, err error) {
-	var publicErr *apierr.Error
-	if errors.As(err, &publicErr) {
-		if publicErr.Code == "invalid_client" {
-			writeStandardOAuthError(w, publicErr)
-			return
-		}
-		writeErr(w, publicErr)
-		return
-	}
-	writeErr(w, apierr.New("temporarily_unavailable", "OAuth token exchange is unavailable"))
 }
 
 func writeStandardOAuthError(w http.ResponseWriter, err error) {

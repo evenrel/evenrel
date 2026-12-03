@@ -42,10 +42,10 @@ func TestOAuthDelegationUsesPersistedSigningRingAndRecoversAfterIntegrityFailure
 		t.Helper()
 		resp := candidate.exchange(ctx, "app_redemption", "auth.members:read")
 		var body struct {
-			Error       struct{ Code string }
+			Error       string `json:"error"`
 			AccessToken string `json:"access_token"`
 		}
-		if resp.Code != wantStatus || json.Unmarshal(resp.Body.Bytes(), &body) != nil || body.Error.Code != wantCode || body.AccessToken != "" {
+		if resp.Code != wantStatus || json.Unmarshal(resp.Body.Bytes(), &body) != nil || body.Error != wantCode || body.AccessToken != "" {
 			t.Fatalf("delegation failure returned status %d, want %d and error %q without a token", resp.Code, wantStatus, wantCode)
 		}
 		f.assertNoDelegation(t)

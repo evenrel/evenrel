@@ -903,14 +903,12 @@ func TestOAuthTokenExchangeRestrictsScopeToParentAndChildAuthority(t *testing.T)
 		t.Helper()
 		var body struct {
 			AccessToken string `json:"access_token"`
-			Error       struct {
-				Code string `json:"code"`
-			} `json:"error"`
+			Error       string `json:"error"`
 		}
 		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		return body.AccessToken, body.Error.Code
+		return body.AccessToken, body.Error
 	}
 
 	firstResponse := request(parentToken, childKey, "auth.members:read")

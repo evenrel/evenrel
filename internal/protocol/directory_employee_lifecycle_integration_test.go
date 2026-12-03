@@ -520,8 +520,12 @@ func (d employeeDelegation) assertOnline(t *testing.T, active bool) {
 func (d employeeDelegation) assertExchangeRevoked(t *testing.T, client employeeLifecycleClient) {
 	t.Helper()
 	for _, grant := range []url.Values{employeeAgentKeyGrant(d.parentKey, employeeDelegationAudience), employeeAgentKeyGrant(d.childKey, employeeDelegationAudience), d.childGrant()} {
-		client.send(t, http.MethodPost, "/oauth/token", "", "application/x-www-form-urlencoded", "", grant).
-			requireError(t, http.StatusBadRequest, "invalid_grant")
+		response := client.send(t, http.MethodPost, "/oauth/token", "", "application/x-www-form-urlencoded", "", grant)
+		var problem map[string]string
+		if response.status != http.StatusBadRequest || json.Unmarshal(response.body, &problem) != nil ||
+			len(problem) != 2 || problem["error"] != "invalid_grant" || problem["error_description"] == "" {
+			t.Fatalf("expected a revoked grant to return HTTP 400 and OAuth invalid_grant, got HTTP %d", response.status)
+		}
 	}
 }
 
@@ -574,7 +578,7 @@ func startEmployeeLifecycleEndpoint(t *testing.T, accounts *account.Service, ent
 	sessions := enterpriseSvc.Sessions
 	agents := &agent.Service{Store: enterpriseSvc.Store, HMACKeys: sessions.HMACKeys, StepUp: sessions}
 	(&principal.API{
-		Accounts: accounts, Authorization: enterpriseSvc.Authorization, Sessions: sessions, Signer: sessions.Signer, Enterprise: enterpriseSvc, Agents: agents,
+		Accounts: accounts, Authorization: enterpriseSvc.Authorization, Sessions: sessions, Signer: sessions.Signer, Enterprise: enterpriseSvc, Agents: agents, Factors: sessions.Factors,
 	}).Register(humago.New(mux, route.HumaConfig("Enterprise employee lifecycle", "1.0.0")))
 	(HTTP{Enterprise: enterpriseSvc, Agents: agents, Sessions: sessions, Authorization: enterpriseSvc.Authorization}).Register(mux)
 	host := httptest.NewTLSServer(route.Middleware(route.Principal, mux))

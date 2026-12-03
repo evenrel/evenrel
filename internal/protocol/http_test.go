@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,37 @@ func TestWellKnownMetadataEndpoints(t *testing.T) {
 				if body[key] != want {
 					t.Fatalf("%s = %v, want %s", key, body[key], want)
 				}
+			}
+		})
+	}
+}
+
+func TestTokenEndpointReportsGrantAndServiceErrors(t *testing.T) {
+	var mux http.ServeMux
+	(HTTP{}).Register(&mux)
+	const exchange = "grant_type=urn:ietf:params:oauth:grant-type:token-exchange"
+	for _, tc := range []struct {
+		form, code string
+		status     int
+	}{
+		{"", "invalid_request", http.StatusBadRequest},
+		{"grant_type=unsupported", "unsupported_grant_type", http.StatusBadRequest},
+		{exchange, "invalid_request", http.StatusBadRequest},
+		{"grant_type=authorization_code", "temporarily_unavailable", http.StatusServiceUnavailable},
+		{"grant_type=refresh_token", "temporarily_unavailable", http.StatusServiceUnavailable},
+		{"grant_type=agent_key", "temporarily_unavailable", http.StatusServiceUnavailable},
+		{exchange + "&actor_token=test", "temporarily_unavailable", http.StatusServiceUnavailable},
+		{exchange + "&agent_key=test", "temporarily_unavailable", http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.form, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(tc.form))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			res := httptest.NewRecorder()
+			mux.ServeHTTP(res, req)
+			var body map[string]string
+			if res.Code != tc.status || res.Header().Get("Cache-Control") != "no-store" || res.Header().Get("Pragma") != "no-cache" ||
+				json.Unmarshal(res.Body.Bytes(), &body) != nil || len(body) != 2 || body["error"] != tc.code || body["error_description"] == "" {
+				t.Fatalf("expected HTTP %d with OAuth error %q and no credentials, got HTTP %d", tc.status, tc.code, res.Code)
 			}
 		})
 	}
