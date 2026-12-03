@@ -240,6 +240,65 @@ func TestIdempotencyRequestSavepointRollsBackFailedBusinessCallback(t *testing.T
 	}
 }
 
+func TestTransactionScopeSharesSavepointsAndKeepsIndependentCounters(t *testing.T) {
+	ctx := context.Background()
+	database, err := rateLimitDB.Clone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close(context.Background()) })
+	st, err := store.Open(ctx, database.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	limiter := &store.RateLimiter{Store: st}
+	scoped := store.WithTransactionScope(ctx)
+	err = st.InTx(scoped, func(_ *db.Queries) error {
+		if _, err := limiter.Allow(scoped, "scope-committed", 1, time.Hour); err != nil {
+			return err
+		}
+		if err := st.InTx(scoped, func(_ *db.Queries) error {
+			if _, err := limiter.Allow(scoped, "scope-savepoint", 1, time.Hour); err != nil {
+				return err
+			}
+			return errors.New("rollback nested operation")
+		}); err == nil {
+			return errors.New("nested operation unexpectedly succeeded")
+		}
+		_, err := limiter.Allow(store.WithoutRequestTransaction(scoped), "scope-independent", 1, time.Hour)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InTx(scoped, func(_ *db.Queries) error { return nil }); err == nil {
+		t.Fatal("completed transaction scope was reused")
+	}
+	rolledBack := store.WithTransactionScope(ctx)
+	err = st.InTx(rolledBack, func(_ *db.Queries) error {
+		if _, err := limiter.Allow(rolledBack, "scope-rolled-back", 1, time.Hour); err != nil {
+			return err
+		}
+		if _, err := limiter.Allow(store.WithoutRequestTransaction(rolledBack), "scope-independent-rollback", 1, time.Hour); err != nil {
+			return err
+		}
+		return errors.New("rollback outer operation")
+	})
+	if err == nil {
+		t.Fatal("outer operation unexpectedly succeeded")
+	}
+	for key, want := range map[string]int{
+		"scope-committed": 1, "scope-savepoint": 0, "scope-independent": 1,
+		"scope-rolled-back": 0, "scope-independent-rollback": 1,
+	} {
+		var got int
+		if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM rate_limit_buckets WHERE bucket_key = $1`, key).Scan(&got); err != nil || got != want {
+			t.Fatalf("rate-limit bucket %s count = %d, want %d (error %v)", key, got, want, err)
+		}
+	}
+}
+
 func TestConcurrentIdempotencyReservationsHaveOneBusinessOwner(t *testing.T) {
 	ctx := context.Background()
 	database, err := rateLimitDB.Clone(ctx)

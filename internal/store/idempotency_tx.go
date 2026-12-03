@@ -17,11 +17,28 @@ import (
 
 type requestTxKey struct{}
 
+type transactionScopeKey struct{}
+
+type transactionScope struct {
+	request *requestTx
+	used    bool
+}
+
 type requestTx struct {
 	tx     pgx.Tx
 	q      *db.Queries
 	closed bool
 	seq    uint64
+}
+
+// WithTransactionScope lets sequential nested InTx calls share the enclosing
+// InTx transaction. The returned context must not be reused or shared across
+// concurrent goroutines.
+func WithTransactionScope(ctx context.Context) context.Context {
+	if requestTransaction(ctx) != nil || ctx.Value(transactionScopeKey{}) != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, transactionScopeKey{}, &transactionScope{})
 }
 
 // BeginIdempotency opens the request transaction used by the HTTP idempotency
@@ -41,13 +58,19 @@ func (t *requestTx) Context(ctx context.Context) context.Context {
 
 func requestTransaction(ctx context.Context) *requestTx {
 	t, _ := ctx.Value(requestTxKey{}).(*requestTx)
+	if t == nil {
+		if scope, ok := ctx.Value(transactionScopeKey{}).(*transactionScope); ok {
+			return scope.request
+		}
+	}
 	return t
 }
 
 // WithoutRequestTransaction keeps request metadata while ensuring a security
 // rate-limit counter commits independently of a failed idempotent request.
 func WithoutRequestTransaction(ctx context.Context) context.Context {
-	return context.WithValue(ctx, requestTxKey{}, nil)
+	ctx = context.WithValue(ctx, requestTxKey{}, nil)
+	return context.WithValue(ctx, transactionScopeKey{}, nil)
 }
 
 func (t *requestTx) inTx(ctx context.Context, fn func(*db.Queries) error) error {

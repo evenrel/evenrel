@@ -21,6 +21,7 @@ import (
 	"github.com/plystra/auth/internal/member"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/session"
+	"github.com/plystra/auth/internal/store"
 )
 
 type API struct {
@@ -262,12 +263,19 @@ func (a *API) batchCheck(ctx context.Context, in *BatchCheckInput) (*BatchCheckO
 	}
 	out := &BatchCheckOutput{}
 	out.Body.Data = make([]CheckDecision, 0, len(in.Body.Requests))
-	for _, body := range in.Body.Requests {
-		decision, checkErr := a.checkWithKey(ctx, key, body)
-		if checkErr != nil {
-			return nil, checkErr
+	ctx = store.WithTransactionScope(ctx)
+	err = a.Applications.Store.InTx(ctx, func(_ *db.Queries) error {
+		for _, body := range in.Body.Requests {
+			decision, checkErr := a.checkWithKey(ctx, key, body)
+			if checkErr != nil {
+				return checkErr
+			}
+			out.Body.Data = append(out.Body.Data, decision.Body.Data)
 		}
-		out.Body.Data = append(out.Body.Data, decision.Body.Data)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

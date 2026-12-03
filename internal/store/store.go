@@ -110,12 +110,23 @@ func (s *Store) InTx(ctx context.Context, fn func(*db.Queries) error) error {
 		}
 		return request.inTx(ctx, fn)
 	}
+	scope, _ := ctx.Value(transactionScopeKey{}).(*transactionScope)
+	if scope != nil {
+		if scope.used {
+			return fmt.Errorf("transaction scope cannot be reused")
+		}
+		scope.used = true
+	}
 	// The store is the single permitted transaction boundary.
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return err
 	}
 	q := db.New(tx)
+	if scope != nil {
+		scope.request = &requestTx{tx: tx, q: q}
+		defer func() { scope.request.closed = true }()
+	}
 	if err := fn(q); err != nil {
 		_ = tx.Rollback(ctx)
 		return err

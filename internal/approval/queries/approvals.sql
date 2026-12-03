@@ -79,12 +79,18 @@ WHERE agent_member_id = sqlc.arg(agent_member_id)
   AND resource_space_id = sqlc.arg(resource_space_id)
   AND resource_group_id IS NOT DISTINCT FROM sqlc.narg(resource_group_id)
   AND resource_owner_member_id IS NOT DISTINCT FROM sqlc.narg(resource_owner_member_id)
-  AND status = 'approved' AND approved_expires_at > now()
+  AND status = 'approved' AND approved_expires_at > clock_timestamp()
 ORDER BY decided_at DESC, id DESC LIMIT 1 FOR UPDATE;
 
+-- name: IsApprovedApprovalRequestCurrent :one
+SELECT EXISTS (
+    SELECT 1 FROM approval_requests
+    WHERE id = sqlc.arg(id) AND status = 'approved' AND approved_expires_at > clock_timestamp()
+);
+
 -- name: ConsumeApprovedApprovalRequest :execrows
-UPDATE approval_requests SET status = 'consumed', consumed_at = now()
-WHERE id = sqlc.arg(id) AND status = 'approved' AND approved_expires_at > now();
+UPDATE approval_requests SET status = 'consumed', consumed_at = clock_timestamp()
+WHERE id = sqlc.arg(id) AND status = 'approved' AND approved_expires_at > clock_timestamp();
 
 -- name: FindPendingOrRejectedApprovalRequest :one
 SELECT * FROM approval_requests

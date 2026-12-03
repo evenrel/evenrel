@@ -114,7 +114,13 @@ func (s *Service) checkBusiness(ctx context.Context, in CheckRequest, resourceTy
 			return nil
 		}
 		if !consume {
-			decision, version = allowed, allowedVersion
+			current, err := q.IsApprovedApprovalRequestCurrent(ctx, db.IsApprovedApprovalRequestCurrentParams{ID: approved.ID})
+			if err != nil {
+				return err
+			}
+			if current {
+				decision, version = allowed, allowedVersion
+			}
 			return nil
 		}
 		count, err := q.ConsumeApprovedApprovalRequest(ctx, db.ConsumeApprovedApprovalRequestParams{ID: approved.ID})
@@ -122,7 +128,7 @@ func (s *Service) checkBusiness(ctx context.Context, in CheckRequest, resourceTy
 			return err
 		}
 		if count != 1 {
-			return apierr.New("CONFLICT", "the approval was already used")
+			return nil
 		}
 		if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{
 			ActorType: "member", ActorID: in.MemberID, Action: "approval.consume", Outcome: "success", MemberID: in.MemberID,

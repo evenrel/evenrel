@@ -12,8 +12,8 @@ import (
 )
 
 const consumeApprovedApprovalRequest = `-- name: ConsumeApprovedApprovalRequest :execrows
-UPDATE approval_requests SET status = 'consumed', consumed_at = now()
-WHERE id = $1 AND status = 'approved' AND approved_expires_at > now()
+UPDATE approval_requests SET status = 'consumed', consumed_at = clock_timestamp()
+WHERE id = $1 AND status = 'approved' AND approved_expires_at > clock_timestamp()
 `
 
 type ConsumeApprovedApprovalRequestParams struct {
@@ -223,7 +223,7 @@ WHERE agent_member_id = $1
   AND resource_space_id = $5
   AND resource_group_id IS NOT DISTINCT FROM $6
   AND resource_owner_member_id IS NOT DISTINCT FROM $7
-  AND status = 'approved' AND approved_expires_at > now()
+  AND status = 'approved' AND approved_expires_at > clock_timestamp()
 ORDER BY decided_at DESC, id DESC LIMIT 1 FOR UPDATE
 `
 
@@ -333,6 +333,24 @@ func (q *Queries) FindPendingOrRejectedApprovalRequest(ctx context.Context, arg 
 		&i.RequestDetails,
 	)
 	return i, err
+}
+
+const isApprovedApprovalRequestCurrent = `-- name: IsApprovedApprovalRequestCurrent :one
+SELECT EXISTS (
+    SELECT 1 FROM approval_requests
+    WHERE id = $1 AND status = 'approved' AND approved_expires_at > clock_timestamp()
+)
+`
+
+type IsApprovedApprovalRequestCurrentParams struct {
+	ID string `json:"id"`
+}
+
+func (q *Queries) IsApprovedApprovalRequestCurrent(ctx context.Context, arg IsApprovedApprovalRequestCurrentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isApprovedApprovalRequestCurrent, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listPendingApprovalRequestsForUser = `-- name: ListPendingApprovalRequestsForUser :many
