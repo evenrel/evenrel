@@ -573,6 +573,9 @@ func (h HTTP) scimUsers(w http.ResponseWriter, r *http.Request) {
 				route.WriteSCIMError(w, err)
 				return
 			}
+			if scimNotModified(w, r, user.Version) {
+				return
+			}
 			projection.write(w, http.StatusOK, user, directoryID)
 			return
 		}
@@ -687,6 +690,9 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 			group, err := h.Enterprise.GetSCIMGroup(r.Context(), directoryID, token, resourceID, includeMembers)
 			if err != nil {
 				route.WriteSCIMError(w, err)
+				return
+			}
+			if scimNotModified(w, r, group.Version) {
 				return
 			}
 			projection.writeGroup(w, http.StatusOK, group, directoryID, includeMembers)
