@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -31,20 +35,23 @@ type SCIMUserInput struct {
 	NamePatches    []SCIMName // A nil patch clears the entire name.
 	Emails         []SCIMEmail
 	EmailPatches   []SCIMEmailPatch
+	PhoneNumbers   []SCIMPhoneNumber
+	PhonePatches   []SCIMPhonePatch
 }
 
 type SCIMUser struct {
-	ID          string
-	ExternalID  string
-	UserName    string
-	DisplayName string
-	Name        SCIMName
-	Emails      []SCIMEmail
-	GroupIDs    []string
-	Active      bool
-	Version     int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID           string
+	ExternalID   string
+	UserName     string
+	DisplayName  string
+	Name         SCIMName
+	Emails       []SCIMEmail
+	PhoneNumbers []SCIMPhoneNumber
+	GroupIDs     []string
+	Active       bool
+	Version      int64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type SCIMGroupInput struct {
@@ -64,9 +71,24 @@ type SCIMGroup struct {
 }
 
 type SCIMCollectionFilter struct {
-	Name       string
-	ExternalID string
-	Active     *bool
+	ID                  string
+	Name                string
+	DisplayName         string
+	DisplayNameContains string
+	Email               string
+	EmailType           string
+	EmailPathType       string
+	EmailPathValue      string
+	Phone               string
+	PhoneType           string
+	PhonePathType       string
+	PhonePathValue      string
+	EmailPresent        bool
+	PhonePresent        bool
+	ExternalID          string
+	MemberUserID        string
+	GroupResourceID     string
+	Active              *bool
 }
 
 func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token secret.String, in SCIMUserInput) (SCIMUser, error) {
@@ -77,14 +99,18 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 	in.ExternalID = strings.TrimSpace(in.ExternalID)
 	in.UserName = strings.TrimSpace(strings.ToLower(in.UserName))
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	if in.ExternalID == "" || len(in.ExternalID) > 512 || !ValidSCIMUserName(in.UserName) || len(in.DisplayName) > 256 {
+	if in.ExternalID == "" || len(in.ExternalID) > 512 || !validSCIMWritableUserName(in.UserName) || len(in.DisplayName) > 256 {
 		return SCIMUser{}, apierr.New("invalid_request", "SCIM user fields are invalid")
 	}
 	name, err := encodeSCIMName(in.Name, nil)
 	if err != nil {
 		return SCIMUser{}, apierr.New("invalid_request", "SCIM name is invalid")
 	}
-	emails, err := encodeSCIMEmails(in.Emails, nil)
+	emails, err := encodeSCIMEmails(in.Emails, nil, nil)
+	if err != nil {
+		return SCIMUser{}, err
+	}
+	phones, err := encodeSCIMPhoneNumbers(in.PhoneNumbers, nil)
 	if err != nil {
 		return SCIMUser{}, err
 	}
@@ -133,7 +159,7 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 		}
 		created, err := q.CreateDirectoryUser(ctx, db.CreateDirectoryUserParams{
 			ID: string(ids.New[ids.ID]("dusr")), DirectoryID: directory.ID, ExternalID: in.ExternalID,
-			UserID: user.ID, MemberID: memberRow.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, ScimName: name, ScimEmails: emails,
+			UserID: user.ID, MemberID: memberRow.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, ScimName: name, ScimEmails: emails, ScimPhoneNumbers: phones,
 		})
 		if err != nil {
 			return err
@@ -169,16 +195,42 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 	if filter.Active != nil {
 		active = pgtype.Bool{Bool: *filter.Active, Valid: true}
 	}
+	displayName, displayNameFoldFrom, displayNameFoldTo := scimCaseFold(filter.DisplayName)
+	displayNameContains, displayNameContainsFoldFrom, displayNameContainsFoldTo := scimCaseFold(filter.DisplayNameContains)
+	phone, phoneFoldFrom, phoneFoldTo := scimCaseFold(filter.Phone)
+	emailType, emailTypeFoldFrom, emailTypeFoldTo := scimCaseFold(filter.EmailType)
+	phoneType, phoneTypeFoldFrom, phoneTypeFoldTo := scimCaseFold(filter.PhoneType)
+	emailPathType, emailPathTypeFoldFrom, emailPathTypeFoldTo := scimCaseFold(filter.EmailPathType)
+	phonePathType, phonePathTypeFoldFrom, phonePathTypeFoldTo := scimCaseFold(filter.PhonePathType)
+	phonePathValue, phonePathValueFoldFrom, phonePathValueFoldTo := scimCaseFold(filter.PhonePathValue)
 	err = s.withDirectoryTx(ctx, directory, token, false, func(ctx context.Context, q *db.Queries, _ db.Directory) error {
 		rows, e := q.ListDirectoryUsers(ctx, db.ListDirectoryUsersParams{
-			DirectoryID: directory.ID, FilterUserName: filter.Name, FilterExternalID: filter.ExternalID, FilterActive: active,
+			DirectoryID: directory.ID, FilterID: filter.ID, FilterUserName: filter.Name,
+			FilterUserDisplayName: displayName, FilterUserDisplayNameFoldFrom: displayNameFoldFrom, FilterUserDisplayNameFoldTo: displayNameFoldTo,
+			FilterDisplayNameContains: displayNameContains, FilterDisplayNameContainsFoldFrom: displayNameContainsFoldFrom, FilterDisplayNameContainsFoldTo: displayNameContainsFoldTo,
+			FilterEmail: filter.Email, FilterEmailType: emailType, FilterEmailTypeFoldFrom: emailTypeFoldFrom, FilterEmailTypeFoldTo: emailTypeFoldTo,
+			FilterEmailPathType: emailPathType, FilterEmailPathTypeFoldFrom: emailPathTypeFoldFrom, FilterEmailPathTypeFoldTo: emailPathTypeFoldTo, FilterEmailPathValue: filter.EmailPathValue,
+			FilterPhone: phone, FilterPhoneFoldFrom: phoneFoldFrom, FilterPhoneFoldTo: phoneFoldTo,
+			FilterPhoneType: phoneType, FilterPhoneTypeFoldFrom: phoneTypeFoldFrom, FilterPhoneTypeFoldTo: phoneTypeFoldTo,
+			FilterPhonePathType: phonePathType, FilterPhonePathTypeFoldFrom: phonePathTypeFoldFrom, FilterPhonePathTypeFoldTo: phonePathTypeFoldTo,
+			FilterPhonePathValue: phonePathValue, FilterPhonePathValueFoldFrom: phonePathValueFoldFrom, FilterPhonePathValueFoldTo: phonePathValueFoldTo,
+			FilterEmailPresent: filter.EmailPresent, FilterPhonePresent: filter.PhonePresent, FilterExternalID: filter.ExternalID, FilterGroupResourceID: filter.GroupResourceID, FilterActive: active,
 			OffsetCount: startIndex - 1, LimitCount: count,
 		})
 		if e != nil {
 			return e
 		}
 		total, e = q.CountDirectoryUsers(ctx, db.CountDirectoryUsersParams{
-			DirectoryID: directory.ID, FilterUserName: filter.Name, FilterExternalID: filter.ExternalID, FilterActive: active,
+			DirectoryID: directory.ID, FilterID: filter.ID, FilterUserName: filter.Name,
+			FilterUserDisplayName: displayName, FilterUserDisplayNameFoldFrom: displayNameFoldFrom, FilterUserDisplayNameFoldTo: displayNameFoldTo,
+			FilterDisplayNameContains: displayNameContains, FilterDisplayNameContainsFoldFrom: displayNameContainsFoldFrom, FilterDisplayNameContainsFoldTo: displayNameContainsFoldTo,
+			FilterEmail: filter.Email, FilterEmailType: emailType, FilterEmailTypeFoldFrom: emailTypeFoldFrom, FilterEmailTypeFoldTo: emailTypeFoldTo,
+			FilterEmailPathType: emailPathType, FilterEmailPathTypeFoldFrom: emailPathTypeFoldFrom, FilterEmailPathTypeFoldTo: emailPathTypeFoldTo, FilterEmailPathValue: filter.EmailPathValue,
+			FilterPhone: phone, FilterPhoneFoldFrom: phoneFoldFrom, FilterPhoneFoldTo: phoneFoldTo,
+			FilterPhoneType: phoneType, FilterPhoneTypeFoldFrom: phoneTypeFoldFrom, FilterPhoneTypeFoldTo: phoneTypeFoldTo,
+			FilterPhonePathType: phonePathType, FilterPhonePathTypeFoldFrom: phonePathTypeFoldFrom, FilterPhonePathTypeFoldTo: phonePathTypeFoldTo,
+			FilterPhonePathValue: phonePathValue, FilterPhonePathValueFoldFrom: phonePathValueFoldFrom, FilterPhonePathValueFoldTo: phonePathValueFoldTo,
+			FilterEmailPresent: filter.EmailPresent, FilterPhonePresent: filter.PhonePresent, FilterExternalID: filter.ExternalID, FilterGroupResourceID: filter.GroupResourceID, FilterActive: active,
 		})
 		if e != nil {
 			return e
@@ -316,13 +368,19 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		if row.Version != version {
 			return apierr.New("precondition_failed", "SCIM resource version does not match")
 		}
+		var previousEmails []SCIMEmail
+		if err := json.Unmarshal(row.ScimEmails, &previousEmails); err != nil {
+			return err
+		}
 		initialName := in.Name
 		initialEmails := in.Emails
+		initialPhones := in.PhoneNumbers
 		if patch {
 			if err := json.Unmarshal(row.ScimName, &initialName); err != nil {
 				return err
 			}
-			if err := json.Unmarshal(row.ScimEmails, &initialEmails); err != nil {
+			initialEmails = previousEmails
+			if err := json.Unmarshal(row.ScimPhoneNumbers, &initialPhones); err != nil {
 				return err
 			}
 		}
@@ -330,7 +388,11 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		if err != nil {
 			return apierr.New("invalid_request", "SCIM name is invalid")
 		}
-		emails, err := encodeSCIMEmails(initialEmails, in.EmailPatches)
+		emails, err := encodeSCIMEmails(initialEmails, in.EmailPatches, previousEmails)
+		if err != nil {
+			return err
+		}
+		phones, err := encodeSCIMPhoneNumbers(initialPhones, in.PhonePatches)
 		if err != nil {
 			return err
 		}
@@ -349,8 +411,46 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		if in.ExternalID != row.ExternalID {
 			return apierr.New("invalid_request", "externalId cannot be changed")
 		}
-		if !ValidSCIMUserName(in.UserName) || len(in.DisplayName) > 256 {
+		if !validSCIMUserNameUpdate(row.UserName, in.UserName) || len(in.DisplayName) > 256 {
 			return apierr.New("invalid_request", "SCIM user fields are invalid")
+		}
+		revokeRestoredBinding := false
+		if !row.Active && in.ActiveSet && !in.Active {
+			binding, err := q.GetUserMemberBinding(ctx, db.GetUserMemberBindingParams{UserID: row.UserID, MemberID: row.MemberID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			revokeRestoredBinding = err == nil && binding.Status == "active" && !binding.RevokedAt.Valid
+		}
+		if patch && in.UserName == row.UserName && in.DisplayName == row.DisplayName && in.Active == row.Active {
+			var updatedName SCIMName
+			var updatedEmails []SCIMEmail
+			var updatedPhones []SCIMPhoneNumber
+			if err := json.Unmarshal(name, &updatedName); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(emails, &updatedEmails); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(phones, &updatedPhones); err != nil {
+				return err
+			}
+			if maps.Equal(initialName, updatedName) && slices.Equal(initialEmails, updatedEmails) && slices.Equal(initialPhones, updatedPhones) {
+				if revokeRestoredBinding {
+					if err := revokeDirectoryBindingTx(ctx, q, directory, row); err != nil {
+						return err
+					}
+					policyVersion, err := q.BumpPolicyVersion(ctx, db.BumpPolicyVersionParams{ID: directory.SpaceID})
+					if err != nil {
+						return err
+					}
+					if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{ActorType: "directory", ActorID: directory.ID, MemberID: row.MemberID, Action: "scim.user.update", Outcome: "success", PolicyVersion: policyVersion, Resource: audit.Resource{Type: "directory_user", ID: row.ID, SpaceID: directory.SpaceID}, Metadata: map[string]string{"active": "false", "space_id": directory.SpaceID}}); err != nil {
+						return err
+					}
+				}
+				out, err = scimUserWithGroupsTx(ctx, q, row)
+				return err
+			}
 		}
 		if in.UserName != row.UserName {
 			if existing, err := q.GetUserByEmail(ctx, db.GetUserByEmailParams{EmailNormalized: in.UserName}); err == nil && existing.ID != row.UserID {
@@ -365,7 +465,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		if err := q.UpdateDirectoryUserProfile(ctx, db.UpdateDirectoryUserProfileParams{DirectoryID: directory.ID, ID: row.ID, DisplayName: in.DisplayName}); err != nil {
 			return err
 		}
-		if row.Active && !in.Active {
+		if (row.Active || revokeRestoredBinding) && !in.Active {
 			if err := revokeDirectoryBindingTx(ctx, q, directory, row); err != nil {
 				return err
 			}
@@ -377,7 +477,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 				return err
 			}
 		}
-		updated, err := q.UpdateDirectoryUser(ctx, db.UpdateDirectoryUserParams{DirectoryID: directory.ID, ID: row.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, Version: row.Version, ScimName: name, ScimEmails: emails})
+		updated, err := q.UpdateDirectoryUser(ctx, db.UpdateDirectoryUserParams{DirectoryID: directory.ID, ID: row.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, Version: row.Version, ScimName: name, ScimEmails: emails, ScimPhoneNumbers: phones})
 		if err != nil {
 			return err
 		}
@@ -461,7 +561,11 @@ func scimUserFromRow(row db.DirectoryUser) (SCIMUser, error) {
 	if err := json.Unmarshal(row.ScimEmails, &emails); err != nil {
 		return SCIMUser{}, err
 	}
-	return SCIMUser{ID: row.ID, ExternalID: row.ExternalID, UserName: row.UserName, DisplayName: row.DisplayName, Name: name, Emails: emails, Active: row.Active, Version: row.Version, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}, nil
+	var phones []SCIMPhoneNumber
+	if err := json.Unmarshal(row.ScimPhoneNumbers, &phones); err != nil {
+		return SCIMUser{}, err
+	}
+	return SCIMUser{ID: row.ID, ExternalID: row.ExternalID, UserName: row.UserName, DisplayName: row.DisplayName, Name: name, Emails: emails, PhoneNumbers: phones, Active: row.Active, Version: row.Version, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}, nil
 }
 
 func scimUserWithGroupsTx(ctx context.Context, q *db.Queries, row db.DirectoryUser) (SCIMUser, error) {
@@ -500,6 +604,16 @@ func ValidSCIMUserName(value string) bool {
 	}
 	at := strings.LastIndexByte(value, '@')
 	return at > 0 && at < len(value)-1 && strings.Count(value, "@") == 1
+}
+
+func validSCIMWritableUserName(value string) bool {
+	return ValidSCIMUserName(value) && utf8.ValidString(value) &&
+		!strings.ContainsRune(value, utf8.RuneError) && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
+// Preserve previously accepted usernames so a directory can deactivate or repair them.
+func validSCIMUserNameUpdate(previous, requested string) bool {
+	return ValidSCIMUserName(requested) && (previous == requested || validSCIMWritableUserName(requested))
 }
 
 func boolString(value bool) string {

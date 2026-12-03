@@ -649,6 +649,16 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	directoryID, resourceID := r.PathValue("dir_id"), r.PathValue("id")
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		route.WriteSCIMError(w, apierr.New("invalid_request", "SCIM query is invalid"))
+		return
+	}
+	projection, err := parseSCIMProjection(query, scimGroup)
+	if err != nil {
+		route.WriteSCIMError(w, err)
+		return
+	}
 	switch r.Method {
 	case http.MethodPost:
 		if resourceID != "" {
@@ -660,7 +670,7 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 			route.WriteSCIMError(w, err)
 			return
 		}
-		input, inputErr := body.input()
+		input, inputErr := body.input(directoryID, h.Issuer)
 		if inputErr != nil {
 			route.WriteSCIMError(w, inputErr)
 			return
@@ -670,19 +680,19 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 			route.WriteSCIMError(w, err)
 			return
 		}
-		writeSCIMResource(w, http.StatusCreated, scimGroupResource(created, directoryID, true))
+		projection.writeGroup(w, http.StatusCreated, created, directoryID, true)
 	case http.MethodGet:
-		includeMembers := !scimExcludesGroupMembers(r.URL.Query())
+		includeMembers := projection.includesAttribute("members")
 		if resourceID != "" {
 			group, err := h.Enterprise.GetSCIMGroup(r.Context(), directoryID, token, resourceID, includeMembers)
 			if err != nil {
 				route.WriteSCIMError(w, err)
 				return
 			}
-			writeSCIMResource(w, http.StatusOK, scimGroupResource(group, directoryID, includeMembers))
+			projection.writeGroup(w, http.StatusOK, group, directoryID, includeMembers)
 			return
 		}
-		filter, err := parseSCIMCollectionFilter(r.URL.Query().Get("filter"), "displayName")
+		filter, err := parseSCIMCollectionFilter(query.Get("filter"), "displayName")
 		if err != nil {
 			route.WriteSCIMError(w, err)
 			return
@@ -692,7 +702,7 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 			route.WriteSCIMError(w, err)
 			return
 		}
-		h.listSCIMGroups(w, r, token, scimListQuery{filter: filter, start: start, count: count}, includeMembers)
+		h.listSCIMGroups(w, r, token, scimListQuery{filter: filter, projection: projection, start: start, count: count}, includeMembers)
 	case http.MethodPut, http.MethodPatch:
 		if resourceID == "" {
 			route.WriteSCIMError(w, apierr.New("invalid_request", "a resource URL is required"))
@@ -710,14 +720,14 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 		}
 		var updated enterprise.SCIMGroup
 		if r.Method == http.MethodPatch {
-			operations, inputErr := body.patchOperations()
+			operations, inputErr := body.patchOperations(directoryID, h.Issuer)
 			if inputErr != nil {
 				route.WriteSCIMError(w, inputErr)
 				return
 			}
 			updated, err = h.Enterprise.PatchSCIMGroup(r.Context(), directoryID, token, resourceID, operations, version)
 		} else {
-			input, inputErr := body.input()
+			input, inputErr := body.input(directoryID, h.Issuer)
 			if inputErr != nil {
 				route.WriteSCIMError(w, inputErr)
 				return
@@ -728,7 +738,7 @@ func (h HTTP) scimGroups(w http.ResponseWriter, r *http.Request) {
 			route.WriteSCIMError(w, err)
 			return
 		}
-		writeSCIMResource(w, http.StatusOK, scimGroupResource(updated, directoryID, true))
+		projection.writeGroup(w, http.StatusOK, updated, directoryID, true)
 	case http.MethodDelete:
 		if resourceID == "" {
 			route.WriteSCIMError(w, apierr.New("invalid_request", "a resource URL is required"))
@@ -761,15 +771,16 @@ func (f scimReadOnlyFields) hasReadOnlyFields() bool {
 
 type scimUserBody struct {
 	scimReadOnlyFields
-	Schemas     []string               `json:"schemas,omitempty"`
-	ExternalID  string                 `json:"externalId,omitempty"`
-	UserName    string                 `json:"userName,omitempty"`
-	DisplayName *string                `json:"displayName,omitempty"`
-	Name        enterprise.SCIMName    `json:"name,omitempty"`
-	Emails      []enterprise.SCIMEmail `json:"emails,omitempty"`
-	Groups      json.RawMessage        `json:"groups,omitempty"`
-	Active      *bool                  `json:"active,omitempty"`
-	Operations  []scimOperation        `json:"Operations,omitempty"`
+	Schemas      []string                     `json:"schemas,omitempty"`
+	ExternalID   string                       `json:"externalId,omitempty"`
+	UserName     string                       `json:"userName,omitempty"`
+	DisplayName  *string                      `json:"displayName,omitempty"`
+	Name         enterprise.SCIMName          `json:"name,omitempty"`
+	Emails       []enterprise.SCIMEmail       `json:"emails,omitempty"`
+	PhoneNumbers []enterprise.SCIMPhoneNumber `json:"phoneNumbers,omitempty"`
+	Groups       json.RawMessage              `json:"groups,omitempty"`
+	Active       *bool                        `json:"active,omitempty"`
+	Operations   []scimOperation              `json:"Operations,omitempty"`
 }
 
 func (b scimUserBody) input(patch bool) enterprise.SCIMUserInput {
@@ -782,7 +793,7 @@ func (b scimUserBody) input(patch bool) enterprise.SCIMUserInput {
 	if b.DisplayName != nil {
 		displayName = *b.DisplayName
 	}
-	return enterprise.SCIMUserInput{ExternalID: b.ExternalID, UserName: b.UserName, DisplayName: displayName, DisplayNameSet: b.DisplayName != nil, Name: b.Name, Emails: b.Emails, Active: active, ActiveSet: activeSet || !patch}
+	return enterprise.SCIMUserInput{ExternalID: b.ExternalID, UserName: b.UserName, DisplayName: displayName, DisplayNameSet: b.DisplayName != nil, Name: b.Name, Emails: b.Emails, PhoneNumbers: b.PhoneNumbers, Active: active, ActiveSet: activeSet || !patch}
 }
 
 func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
@@ -798,7 +809,7 @@ func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
 	input := enterprise.SCIMUserInput{}
 	for _, operation := range b.Operations {
 		op := strings.ToLower(strings.TrimSpace(operation.Op))
-		rawPath := strings.TrimSpace(operation.Path)
+		rawPath := stripSCIMSchemaPrefix(strings.TrimSpace(operation.Path), scimUser)
 		path := strings.ToLower(rawPath)
 		if op != "add" && op != "replace" && op != "remove" {
 			return enterprise.SCIMUserInput{}, apierr.New("invalid_request", "SCIM PATCH operation is unsupported")
@@ -841,11 +852,17 @@ func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
 					}
 					input.NamePatches = append(input.NamePatches, value)
 				case "emails":
-					patch, err := scimEmailsPatch(op, name, value)
+					patch, err := scimEmailsPatch(op, name, value, false)
 					if err != nil {
 						return enterprise.SCIMUserInput{}, err
 					}
 					input.EmailPatches = append(input.EmailPatches, patch)
+				case "phonenumbers":
+					patch, err := scimPhoneNumbersPatch(op, name, value, false)
+					if err != nil {
+						return enterprise.SCIMUserInput{}, err
+					}
+					input.PhonePatches = append(input.PhonePatches, patch)
 				case "groups":
 					return enterprise.SCIMUserInput{}, apierr.New("scim_mutability", "change membership through the SCIM group")
 				default:
@@ -889,11 +906,19 @@ func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
 				return enterprise.SCIMUserInput{}, apierr.New("scim_mutability", "change membership through the SCIM group")
 			}
 			if path == "emails" || strings.HasPrefix(path, "emails[") {
-				patch, err := scimEmailsPatch(op, rawPath, operation.Value)
+				patch, err := scimEmailsPatch(op, rawPath, operation.Value, true)
 				if err != nil {
 					return enterprise.SCIMUserInput{}, err
 				}
 				input.EmailPatches = append(input.EmailPatches, patch)
+				continue
+			}
+			if path == "phonenumbers" || strings.HasPrefix(path, "phonenumbers[") {
+				patch, err := scimPhoneNumbersPatch(op, rawPath, operation.Value, true)
+				if err != nil {
+					return enterprise.SCIMUserInput{}, err
+				}
+				input.PhonePatches = append(input.PhonePatches, patch)
 				continue
 			}
 			if path != "name" && !strings.HasPrefix(path, "name.") {
@@ -907,6 +932,14 @@ func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
 		}
 	}
 	return input, nil
+}
+
+func stripSCIMSchemaPrefix(path, schema string) string {
+	prefix := schema + ":"
+	if len(path) > len(prefix) && strings.EqualFold(path[:len(prefix)], prefix) {
+		return path[len(prefix):]
+	}
+	return path
 }
 
 func scimNamePatch(op, path string, value any) (enterprise.SCIMName, error) {
@@ -935,8 +968,9 @@ type scimGroupBody struct {
 	ExternalID  string   `json:"externalId,omitempty"`
 	DisplayName string   `json:"displayName,omitempty"`
 	Members     []struct {
-		Value string `json:"value"`
-		Type  string `json:"type,omitempty"`
+		Value     string `json:"value"`
+		Type      string `json:"type,omitempty"`
+		Reference string `json:"$ref,omitempty"`
 	} `json:"members,omitempty"`
 	Operations []scimOperation `json:"Operations,omitempty"`
 }
@@ -947,18 +981,21 @@ type scimOperation struct {
 	Value any    `json:"value,omitempty"`
 }
 
-func (b scimGroupBody) input() (enterprise.SCIMGroupInput, error) {
+func (b scimGroupBody) input(directoryID, issuer string) (enterprise.SCIMGroupInput, error) {
 	members := make([]string, 0, len(b.Members))
 	for _, member := range b.Members {
 		if member.Type != "" && !strings.EqualFold(member.Type, "User") {
 			return enterprise.SCIMGroupInput{}, apierr.New("invalid_request", "group members must have type User")
+		}
+		if !scimMemberReferenceMatches(member.Reference, directoryID, member.Value, issuer) {
+			return enterprise.SCIMGroupInput{}, apierr.New("invalid_request", "group member reference does not match its directory user")
 		}
 		members = append(members, member.Value)
 	}
 	return enterprise.SCIMGroupInput{ExternalID: b.ExternalID, DisplayName: b.DisplayName, MemberIDs: members}, nil
 }
 
-func (b scimGroupBody) patchOperations() ([]enterprise.SCIMGroupOperation, error) {
+func (b scimGroupBody) patchOperations(directoryID, issuer string) ([]enterprise.SCIMGroupOperation, error) {
 	if b.hasReadOnlyFields() {
 		return nil, apierr.New("invalid_request", "SCIM PATCH requires a PatchOp document")
 	}
@@ -969,7 +1006,8 @@ func (b scimGroupBody) patchOperations() ([]enterprise.SCIMGroupOperation, error
 	var appendOp func(scimOperation) error
 	appendOp = func(op scimOperation) error {
 		kind := strings.ToLower(strings.TrimSpace(op.Op))
-		path := strings.ToLower(strings.TrimSpace(op.Path))
+		rawPath := stripSCIMSchemaPrefix(strings.TrimSpace(op.Path), scimGroup)
+		path := strings.ToLower(rawPath)
 		if kind != "add" && kind != "replace" && kind != "remove" {
 			return apierr.New("invalid_request", "SCIM PATCH operation is unsupported")
 		}
@@ -1004,13 +1042,13 @@ func (b scimGroupBody) patchOperations() ([]enterprise.SCIMGroupOperation, error
 				out.MemberIDs = nil
 				break
 			}
-			values, ok := scimMemberValues(op.Value)
+			values, ok := scimMemberValues(op.Value, directoryID, issuer)
 			if !ok {
 				return apierr.New("invalid_request", "members must contain SCIM user values")
 			}
 			out.MemberIDs = values
 		case kind == "remove" && strings.HasPrefix(path, "members["):
-			value, err := scimMemberSelector(op.Path)
+			value, err := scimMemberSelector(rawPath)
 			if err != nil {
 				return err
 			}
@@ -1051,7 +1089,7 @@ func scimMemberSelector(path string) (string, error) {
 	return "", apierr.New("invalid_filter", "SCIM member filter requires equality on value")
 }
 
-func scimMemberValues(raw any) ([]string, bool) {
+func scimMemberValues(raw any, directoryID, issuer string) ([]string, bool) {
 	var values []any
 	switch value := raw.(type) {
 	case []any:
@@ -1070,8 +1108,8 @@ func scimMemberValues(raw any) ([]string, bool) {
 		if !ok {
 			return nil, false
 		}
-		var value string
-		var hasType bool
+		var value, reference string
+		var hasType, hasReference bool
 		for name, raw := range object {
 			switch strings.ToLower(name) {
 			case "value":
@@ -1086,14 +1124,40 @@ func scimMemberValues(raw any) ([]string, bool) {
 					return nil, false
 				}
 				hasType = true
+			case "$ref":
+				ref, ok := raw.(string)
+				if hasReference || !ok {
+					return nil, false
+				}
+				reference, hasReference = ref, true
 			}
 		}
-		if value == "" {
+		if value == "" || !scimMemberReferenceMatches(reference, directoryID, value, issuer) {
 			return nil, false
 		}
 		out = append(out, value)
 	}
 	return out, true
+}
+
+func scimUserReference(directoryID, userID string) string {
+	return "/scim/v2/" + directoryID + "/Users/" + userID
+}
+
+func scimMemberReferenceMatches(reference, directoryID, userID, issuer string) bool {
+	if reference == "" {
+		return true
+	}
+	expected := scimUserReference(directoryID, userID)
+	if issuer != "" && reference == strings.TrimRight(issuer, "/")+expected {
+		return true
+	}
+	ref, err := url.Parse(reference)
+	if err != nil || ref.IsAbs() || ref.Host != "" || ref.User != nil || ref.RawQuery != "" || ref.ForceQuery || ref.Fragment != "" {
+		return false
+	}
+	base := &url.URL{Path: "/scim/v2/" + directoryID + "/"}
+	return base.ResolveReference(ref).Path == expected
 }
 
 func scimBearerToken(r *http.Request) (secret.String, error) {
@@ -1167,6 +1231,141 @@ func scimPatchActive(value any) (bool, bool) {
 
 func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollectionFilter, error) {
 	var filter enterprise.SCIMCollectionFilter
+	if len(raw) > 4096 {
+		return filter, apierr.New("invalid_filter", "SCIM filter is too long")
+	}
+	clauses := splitSCIMConjunction(strings.TrimSpace(raw))
+	if len(clauses) == 1 {
+		return parseSingleSCIMCollectionFilter(raw, nameAttribute)
+	}
+	if len(raw) > 512 {
+		return filter, apierr.New("invalid_filter", "SCIM filter is too long")
+	}
+	for _, clause := range clauses {
+		if clause == "" {
+			return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "SCIM filter contains an empty expression")
+		}
+		part, err := parseSingleSCIMCollectionFilter(clause, nameAttribute)
+		if err != nil {
+			return enterprise.SCIMCollectionFilter{}, err
+		}
+		if part.EmailPresent && (filter.EmailPresent || filter.Email != "") || part.Email != "" && filter.EmailPresent ||
+			part.PhonePresent && (filter.PhonePresent || filter.Phone != "") || part.Phone != "" && filter.PhonePresent ||
+			part.DisplayNameContains != "" && (filter.DisplayName != "" || nameAttribute == "displayName" && filter.Name != "") ||
+			filter.DisplayNameContains != "" && (part.DisplayName != "" || nameAttribute == "displayName" && part.Name != "") ||
+			(part.EmailPathType != "" || part.EmailPathValue != "") && (filter.EmailPathType != "" || filter.EmailPathValue != "") ||
+			(part.PhonePathType != "" || part.PhonePathValue != "") && (filter.PhonePathType != "" || filter.PhonePathValue != "") {
+			return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "SCIM conjunction repeats an attribute")
+		}
+		filter.EmailPresent = filter.EmailPresent || part.EmailPresent
+		filter.PhonePresent = filter.PhonePresent || part.PhonePresent
+		for _, pair := range [][2]*string{
+			{&filter.ID, &part.ID}, {&filter.Name, &part.Name}, {&filter.DisplayName, &part.DisplayName}, {&filter.DisplayNameContains, &part.DisplayNameContains},
+			{&filter.Email, &part.Email}, {&filter.EmailType, &part.EmailType}, {&filter.Phone, &part.Phone}, {&filter.PhoneType, &part.PhoneType}, {&filter.ExternalID, &part.ExternalID},
+			{&filter.EmailPathType, &part.EmailPathType}, {&filter.EmailPathValue, &part.EmailPathValue},
+			{&filter.PhonePathType, &part.PhonePathType}, {&filter.PhonePathValue, &part.PhonePathValue},
+			{&filter.MemberUserID, &part.MemberUserID}, {&filter.GroupResourceID, &part.GroupResourceID},
+		} {
+			if *pair[1] == "" {
+				continue
+			}
+			if *pair[0] != "" {
+				return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "SCIM conjunction repeats an attribute")
+			}
+			*pair[0] = *pair[1]
+		}
+		if part.Active != nil {
+			if filter.Active != nil {
+				return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "SCIM conjunction repeats an attribute")
+			}
+			filter.Active = part.Active
+		}
+	}
+	return filter, nil
+}
+
+func splitSCIMConjunction(expression string) []string {
+	clauses := []string{}
+	start, depth, quoted, escaped := 0, 0, false, false
+	for i := 0; i < len(expression); i++ {
+		switch {
+		case quoted && escaped:
+			escaped = false
+		case quoted && expression[i] == '\\':
+			escaped = true
+		case expression[i] == '"':
+			quoted = !quoted
+		case !quoted && expression[i] == '[':
+			depth++
+		case !quoted && expression[i] == ']' && depth > 0:
+			depth--
+		case !quoted && depth == 0 && expression[i] == ' ':
+			operator := i + 1
+			for operator < len(expression) && expression[operator] == ' ' {
+				operator++
+			}
+			if operator+3 < len(expression) && strings.EqualFold(expression[operator:operator+3], "and") && expression[operator+3] == ' ' {
+				clauses = append(clauses, strings.TrimSpace(expression[start:i]))
+				start, i = operator+3, operator+2
+			}
+		}
+	}
+	return append(clauses, strings.TrimSpace(expression[start:]))
+}
+
+func parseSCIMContactValuePath(selection, attribute string, rawLength int) (enterprise.SCIMCollectionFilter, error) {
+	var filter enterprise.SCIMCollectionFilter
+	invalid := func() (enterprise.SCIMCollectionFilter, error) {
+		return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "the SCIM contact valuePath is invalid")
+	}
+	inner, closed := strings.CutSuffix(selection, "]")
+	if rawLength > 512 || !closed {
+		return invalid()
+	}
+	clauses := splitSCIMConjunction(inner)
+	if len(clauses) == 0 || len(clauses) > 2 {
+		return invalid()
+	}
+	var contactType, contactValue string
+	for _, clause := range clauses {
+		field, operator, literal := splitSCIMComparison(clause)
+		value, ok := decodeSCIMFilterValue(literal)
+		if !ok || !strings.EqualFold(operator, "eq") {
+			return invalid()
+		}
+		switch {
+		case strings.EqualFold(field, "type"):
+			if contactType != "" || len(value) > 64 {
+				return invalid()
+			}
+			contactType = value
+		case strings.EqualFold(field, "value"):
+			if contactValue != "" {
+				return invalid()
+			}
+			if attribute == "emails" {
+				value = strings.ToLower(value)
+				if !enterprise.ValidSCIMUserName(value) || strings.ContainsAny(value, `"\`) {
+					return invalid()
+				}
+			} else if len(value) > 256 {
+				return invalid()
+			}
+			contactValue = value
+		default:
+			return invalid()
+		}
+	}
+	if attribute == "emails" {
+		filter.EmailPathType, filter.EmailPathValue = contactType, contactValue
+	} else {
+		filter.PhonePathType, filter.PhonePathValue = contactType, contactValue
+	}
+	return filter, nil
+}
+
+func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollectionFilter, error) {
+	var filter enterprise.SCIMCollectionFilter
 	// Allow JSON escaping of each byte in a 512-byte external ID.
 	if len(raw) > 4096 {
 		return filter, apierr.New("invalid_filter", "SCIM filter is too long")
@@ -1175,10 +1374,54 @@ func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollec
 	if expression == "" && len(raw) <= 512 {
 		return filter, nil
 	}
+	schema, relationship := scimGroup, "members"
+	if nameAttribute == "userName" {
+		schema, relationship = scimUser, "groups"
+	}
+	path := stripSCIMSchemaPrefix(expression, schema)
+	if root, selection, bracket := strings.Cut(path, "["); bracket {
+		if schema == scimUser {
+			for _, contact := range []string{"emails", "phoneNumbers"} {
+				if len(root) == len(contact) && strings.EqualFold(root, contact) {
+					return parseSCIMContactValuePath(selection, contact, len(raw))
+				}
+			}
+		}
+		if len(root) == len(relationship) && strings.EqualFold(root, relationship) {
+			if len(raw) > 512 {
+				return filter, apierr.New("invalid_filter", "SCIM filter is too long")
+			}
+			id, err := scimMemberSelector(path)
+			if schema == scimGroup {
+				filter.MemberUserID = id
+			} else {
+				filter.GroupResourceID = id
+			}
+			return filter, err
+		}
+	}
 	attribute, operator, literal := splitSCIMComparison(expression)
+	attribute = stripSCIMSchemaPrefix(attribute, schema)
+	id := strings.EqualFold(attribute, "id")
 	external := strings.EqualFold(attribute, "externalId")
 	active := nameAttribute == "userName" && strings.EqualFold(attribute, "active")
-	if (!external && !active && !strings.EqualFold(attribute, nameAttribute)) || !strings.EqualFold(operator, "eq") {
+	email := nameAttribute == "userName" && strings.EqualFold(attribute, "emails.value")
+	emailType := nameAttribute == "userName" && strings.EqualFold(attribute, "emails.type")
+	phone := nameAttribute == "userName" && strings.EqualFold(attribute, "phoneNumbers.value")
+	phoneType := nameAttribute == "userName" && strings.EqualFold(attribute, "phoneNumbers.type")
+	display := nameAttribute == "userName" && strings.EqualFold(attribute, "displayName")
+	displayNameContains := strings.EqualFold(attribute, "displayName") && strings.EqualFold(operator, "co")
+	member := nameAttribute == "displayName" && strings.EqualFold(attribute, "members.value")
+	group := nameAttribute == "userName" && strings.EqualFold(attribute, "groups.value")
+	if (email || phone) && strings.EqualFold(operator, "pr") {
+		if literal != "" || len(raw) > 512 {
+			return filter, apierr.New("invalid_filter", "SCIM presence filter is invalid")
+		}
+		filter.EmailPresent, filter.PhonePresent = email, phone
+		return filter, nil
+	}
+	if (!id && !external && !active && !email && !emailType && !phone && !phoneType && !display && !member && !group && !strings.EqualFold(attribute, nameAttribute)) ||
+		(!strings.EqualFold(operator, "eq") && !displayNameContains) {
 		return filter, apierr.New("invalid_filter", "the SCIM filter attribute or operator is unsupported")
 	}
 	if !external && len(raw) > 512 {
@@ -1196,15 +1439,57 @@ func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollec
 	if !valid {
 		return filter, apierr.New("invalid_filter", "the SCIM filter value is invalid")
 	}
+	if displayNameContains {
+		limit := 256
+		if nameAttribute == "displayName" {
+			limit = 128
+		}
+		if len(value) > limit {
+			return filter, apierr.New("invalid_filter", "the displayName filter value is too long")
+		}
+		filter.DisplayNameContains = value
+		return filter, nil
+	}
 	switch {
+	case id:
+		filter.ID = value
+	case member:
+		filter.MemberUserID = value
+	case group:
+		filter.GroupResourceID = value
 	case external:
 		if len(value) > 512 {
 			return filter, apierr.New("invalid_filter", "the externalId filter value is too long")
 		}
 		filter.ExternalID = value
-	case nameAttribute == "userName":
+	case email:
 		value = strings.ToLower(value)
 		if !enterprise.ValidSCIMUserName(value) || strings.ContainsAny(value, `"\`) {
+			return filter, apierr.New("invalid_filter", "the email filter value is invalid")
+		}
+		filter.Email = value
+	case emailType, phoneType:
+		if len(value) > 64 {
+			return filter, apierr.New("invalid_filter", "the contact type filter value is too long")
+		}
+		if emailType {
+			filter.EmailType = value
+		} else {
+			filter.PhoneType = value
+		}
+	case phone:
+		if len(value) > 256 {
+			return filter, apierr.New("invalid_filter", "the phone number filter value is too long")
+		}
+		filter.Phone = value
+	case display:
+		if len(value) > 256 {
+			return filter, apierr.New("invalid_filter", "the displayName filter value is too long")
+		}
+		filter.DisplayName = value
+	case nameAttribute == "userName":
+		value = strings.ToLower(value)
+		if !enterprise.ValidSCIMUserName(value) {
 			return filter, apierr.New("invalid_filter", "the userName filter value is invalid")
 		}
 		filter.Name = value
@@ -1233,17 +1518,6 @@ func decodeSCIMFilterValue(literal string) (string, bool) {
 	return value, true
 }
 
-func scimExcludesGroupMembers(query url.Values) bool {
-	for _, exclusion := range query["excludedAttributes"] {
-		for attribute := range strings.SplitSeq(exclusion, ",") {
-			if strings.EqualFold(strings.TrimSpace(attribute), "members") {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func parseSCIMIfMatch(raw string) (int64, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.HasPrefix(raw, `W/"`) || !strings.HasSuffix(raw, `"`) {
@@ -1264,6 +1538,9 @@ func scimUserResource(user enterprise.SCIMUser, directoryID string) map[string]a
 	if len(user.Emails) > 0 {
 		resource["emails"] = user.Emails
 	}
+	if len(user.PhoneNumbers) > 0 {
+		resource["phoneNumbers"] = user.PhoneNumbers
+	}
 	if len(user.GroupIDs) > 0 {
 		groups := make([]map[string]string, 0, len(user.GroupIDs))
 		for _, id := range user.GroupIDs {
@@ -1280,7 +1557,7 @@ func scimGroupResource(group enterprise.SCIMGroup, directoryID string, includeMe
 	if includeMembers {
 		members := make([]map[string]string, 0, len(group.MemberIDs))
 		for _, id := range group.MemberIDs {
-			members = append(members, map[string]string{"value": id, "type": "User"})
+			members = append(members, map[string]string{"value": id, "$ref": scimUserReference(directoryID, id), "type": "User"})
 		}
 		resource["members"] = members
 	}

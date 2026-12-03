@@ -73,6 +73,37 @@ see the [Invoice SaaS backend](examples/invoice-saas/README.md).
 4. On departure, use SCIM to set `active=false` with the current resource `If-Match` value.
    Related sessions and refresh credentials lose online access on commit, including sessions
    established through that binding before switching members. Reprovisioned employees sign in again.
+   Reactivation checks the current directory configurator's authority over the returning user's
+   member permissions and assignment rights. If coverage has been revoked, restore it or rotate
+   the directory token as an authorized configurator, then retry with the current SCIM version.
+   Rights anchored to a deleted group cannot be used and do not block reactivation; their records
+   are retained. A single-binding member already held by another user must be resolved first.
+   If an administrator has already restored the same user's active binding, reactivation keeps
+   that binding and its expiration; the member and user must still be active.
+
+SCIM User PATCH requests that leave all supported fields unchanged keep the same resource version
+and modification time. They still require a valid directory token and current `If-Match` value.
+An explicit repeated `active=false` also revokes a binding restored while the directory user was
+inactive, without advancing an otherwise unchanged SCIM resource version.
+SCIM `phoneNumbers` are directory profile data and do not establish a verified sign-in or recovery
+factor. Migration `0089` adds an initially empty phone profile to existing directory users.
+Users can also be searched by `emails.value` within the same directory; this matches profile
+addresses and does not change or establish a login address. User `displayName` supports an
+exact, case-insensitive search as well.
+Directory clients can search Users and Groups by exact SCIM resource `id` through the collection
+GET or `POST .../.search`. Search uses the current directory token and returns current results even
+when the same `Idempotency-Key` is sent again. Supported filter attributes may also be qualified
+with the corresponding User or Group core schema URI.
+For a directory User's SCIM ID, `Groups` also supports `members.value eq "<id>"` to find direct
+directory-managed group relationships, including relationships retained for an inactive user.
+Conversely, `Users` supports `groups.value eq "<group id>"` for the directory's direct members.
+Group resources support `attributes` and `excludedAttributes` on reads and write responses. Reads
+that omit the entire `members` attribute do not load the group membership list.
+Each Group member includes a directory-local User `$ref`; writes may echo the returned path, use a
+reference relative to the directory root such as `Users/<id>`, or use the same path under the
+configured issuer. The reference must match `value` and is never fetched.
+SCIM GET and `.search` requests use a ten-second context for directory reads and fail with a SCIM
+`503` when storage is unavailable; clients may retry after the service recovers.
 
 Migration `0068` revokes existing enterprise SSO sessions whose original binding was unrecorded.
 Deploy updated Auth binaries with the migration and plan for those users to sign in again.

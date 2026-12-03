@@ -783,6 +783,51 @@ func TestSCIMRejectsTokenRotatedWhileWaitingForDirectoryLock(t *testing.T) {
 	}
 }
 
+func TestSCIMUserNameRejectsControlCharacters(t *testing.T) {
+	f := newSCIMFixture(t)
+	for i, bad := range []string{"bad\x00@example.test", "bad\x01@example.test", "bad\x7f@example.test", "bad\u0085@example.test", "bad\ufffd@example.test"} {
+		input := map[string]any{"externalId": fmt.Sprintf("bad-control-%d", i), "userName": bad, "displayName": "Controlled", "active": true}
+		body, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.request(t, http.MethodPost, "Users", string(body), "", http.StatusBadRequest)
+		filter := fmt.Sprintf(`externalId eq "bad-control-%d"`, i)
+		result := f.request(t, http.MethodGet, "Users?filter="+url.QueryEscape(filter), "", "", http.StatusOK)
+		if !strings.Contains(result.Body.String(), `"totalResults":0`) {
+			t.Fatal("rejected username created a directory user")
+		}
+	}
+	invalidUTF8 := `{"externalId":"bad-utf8","userName":"bad` + string([]byte{0xff}) + `@example.test","active":true}`
+	f.request(t, http.MethodPost, "Users", invalidUTF8, "", http.StatusBadRequest)
+	international := f.request(t, http.MethodPost, "Users", `{"externalId":"international","userName":"étudiant@example.test","active":true}`, "", http.StatusCreated)
+	if scimResource(t, international).UserName != "étudiant@example.test" {
+		t.Fatal("a valid international username was altered")
+	}
+	user := f.user(t, "control-safe", true)
+	path := "Users/" + user.ID
+	badPatch := scimPatch(
+		map[string]any{"op": "replace", "path": "displayName", "value": "Must not commit"},
+		map[string]any{"op": "replace", "path": "userName", "value": "bad\x01@example.test"},
+		map[string]any{"op": "replace", "path": "active", "value": false},
+	)
+	f.request(t, http.MethodPatch, path, badPatch, user.Meta.Version, http.StatusBadRequest)
+	f.request(t, http.MethodPatch, path, badPatch, `W/"999"`, http.StatusPreconditionFailed)
+	badReplace := `{"externalId":"` + user.ExternalID + `","userName":"bad\u0001@example.test","displayName":"Must not commit","active":false}`
+	f.request(t, http.MethodPut, path, badReplace, user.Meta.Version, http.StatusBadRequest)
+	current := scimResource(t, f.request(t, http.MethodGet, path, "", "", http.StatusOK))
+	if current.Meta.Version != user.Meta.Version || current.UserName != user.UserName || current.DisplayName != user.DisplayName || !current.Active {
+		t.Fatal("rejected username update changed the directory user")
+	}
+	inactive := scimResource(t, f.request(t, http.MethodPatch, path,
+		scimPatch(map[string]any{"op": "replace", "path": "active", "value": false}), current.Meta.Version, http.StatusOK))
+	if inactive.Active || inactive.Meta.Version == current.Meta.Version {
+		t.Fatal("rejected username update prevented subsequent deactivation")
+	}
+	f.store.Close()
+	f.request(t, http.MethodPost, "Users", `{"externalId":"unavailable","userName":"bad\u0001@example.test","active":true}`, "", http.StatusServiceUnavailable)
+}
+
 func TestSCIMRejectsCrossDirectoryReferencesAndUnsupportedPatch(t *testing.T) {
 	f := newSCIMFixture(t)
 	u := f.user(t, "local", true)
@@ -798,7 +843,8 @@ func TestSCIMRejectsCrossDirectoryReferencesAndUnsupportedPatch(t *testing.T) {
 	second.directory.Token = other.Token
 	f.request(t, "GET", "Groups?filter=members%20eq%20%22example%22", "", "", 400)
 	second.request(t, "POST", "Groups", fmt.Sprintf(`{"externalId":"cross","displayName":"Cross","members":[{"value":%q}]}`, u.ID), "", 400)
-	f.request(t, "GET", `Groups?filter=displayName%20co%20%22x%22`, "", "", 400)
+	f.request(t, "GET", `Groups?filter=displayName%20co%20%22x%22`, "", "", 200)
+	f.request(t, "GET", `Groups?filter=displayName%20sw%20%22x%22`, "", "", 400)
 	f.request(t, "PATCH", "Users/"+u.ID, scimPatch(map[string]any{"op": "replace", "value": map[string]any{"unknown": true}}), u.Meta.Version, 400)
 	f.request(t, "PATCH", "Users/"+u.ID, scimPatch(map[string]any{"op": "replace", "path": "userName", "value": ""}), u.Meta.Version, 400)
 	f.request(t, "PATCH", "Users/"+u.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[]}`, u.Meta.Version, 400)

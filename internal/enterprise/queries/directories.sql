@@ -42,44 +42,112 @@ WHERE id = sqlc.arg(id) AND status = 'active' AND version = sqlc.arg(version)
 RETURNING *;
 
 -- name: CreateDirectoryUser :one
-INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails)
-VALUES (sqlc.arg(id), sqlc.arg(directory_id), sqlc.arg(external_id), sqlc.arg(user_id), sqlc.arg(member_id), sqlc.arg(user_name), sqlc.arg(display_name), sqlc.arg(active), sqlc.arg(scim_name), sqlc.arg(scim_emails))
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails;
+INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails, scim_phone_numbers)
+VALUES (sqlc.arg(id), sqlc.arg(directory_id), sqlc.arg(external_id), sqlc.arg(user_id), sqlc.arg(member_id), sqlc.arg(user_name), sqlc.arg(display_name), sqlc.arg(active), sqlc.arg(scim_name), sqlc.arg(scim_emails), sqlc.arg(scim_phone_numbers))
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers;
 
 -- name: GetDirectoryUserByExternalID :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 FROM directory_users WHERE directory_id = sqlc.arg(directory_id) AND external_id = sqlc.arg(external_id);
 
 -- name: GetDirectoryUserByID :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 FROM directory_users WHERE directory_id = sqlc.arg(directory_id) AND id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: LockDirectoryUser :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 FROM directory_users WHERE directory_id = sqlc.arg(directory_id) AND id = sqlc.arg(id) AND deleted_at IS NULL FOR UPDATE;
 
 -- name: ListDirectoryUsers :many
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
-FROM directory_users
-WHERE directory_id = sqlc.arg(directory_id) AND deleted_at IS NULL
-  AND (sqlc.arg(filter_user_name)::text = '' OR user_name = sqlc.arg(filter_user_name))
-  AND (sqlc.arg(filter_external_id)::text = '' OR external_id = sqlc.arg(filter_external_id))
-  AND (sqlc.narg(filter_active)::boolean IS NULL OR active = sqlc.narg(filter_active))
-ORDER BY id
+SELECT du.id, du.directory_id, du.external_id, du.user_id, du.member_id, du.user_name, du.display_name, du.active, du.version, du.created_at, du.updated_at, du.deleted_at, du.scim_name, du.scim_emails, du.scim_phone_numbers
+FROM directory_users du
+WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
+  AND (sqlc.arg(filter_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_id))
+  AND (sqlc.arg(filter_user_name)::text = '' OR du.user_name = sqlc.arg(filter_user_name))
+  AND (sqlc.arg(filter_user_display_name)::text = '' OR translate(du.display_name, sqlc.arg(filter_user_display_name_fold_from)::text, sqlc.arg(filter_user_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_user_display_name)::text)
+  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(du.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND (sqlc.arg(filter_email)::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', sqlc.arg(filter_email)::text)))
+  AND (sqlc.arg(filter_email_type)::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE translate(email->>'type', sqlc.arg(filter_email_type_fold_from)::text, sqlc.arg(filter_email_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_email_type)::text
+  ))
+  AND ((sqlc.arg(filter_email_path_type)::text = '' AND sqlc.arg(filter_email_path_value)::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE (sqlc.arg(filter_email_path_type)::text = '' OR translate(email->>'type', sqlc.arg(filter_email_path_type_fold_from)::text, sqlc.arg(filter_email_path_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_email_path_type)::text)
+      AND (sqlc.arg(filter_email_path_value)::text = '' OR email->>'value' = sqlc.arg(filter_email_path_value)::text)
+  ))
+  AND (sqlc.arg(filter_phone)::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'value', sqlc.arg(filter_phone_fold_from)::text, sqlc.arg(filter_phone_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone)::text
+  ))
+  AND (sqlc.arg(filter_phone_type)::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'type', sqlc.arg(filter_phone_type_fold_from)::text, sqlc.arg(filter_phone_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_type)::text
+  ))
+  AND ((sqlc.arg(filter_phone_path_type)::text = '' AND sqlc.arg(filter_phone_path_value)::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE (sqlc.arg(filter_phone_path_type)::text = '' OR translate(phone->>'type', sqlc.arg(filter_phone_path_type_fold_from)::text, sqlc.arg(filter_phone_path_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_type)::text)
+      AND (sqlc.arg(filter_phone_path_value)::text = '' OR translate(phone->>'value', sqlc.arg(filter_phone_path_value_fold_from)::text, sqlc.arg(filter_phone_path_value_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_value)::text)
+  ))
+  AND (NOT sqlc.arg(filter_email_present)::boolean OR jsonb_array_length(du.scim_emails) > 0)
+  AND (NOT sqlc.arg(filter_phone_present)::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND (sqlc.arg(filter_external_id)::text = '' OR du.external_id = sqlc.arg(filter_external_id))
+  AND (sqlc.narg(filter_active)::boolean IS NULL OR du.active = sqlc.narg(filter_active))
+  AND (sqlc.arg(filter_group_resource_id)::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_groups dg ON dg.id = dgm.directory_group_id
+      AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
+    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = sqlc.arg(filter_group_resource_id)
+  ))
+ORDER BY du.id
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
 -- name: CountDirectoryUsers :one
-SELECT count(*)::bigint FROM directory_users
-WHERE directory_id = sqlc.arg(directory_id) AND deleted_at IS NULL
-  AND (sqlc.arg(filter_user_name)::text = '' OR user_name = sqlc.arg(filter_user_name))
-  AND (sqlc.arg(filter_external_id)::text = '' OR external_id = sqlc.arg(filter_external_id))
-  AND (sqlc.narg(filter_active)::boolean IS NULL OR active = sqlc.narg(filter_active));
+SELECT count(*)::bigint FROM directory_users du
+WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
+  AND (sqlc.arg(filter_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_id))
+  AND (sqlc.arg(filter_user_name)::text = '' OR du.user_name = sqlc.arg(filter_user_name))
+  AND (sqlc.arg(filter_user_display_name)::text = '' OR translate(du.display_name, sqlc.arg(filter_user_display_name_fold_from)::text, sqlc.arg(filter_user_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_user_display_name)::text)
+  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(du.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND (sqlc.arg(filter_email)::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', sqlc.arg(filter_email)::text)))
+  AND (sqlc.arg(filter_email_type)::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE translate(email->>'type', sqlc.arg(filter_email_type_fold_from)::text, sqlc.arg(filter_email_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_email_type)::text
+  ))
+  AND ((sqlc.arg(filter_email_path_type)::text = '' AND sqlc.arg(filter_email_path_value)::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE (sqlc.arg(filter_email_path_type)::text = '' OR translate(email->>'type', sqlc.arg(filter_email_path_type_fold_from)::text, sqlc.arg(filter_email_path_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_email_path_type)::text)
+      AND (sqlc.arg(filter_email_path_value)::text = '' OR email->>'value' = sqlc.arg(filter_email_path_value)::text)
+  ))
+  AND (sqlc.arg(filter_phone)::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'value', sqlc.arg(filter_phone_fold_from)::text, sqlc.arg(filter_phone_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone)::text
+  ))
+  AND (sqlc.arg(filter_phone_type)::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'type', sqlc.arg(filter_phone_type_fold_from)::text, sqlc.arg(filter_phone_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_type)::text
+  ))
+  AND ((sqlc.arg(filter_phone_path_type)::text = '' AND sqlc.arg(filter_phone_path_value)::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE (sqlc.arg(filter_phone_path_type)::text = '' OR translate(phone->>'type', sqlc.arg(filter_phone_path_type_fold_from)::text, sqlc.arg(filter_phone_path_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_type)::text)
+      AND (sqlc.arg(filter_phone_path_value)::text = '' OR translate(phone->>'value', sqlc.arg(filter_phone_path_value_fold_from)::text, sqlc.arg(filter_phone_path_value_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_value)::text)
+  ))
+  AND (NOT sqlc.arg(filter_email_present)::boolean OR jsonb_array_length(du.scim_emails) > 0)
+  AND (NOT sqlc.arg(filter_phone_present)::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND (sqlc.arg(filter_external_id)::text = '' OR du.external_id = sqlc.arg(filter_external_id))
+  AND (sqlc.narg(filter_active)::boolean IS NULL OR du.active = sqlc.narg(filter_active))
+  AND (sqlc.arg(filter_group_resource_id)::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_groups dg ON dg.id = dgm.directory_group_id
+      AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
+    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = sqlc.arg(filter_group_resource_id)
+  ));
 
 -- name: UpdateDirectoryUser :one
 UPDATE directory_users SET user_name = sqlc.arg(user_name), display_name = sqlc.arg(display_name), scim_name = sqlc.arg(scim_name),
-    scim_emails = sqlc.arg(scim_emails), active = sqlc.arg(active), version = version + 1, updated_at = now()
+    scim_emails = sqlc.arg(scim_emails), scim_phone_numbers = sqlc.arg(scim_phone_numbers), active = sqlc.arg(active), version = version + 1, updated_at = now()
 WHERE directory_id = sqlc.arg(directory_id) AND id = sqlc.arg(id) AND version = sqlc.arg(version)
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails;
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers;
 
 -- name: UpdateDirectoryUserEmail :exec
 UPDATE users SET email = sqlc.arg(email), email_normalized = sqlc.arg(email_normalized), updated_at = now()
@@ -90,9 +158,9 @@ UPDATE users SET display_name = sqlc.arg(display_name), updated_at = now()
 WHERE users.id = (SELECT user_id FROM directory_users WHERE directory_id = sqlc.arg(directory_id) AND directory_users.id = sqlc.arg(id));
 
 -- name: TombstoneDirectoryUser :one
-UPDATE directory_users SET active = false, deleted_at = now(), scim_name = '{}', scim_emails = '[]', version = version + 1, updated_at = now()
+UPDATE directory_users SET active = false, deleted_at = now(), scim_name = '{}', scim_emails = '[]', scim_phone_numbers = '[]', version = version + 1, updated_at = now()
 WHERE directory_id = sqlc.arg(directory_id) AND id = sqlc.arg(id) AND version = sqlc.arg(version)
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails;
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers;
 
 -- name: CreateDirectoryGroup :one
 INSERT INTO directory_groups (id, directory_id, external_id, group_id, display_name)
@@ -124,16 +192,32 @@ SELECT id, directory_id, external_id, group_id, display_name, version, created_a
 FROM directory_groups WHERE directory_id = sqlc.arg(directory_id) AND id = sqlc.arg(id) AND deleted_at IS NULL FOR UPDATE;
 
 -- name: ListDirectoryGroups :many
-SELECT id, directory_id, external_id, group_id, display_name, version, created_at, updated_at, deleted_at
-FROM directory_groups WHERE directory_id = sqlc.arg(directory_id) AND deleted_at IS NULL
-  AND (sqlc.arg(filter_display_name)::text = '' OR lower(display_name) = lower(sqlc.arg(filter_display_name)))
-  AND (sqlc.arg(filter_external_id)::text = '' OR external_id = sqlc.arg(filter_external_id))
-ORDER BY id LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
+SELECT dg.id, dg.directory_id, dg.external_id, dg.group_id, dg.display_name, dg.version, dg.created_at, dg.updated_at, dg.deleted_at
+FROM directory_groups dg WHERE dg.directory_id = sqlc.arg(directory_id) AND dg.deleted_at IS NULL
+  AND (sqlc.arg(filter_id)::text = '' OR dg.id COLLATE "C" = sqlc.arg(filter_id))
+  AND (sqlc.arg(filter_display_name)::text = '' OR translate(dg.display_name, sqlc.arg(filter_display_name_fold_from)::text, sqlc.arg(filter_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_display_name)::text)
+  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(dg.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND (sqlc.arg(filter_external_id)::text = '' OR dg.external_id = sqlc.arg(filter_external_id))
+  AND (sqlc.arg(filter_member_user_id)::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_users du ON du.member_id = dgm.member_id
+      AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
+    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = sqlc.arg(filter_member_user_id)
+  ))
+ORDER BY dg.id LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
 -- name: CountDirectoryGroups :one
-SELECT count(*)::bigint FROM directory_groups WHERE directory_id = sqlc.arg(directory_id) AND deleted_at IS NULL
-  AND (sqlc.arg(filter_display_name)::text = '' OR lower(display_name) = lower(sqlc.arg(filter_display_name)))
-  AND (sqlc.arg(filter_external_id)::text = '' OR external_id = sqlc.arg(filter_external_id));
+SELECT count(*)::bigint FROM directory_groups dg WHERE dg.directory_id = sqlc.arg(directory_id) AND dg.deleted_at IS NULL
+  AND (sqlc.arg(filter_id)::text = '' OR dg.id COLLATE "C" = sqlc.arg(filter_id))
+  AND (sqlc.arg(filter_display_name)::text = '' OR translate(dg.display_name, sqlc.arg(filter_display_name_fold_from)::text, sqlc.arg(filter_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_display_name)::text)
+  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(dg.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND (sqlc.arg(filter_external_id)::text = '' OR dg.external_id = sqlc.arg(filter_external_id))
+  AND (sqlc.arg(filter_member_user_id)::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_users du ON du.member_id = dgm.member_id
+      AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
+    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = sqlc.arg(filter_member_user_id)
+  ));
 
 -- name: UpdateDirectoryGroup :one
 UPDATE directory_groups SET display_name = sqlc.arg(display_name), version = version + 1, updated_at = now()

@@ -134,6 +134,13 @@ func scimSchemas(base string) []map[string]any {
 		attribute("value", "string", false, false), attribute("type", "string", false, false),
 		attribute("display", "string", false, false), attribute("primary", "boolean", false, false),
 	}
+	phones := attribute("phoneNumbers", "complex", false, true)
+	phoneType := attribute("type", "string", false, false)
+	phoneType["canonicalValues"] = []string{"work", "home", "mobile", "fax", "pager", "other"}
+	phones["subAttributes"] = []map[string]any{
+		attribute("value", "string", false, false), phoneType,
+		attribute("display", "string", false, false), attribute("primary", "boolean", false, false),
+	}
 	groups := attribute("groups", "complex", false, true)
 	groupValue := attribute("value", "string", false, false)
 	groupValue["caseExact"] = true
@@ -148,10 +155,16 @@ func scimSchemas(base string) []map[string]any {
 	members := attribute("members", "complex", false, true)
 	memberValue := attribute("value", "string", true, false)
 	memberValue["caseExact"] = true
-	memberValue["mutability"] = "immutable"
-	members["subAttributes"] = []map[string]any{memberValue}
+	memberReference := attribute("$ref", "reference", false, false)
+	memberReference["referenceTypes"] = []string{"User"}
+	memberType := attribute("type", "string", false, false)
+	memberType["canonicalValues"] = []string{"User"}
+	for _, field := range []map[string]any{memberValue, memberReference, memberType} {
+		field["mutability"] = "immutable"
+	}
+	members["subAttributes"] = []map[string]any{memberValue, memberReference, memberType}
 	return []map[string]any{
-		schema(scimUser, "User", "Directory-provisioned user.", userName, name, emails, groups,
+		schema(scimUser, "User", "Directory-provisioned user.", userName, name, emails, phones, groups,
 			attribute("displayName", "string", false, false), attribute("active", "boolean", false, false)),
 		schema(scimGroup, "Group", "Directory-managed group with User members.",
 			attribute("displayName", "string", true, false), members),

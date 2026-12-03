@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -124,4 +125,126 @@ func TestSCIMDiscoveryDeclaresEmailProfileAttributes(t *testing.T) {
 		}
 	}
 	t.Fatal("schema omitted email profile attributes")
+}
+
+func TestSCIMEmailPatchAddsSingleObjectAtomically(t *testing.T) {
+	f := newSCIMFixture(t)
+	type resource struct {
+		ID          string
+		DisplayName string
+		Emails      []enterprise.SCIMEmail
+		Meta        struct{ Version, LastModified string }
+	}
+	decode := func(raw []byte) resource {
+		t.Helper()
+		var user resource
+		if err := json.Unmarshal(raw, &user); err != nil || user.ID == "" || user.Meta.Version == "" {
+			t.Fatal("invalid SCIM user response")
+		}
+		return user
+	}
+	created := decode(f.request(t, http.MethodPost, "Users", `{
+		"externalId":"single-email", "userName":"single-email@scim.test", "displayName":"Original",
+		"emails":[{"value":"work@scim.test","type":"work","primary":true}]
+	}`, "", http.StatusCreated).Body.Bytes())
+	path := "Users/" + created.ID
+	addition := map[string]any{"op": "add", "path": "Emails", "value": map[string]any{
+		"value": "Home@Scim.Test", "type": "Home", "primary": true,
+	}}
+	updated := decode(f.request(t, http.MethodPatch, path, scimPatch(addition), created.Meta.Version, http.StatusOK).Body.Bytes())
+	want := []enterprise.SCIMEmail{{Value: "work@scim.test", Type: "work"}, {Value: "home@scim.test", Type: "home", Primary: true}}
+	if updated.Meta.Version == created.Meta.Version || !slices.Equal(updated.Emails, want) {
+		t.Fatal("single-object addition did not update the addresses and primary value")
+	}
+	repeated := decode(f.request(t, http.MethodPatch, path, scimPatch(addition), updated.Meta.Version, http.StatusOK).Body.Bytes())
+	if repeated.Meta != updated.Meta || !slices.Equal(repeated.Emails, want) {
+		t.Fatal("repeating the same addition changed the resource")
+	}
+	f.request(t, http.MethodPatch, path, scimPatch(addition), created.Meta.Version, http.StatusPreconditionFailed)
+	for _, bad := range []any{nil, "address", map[string]any{"value": "other@scim.test", "unexpected": true}} {
+		f.request(t, http.MethodPatch, path, scimPatch(
+			map[string]any{"op": "replace", "path": "displayName", "value": "Changed"},
+			map[string]any{"op": "add", "path": "emails", "value": bad},
+		), updated.Meta.Version, http.StatusBadRequest)
+	}
+	f.request(t, http.MethodPatch, path, scimPatch(map[string]any{
+		"op": "replace", "path": "emails", "value": map[string]any{"value": "other@scim.test"},
+	}), updated.Meta.Version, http.StatusBadRequest)
+	f.request(t, http.MethodPatch, path, scimPatch(map[string]any{
+		"op": "add", "value": map[string]any{"emails": map[string]any{"value": "other@scim.test"}},
+	}), updated.Meta.Version, http.StatusBadRequest)
+	current := decode(f.request(t, http.MethodGet, path, "", "", http.StatusOK).Body.Bytes())
+	if current.Meta != updated.Meta || current.DisplayName != "Original" || !slices.Equal(current.Emails, want) {
+		t.Fatal("a rejected compound PATCH changed the resource")
+	}
+}
+
+func TestSCIMEmailPatchReplacesFilteredObject(t *testing.T) {
+	f := newSCIMFixture(t)
+	type resource struct {
+		ID          string
+		DisplayName string
+		Emails      []enterprise.SCIMEmail
+		Meta        struct{ Version, LastModified string }
+	}
+	decode := func(data []byte) resource {
+		t.Helper()
+		var user resource
+		if err := json.Unmarshal(data, &user); err != nil || user.ID == "" || user.Meta.Version == "" {
+			t.Fatal("invalid directory user")
+		}
+		return user
+	}
+	created := decode(f.request(t, http.MethodPost, "Users", `{"externalId":"filtered-email","userName":"filtered@scim.test","displayName":"Worker",
+		"emails":[{"value":"work@scim.test","type":"work","display":"Office"},{"value":"home@scim.test","type":"home","primary":true}]}`,
+		"", http.StatusCreated).Body.Bytes())
+	path := "Users/" + created.ID
+	replace := map[string]any{"op": "replace", "path": `Emails[type eq "WORK"]`, "value": map[string]any{"display": "New office", "primary": true}}
+	updated := decode(f.request(t, http.MethodPatch, path, scimPatch(replace), created.Meta.Version, http.StatusOK).Body.Bytes())
+	want := []enterprise.SCIMEmail{{Value: "work@scim.test", Type: "work", Display: "New office", Primary: true}, {Value: "home@scim.test", Type: "home"}}
+	if updated.Meta.Version == created.Meta.Version || !slices.Equal(updated.Emails, want) {
+		t.Fatal("filtered replacement did not preserve omitted fields and switch the primary")
+	}
+	repeated := decode(f.request(t, http.MethodPatch, path, scimPatch(replace), updated.Meta.Version, http.StatusOK).Body.Bytes())
+	if repeated.Meta != updated.Meta || !slices.Equal(repeated.Emails, want) {
+		t.Fatal("repeating an unchanged replacement modified the resource")
+	}
+	f.request(t, http.MethodPatch, path, scimPatch(replace), created.Meta.Version, http.StatusPreconditionFailed)
+	missing := f.request(t, http.MethodPatch, path, scimPatch(map[string]any{"op": "replace", "path": `emails[type eq "missing"]`, "value": map[string]any{"display": "Missing"}}), updated.Meta.Version, http.StatusBadRequest)
+	var problem struct{ SCIMType string }
+	if err := json.Unmarshal(missing.Body.Bytes(), &problem); err != nil || problem.SCIMType != "noTarget" {
+		t.Fatal("missing filtered email did not return noTarget")
+	}
+	for _, bad := range []any{nil, map[string]any{}, map[string]any{"value": "invalid"}, map[string]any{"unknown": "x"}, map[string]any{"primary": "true"}} {
+		f.request(t, http.MethodPatch, path, scimPatch(
+			map[string]any{"op": "replace", "path": "displayName", "value": "Should roll back"},
+			map[string]any{"op": "replace", "path": `emails[type eq "work"]`, "value": bad},
+		), updated.Meta.Version, http.StatusBadRequest)
+	}
+	current := decode(f.request(t, http.MethodGet, path, "", "", http.StatusOK).Body.Bytes())
+	if current.Meta != updated.Meta || current.DisplayName != "Worker" || !slices.Equal(current.Emails, want) {
+		t.Fatal("rejected filtered replacement changed the user")
+	}
+}
+
+func TestSCIMEmailFilteredObjectReplacementHandlesMultipleMatches(t *testing.T) {
+	f := newSCIMFixture(t)
+	created := scimResource(t, f.request(t, http.MethodPost, "Users", `{"externalId":"multi-email","userName":"multi@scim.test",
+		"emails":[{"value":"a@scim.test","type":"work"},{"value":"b@scim.test","type":"work"}]}`, "", http.StatusCreated))
+	path := "Users/" + created.ID
+	updated := f.request(t, http.MethodPatch, path, scimPatch(map[string]any{
+		"op": "replace", "path": `emails[type eq "work"]`, "value": map[string]any{"display": "Office"},
+	}), created.Meta.Version, http.StatusOK)
+	version := updated.Header().Get("ETag")
+	var user struct{ Emails []enterprise.SCIMEmail }
+	if err := json.Unmarshal(updated.Body.Bytes(), &user); err != nil || len(user.Emails) != 2 || user.Emails[0].Display != "Office" || user.Emails[1].Display != "Office" {
+		t.Fatal("replacement did not apply to every matching address")
+	}
+	f.request(t, http.MethodPatch, path, scimPatch(map[string]any{
+		"op": "replace", "path": `emails[type eq "work"]`, "value": map[string]any{"primary": true},
+	}), version, http.StatusBadRequest)
+	current := f.request(t, http.MethodGet, path, "", "", http.StatusOK)
+	if current.Header().Get("ETag") != version || !bytes.Equal(current.Body.Bytes(), updated.Body.Bytes()) {
+		t.Fatal("ambiguous primary replacement changed the user")
+	}
 }

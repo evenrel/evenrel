@@ -2190,3 +2190,6 @@ ALTER TABLE sso_states
         OR (link_session_id IS NOT NULL AND link_member_id IS NOT NULL
             AND link_connection_updated_at IS NOT NULL AND NOT browser_bound)
     );
+
+ALTER TABLE directory_users ADD COLUMN scim_phone_numbers jsonb NOT NULL DEFAULT '[]'
+    CHECK (jsonb_typeof(scim_phone_numbers) = 'array' AND jsonb_array_length(scim_phone_numbers) <= 16);

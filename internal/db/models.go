@@ -277,20 +277,21 @@ type DirectoryGroupMember struct {
 }
 
 type DirectoryUser struct {
-	ID          string             `json:"id"`
-	DirectoryID string             `json:"directory_id"`
-	ExternalID  string             `json:"external_id"`
-	UserID      string             `json:"user_id"`
-	MemberID    string             `json:"member_id"`
-	UserName    string             `json:"user_name"`
-	DisplayName string             `json:"display_name"`
-	Active      bool               `json:"active"`
-	Version     int64              `json:"version"`
-	CreatedAt   pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
-	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
-	ScimName    []byte             `json:"scim_name"`
-	ScimEmails  []byte             `json:"scim_emails"`
+	ID               string             `json:"id"`
+	DirectoryID      string             `json:"directory_id"`
+	ExternalID       string             `json:"external_id"`
+	UserID           string             `json:"user_id"`
+	MemberID         string             `json:"member_id"`
+	UserName         string             `json:"user_name"`
+	DisplayName      string             `json:"display_name"`
+	Active           bool               `json:"active"`
+	Version          int64              `json:"version"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	DeletedAt        pgtype.Timestamptz `json:"deleted_at"`
+	ScimName         []byte             `json:"scim_name"`
+	ScimEmails       []byte             `json:"scim_emails"`
+	ScimPhoneNumbers []byte             `json:"scim_phone_numbers"`
 }
 
 type EmailVerificationToken struct {

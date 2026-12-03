@@ -57,8 +57,9 @@ func (p scimProjection) apply(resource map[string]any) map[string]any {
 		switch name {
 		case "id", "schemas":
 			continue
-		case "name", "emails", "groups", "meta", "members":
-			if p.paths[name] {
+		case "name", "emails", "phoneNumbers", "groups", "meta", "members":
+			parent := strings.ToLower(name)
+			if p.paths[parent] {
 				if p.include {
 					projected[name] = value
 				}
@@ -71,6 +72,10 @@ func (p scimProjection) apply(resource map[string]any) map[string]any {
 				}
 			case []enterprise.SCIMEmail:
 				if items := p.projectEmails(typed); len(items) > 0 {
+					projected[name] = items
+				}
+			case []enterprise.SCIMPhoneNumber:
+				if items := p.projectPhoneNumbers(typed); len(items) > 0 {
 					projected[name] = items
 				}
 			case map[string]any:
@@ -127,8 +132,34 @@ func (p scimProjection) projectEmails(emails []enterprise.SCIMEmail) []map[strin
 	return items
 }
 
+func (p scimProjection) projectPhoneNumbers(numbers []enterprise.SCIMPhoneNumber) []map[string]any {
+	items := make([]map[string]any, 0, len(numbers))
+	for _, number := range numbers {
+		item := map[string]any{"value": number.Value}
+		if number.Type != "" {
+			item["type"] = number.Type
+		}
+		if number.Display != "" {
+			item["display"] = number.Display
+		}
+		if number.Primary {
+			item["primary"] = true
+		}
+		if fields := projectSCIMFields(p, "phonenumbers", item); len(fields) > 0 {
+			items = append(items, fields)
+		}
+	}
+	return items
+}
+
 func (p scimProjection) write(w http.ResponseWriter, status int, user enterprise.SCIMUser, directoryID string) {
 	resource := scimUserResource(user, directoryID)
+	writeSCIMResourceHeaders(w, resource)
+	writeSCIMJSON(w, status, p.apply(resource))
+}
+
+func (p scimProjection) writeGroup(w http.ResponseWriter, status int, group enterprise.SCIMGroup, directoryID string, includeMembers bool) {
+	resource := scimGroupResource(group, directoryID, includeMembers)
 	writeSCIMResourceHeaders(w, resource)
 	writeSCIMJSON(w, status, p.apply(resource))
 }

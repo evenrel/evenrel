@@ -74,45 +74,165 @@ func (q *Queries) AdvanceSCIMUserGroupVersions(ctx context.Context, arg AdvanceS
 }
 
 const countDirectoryGroups = `-- name: CountDirectoryGroups :one
-SELECT count(*)::bigint FROM directory_groups WHERE directory_id = $1 AND deleted_at IS NULL
-  AND ($2::text = '' OR lower(display_name) = lower($2))
-  AND ($3::text = '' OR external_id = $3)
+SELECT count(*)::bigint FROM directory_groups dg WHERE dg.directory_id = $1 AND dg.deleted_at IS NULL
+  AND ($2::text = '' OR dg.id COLLATE "C" = $2)
+  AND ($3::text = '' OR translate(dg.display_name, $4::text, $5::text) COLLATE "C" = $3::text)
+  AND ($6::text = '' OR strpos(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $6::text) > 0)
+  AND ($9::text = '' OR dg.external_id = $9)
+  AND ($10::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_users du ON du.member_id = dgm.member_id
+      AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
+    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $10
+  ))
 `
 
 type CountDirectoryGroupsParams struct {
-	DirectoryID       string `json:"directory_id"`
-	FilterDisplayName string `json:"filter_display_name"`
-	FilterExternalID  string `json:"filter_external_id"`
+	DirectoryID                       string `json:"directory_id"`
+	FilterID                          string `json:"filter_id"`
+	FilterDisplayName                 string `json:"filter_display_name"`
+	FilterDisplayNameFoldFrom         string `json:"filter_display_name_fold_from"`
+	FilterDisplayNameFoldTo           string `json:"filter_display_name_fold_to"`
+	FilterDisplayNameContains         string `json:"filter_display_name_contains"`
+	FilterDisplayNameContainsFoldFrom string `json:"filter_display_name_contains_fold_from"`
+	FilterDisplayNameContainsFoldTo   string `json:"filter_display_name_contains_fold_to"`
+	FilterExternalID                  string `json:"filter_external_id"`
+	FilterMemberUserID                string `json:"filter_member_user_id"`
 }
 
 func (q *Queries) CountDirectoryGroups(ctx context.Context, arg CountDirectoryGroupsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countDirectoryGroups, arg.DirectoryID, arg.FilterDisplayName, arg.FilterExternalID)
+	row := q.db.QueryRow(ctx, countDirectoryGroups,
+		arg.DirectoryID,
+		arg.FilterID,
+		arg.FilterDisplayName,
+		arg.FilterDisplayNameFoldFrom,
+		arg.FilterDisplayNameFoldTo,
+		arg.FilterDisplayNameContains,
+		arg.FilterDisplayNameContainsFoldFrom,
+		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterExternalID,
+		arg.FilterMemberUserID,
+	)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
 const countDirectoryUsers = `-- name: CountDirectoryUsers :one
-SELECT count(*)::bigint FROM directory_users
-WHERE directory_id = $1 AND deleted_at IS NULL
-  AND ($2::text = '' OR user_name = $2)
-  AND ($3::text = '' OR external_id = $3)
-  AND ($4::boolean IS NULL OR active = $4)
+SELECT count(*)::bigint FROM directory_users du
+WHERE du.directory_id = $1 AND du.deleted_at IS NULL
+  AND ($2::text = '' OR du.id COLLATE "C" = $2)
+  AND ($3::text = '' OR du.user_name = $3)
+  AND ($4::text = '' OR translate(du.display_name, $5::text, $6::text) COLLATE "C" = $4::text)
+  AND ($7::text = '' OR strpos(translate(du.display_name, $8::text, $9::text) COLLATE "C", $7::text) > 0)
+  AND ($10::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', $10::text)))
+  AND ($11::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE translate(email->>'type', $12::text, $13::text) COLLATE "C" = $11::text
+  ))
+  AND (($14::text = '' AND $15::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE ($14::text = '' OR translate(email->>'type', $16::text, $17::text) COLLATE "C" = $14::text)
+      AND ($15::text = '' OR email->>'value' = $15::text)
+  ))
+  AND ($18::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'value', $19::text, $20::text) COLLATE "C" = $18::text
+  ))
+  AND ($21::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'type', $22::text, $23::text) COLLATE "C" = $21::text
+  ))
+  AND (($24::text = '' AND $25::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE ($24::text = '' OR translate(phone->>'type', $26::text, $27::text) COLLATE "C" = $24::text)
+      AND ($25::text = '' OR translate(phone->>'value', $28::text, $29::text) COLLATE "C" = $25::text)
+  ))
+  AND (NOT $30::boolean OR jsonb_array_length(du.scim_emails) > 0)
+  AND (NOT $31::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND ($32::text = '' OR du.external_id = $32)
+  AND ($33::boolean IS NULL OR du.active = $33)
+  AND ($34::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_groups dg ON dg.id = dgm.directory_group_id
+      AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
+    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $34
+  ))
 `
 
 type CountDirectoryUsersParams struct {
-	DirectoryID      string      `json:"directory_id"`
-	FilterUserName   string      `json:"filter_user_name"`
-	FilterExternalID string      `json:"filter_external_id"`
-	FilterActive     pgtype.Bool `json:"filter_active"`
+	DirectoryID                       string      `json:"directory_id"`
+	FilterID                          string      `json:"filter_id"`
+	FilterUserName                    string      `json:"filter_user_name"`
+	FilterUserDisplayName             string      `json:"filter_user_display_name"`
+	FilterUserDisplayNameFoldFrom     string      `json:"filter_user_display_name_fold_from"`
+	FilterUserDisplayNameFoldTo       string      `json:"filter_user_display_name_fold_to"`
+	FilterDisplayNameContains         string      `json:"filter_display_name_contains"`
+	FilterDisplayNameContainsFoldFrom string      `json:"filter_display_name_contains_fold_from"`
+	FilterDisplayNameContainsFoldTo   string      `json:"filter_display_name_contains_fold_to"`
+	FilterEmail                       string      `json:"filter_email"`
+	FilterEmailType                   string      `json:"filter_email_type"`
+	FilterEmailTypeFoldFrom           string      `json:"filter_email_type_fold_from"`
+	FilterEmailTypeFoldTo             string      `json:"filter_email_type_fold_to"`
+	FilterEmailPathType               string      `json:"filter_email_path_type"`
+	FilterEmailPathValue              string      `json:"filter_email_path_value"`
+	FilterEmailPathTypeFoldFrom       string      `json:"filter_email_path_type_fold_from"`
+	FilterEmailPathTypeFoldTo         string      `json:"filter_email_path_type_fold_to"`
+	FilterPhone                       string      `json:"filter_phone"`
+	FilterPhoneFoldFrom               string      `json:"filter_phone_fold_from"`
+	FilterPhoneFoldTo                 string      `json:"filter_phone_fold_to"`
+	FilterPhoneType                   string      `json:"filter_phone_type"`
+	FilterPhoneTypeFoldFrom           string      `json:"filter_phone_type_fold_from"`
+	FilterPhoneTypeFoldTo             string      `json:"filter_phone_type_fold_to"`
+	FilterPhonePathType               string      `json:"filter_phone_path_type"`
+	FilterPhonePathValue              string      `json:"filter_phone_path_value"`
+	FilterPhonePathTypeFoldFrom       string      `json:"filter_phone_path_type_fold_from"`
+	FilterPhonePathTypeFoldTo         string      `json:"filter_phone_path_type_fold_to"`
+	FilterPhonePathValueFoldFrom      string      `json:"filter_phone_path_value_fold_from"`
+	FilterPhonePathValueFoldTo        string      `json:"filter_phone_path_value_fold_to"`
+	FilterEmailPresent                bool        `json:"filter_email_present"`
+	FilterPhonePresent                bool        `json:"filter_phone_present"`
+	FilterExternalID                  string      `json:"filter_external_id"`
+	FilterActive                      pgtype.Bool `json:"filter_active"`
+	FilterGroupResourceID             string      `json:"filter_group_resource_id"`
 }
 
 func (q *Queries) CountDirectoryUsers(ctx context.Context, arg CountDirectoryUsersParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countDirectoryUsers,
 		arg.DirectoryID,
+		arg.FilterID,
 		arg.FilterUserName,
+		arg.FilterUserDisplayName,
+		arg.FilterUserDisplayNameFoldFrom,
+		arg.FilterUserDisplayNameFoldTo,
+		arg.FilterDisplayNameContains,
+		arg.FilterDisplayNameContainsFoldFrom,
+		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterEmail,
+		arg.FilterEmailType,
+		arg.FilterEmailTypeFoldFrom,
+		arg.FilterEmailTypeFoldTo,
+		arg.FilterEmailPathType,
+		arg.FilterEmailPathValue,
+		arg.FilterEmailPathTypeFoldFrom,
+		arg.FilterEmailPathTypeFoldTo,
+		arg.FilterPhone,
+		arg.FilterPhoneFoldFrom,
+		arg.FilterPhoneFoldTo,
+		arg.FilterPhoneType,
+		arg.FilterPhoneTypeFoldFrom,
+		arg.FilterPhoneTypeFoldTo,
+		arg.FilterPhonePathType,
+		arg.FilterPhonePathValue,
+		arg.FilterPhonePathTypeFoldFrom,
+		arg.FilterPhonePathTypeFoldTo,
+		arg.FilterPhonePathValueFoldFrom,
+		arg.FilterPhonePathValueFoldTo,
+		arg.FilterEmailPresent,
+		arg.FilterPhonePresent,
 		arg.FilterExternalID,
 		arg.FilterActive,
+		arg.FilterGroupResourceID,
 	)
 	var column_1 int64
 	err := row.Scan(&column_1)
@@ -272,22 +392,23 @@ func (q *Queries) CreateDirectoryProvisionedUser(ctx context.Context, arg Create
 }
 
 const createDirectoryUser = `-- name: CreateDirectoryUser :one
-INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails, scim_phone_numbers)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 `
 
 type CreateDirectoryUserParams struct {
-	ID          string `json:"id"`
-	DirectoryID string `json:"directory_id"`
-	ExternalID  string `json:"external_id"`
-	UserID      string `json:"user_id"`
-	MemberID    string `json:"member_id"`
-	UserName    string `json:"user_name"`
-	DisplayName string `json:"display_name"`
-	Active      bool   `json:"active"`
-	ScimName    []byte `json:"scim_name"`
-	ScimEmails  []byte `json:"scim_emails"`
+	ID               string `json:"id"`
+	DirectoryID      string `json:"directory_id"`
+	ExternalID       string `json:"external_id"`
+	UserID           string `json:"user_id"`
+	MemberID         string `json:"member_id"`
+	UserName         string `json:"user_name"`
+	DisplayName      string `json:"display_name"`
+	Active           bool   `json:"active"`
+	ScimName         []byte `json:"scim_name"`
+	ScimEmails       []byte `json:"scim_emails"`
+	ScimPhoneNumbers []byte `json:"scim_phone_numbers"`
 }
 
 func (q *Queries) CreateDirectoryUser(ctx context.Context, arg CreateDirectoryUserParams) (DirectoryUser, error) {
@@ -302,6 +423,7 @@ func (q *Queries) CreateDirectoryUser(ctx context.Context, arg CreateDirectoryUs
 		arg.Active,
 		arg.ScimName,
 		arg.ScimEmails,
+		arg.ScimPhoneNumbers,
 	)
 	var i DirectoryUser
 	err := row.Scan(
@@ -319,6 +441,7 @@ func (q *Queries) CreateDirectoryUser(ctx context.Context, arg CreateDirectoryUs
 		&i.DeletedAt,
 		&i.ScimName,
 		&i.ScimEmails,
+		&i.ScimPhoneNumbers,
 	)
 	return i, err
 }
@@ -569,7 +692,7 @@ func (q *Queries) GetDirectoryLoginIdentity(ctx context.Context, arg GetDirector
 }
 
 const getDirectoryUserByExternalID = `-- name: GetDirectoryUserByExternalID :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 FROM directory_users WHERE directory_id = $1 AND external_id = $2
 `
 
@@ -596,12 +719,13 @@ func (q *Queries) GetDirectoryUserByExternalID(ctx context.Context, arg GetDirec
 		&i.DeletedAt,
 		&i.ScimName,
 		&i.ScimEmails,
+		&i.ScimPhoneNumbers,
 	)
 	return i, err
 }
 
 const getDirectoryUserByID = `-- name: GetDirectoryUserByID :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 FROM directory_users WHERE directory_id = $1 AND id = $2 AND deleted_at IS NULL
 `
 
@@ -628,6 +752,7 @@ func (q *Queries) GetDirectoryUserByID(ctx context.Context, arg GetDirectoryUser
 		&i.DeletedAt,
 		&i.ScimName,
 		&i.ScimEmails,
+		&i.ScimPhoneNumbers,
 	)
 	return i, err
 }
@@ -858,26 +983,48 @@ func (q *Queries) ListDirectoryGroupUserIDs(ctx context.Context, arg ListDirecto
 }
 
 const listDirectoryGroups = `-- name: ListDirectoryGroups :many
-SELECT id, directory_id, external_id, group_id, display_name, version, created_at, updated_at, deleted_at
-FROM directory_groups WHERE directory_id = $1 AND deleted_at IS NULL
-  AND ($2::text = '' OR lower(display_name) = lower($2))
-  AND ($3::text = '' OR external_id = $3)
-ORDER BY id LIMIT $5 OFFSET $4
+SELECT dg.id, dg.directory_id, dg.external_id, dg.group_id, dg.display_name, dg.version, dg.created_at, dg.updated_at, dg.deleted_at
+FROM directory_groups dg WHERE dg.directory_id = $1 AND dg.deleted_at IS NULL
+  AND ($2::text = '' OR dg.id COLLATE "C" = $2)
+  AND ($3::text = '' OR translate(dg.display_name, $4::text, $5::text) COLLATE "C" = $3::text)
+  AND ($6::text = '' OR strpos(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $6::text) > 0)
+  AND ($9::text = '' OR dg.external_id = $9)
+  AND ($10::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_users du ON du.member_id = dgm.member_id
+      AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
+    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $10
+  ))
+ORDER BY dg.id LIMIT $12 OFFSET $11
 `
 
 type ListDirectoryGroupsParams struct {
-	DirectoryID       string `json:"directory_id"`
-	FilterDisplayName string `json:"filter_display_name"`
-	FilterExternalID  string `json:"filter_external_id"`
-	OffsetCount       int32  `json:"offset_count"`
-	LimitCount        int32  `json:"limit_count"`
+	DirectoryID                       string `json:"directory_id"`
+	FilterID                          string `json:"filter_id"`
+	FilterDisplayName                 string `json:"filter_display_name"`
+	FilterDisplayNameFoldFrom         string `json:"filter_display_name_fold_from"`
+	FilterDisplayNameFoldTo           string `json:"filter_display_name_fold_to"`
+	FilterDisplayNameContains         string `json:"filter_display_name_contains"`
+	FilterDisplayNameContainsFoldFrom string `json:"filter_display_name_contains_fold_from"`
+	FilterDisplayNameContainsFoldTo   string `json:"filter_display_name_contains_fold_to"`
+	FilterExternalID                  string `json:"filter_external_id"`
+	FilterMemberUserID                string `json:"filter_member_user_id"`
+	OffsetCount                       int32  `json:"offset_count"`
+	LimitCount                        int32  `json:"limit_count"`
 }
 
 func (q *Queries) ListDirectoryGroups(ctx context.Context, arg ListDirectoryGroupsParams) ([]DirectoryGroup, error) {
 	rows, err := q.db.Query(ctx, listDirectoryGroups,
 		arg.DirectoryID,
+		arg.FilterID,
 		arg.FilterDisplayName,
+		arg.FilterDisplayNameFoldFrom,
+		arg.FilterDisplayNameFoldTo,
+		arg.FilterDisplayNameContains,
+		arg.FilterDisplayNameContainsFoldFrom,
+		arg.FilterDisplayNameContainsFoldTo,
 		arg.FilterExternalID,
+		arg.FilterMemberUserID,
 		arg.OffsetCount,
 		arg.LimitCount,
 	)
@@ -910,31 +1057,125 @@ func (q *Queries) ListDirectoryGroups(ctx context.Context, arg ListDirectoryGrou
 }
 
 const listDirectoryUsers = `-- name: ListDirectoryUsers :many
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
-FROM directory_users
-WHERE directory_id = $1 AND deleted_at IS NULL
-  AND ($2::text = '' OR user_name = $2)
-  AND ($3::text = '' OR external_id = $3)
-  AND ($4::boolean IS NULL OR active = $4)
-ORDER BY id
-LIMIT $6 OFFSET $5
+SELECT du.id, du.directory_id, du.external_id, du.user_id, du.member_id, du.user_name, du.display_name, du.active, du.version, du.created_at, du.updated_at, du.deleted_at, du.scim_name, du.scim_emails, du.scim_phone_numbers
+FROM directory_users du
+WHERE du.directory_id = $1 AND du.deleted_at IS NULL
+  AND ($2::text = '' OR du.id COLLATE "C" = $2)
+  AND ($3::text = '' OR du.user_name = $3)
+  AND ($4::text = '' OR translate(du.display_name, $5::text, $6::text) COLLATE "C" = $4::text)
+  AND ($7::text = '' OR strpos(translate(du.display_name, $8::text, $9::text) COLLATE "C", $7::text) > 0)
+  AND ($10::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', $10::text)))
+  AND ($11::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE translate(email->>'type', $12::text, $13::text) COLLATE "C" = $11::text
+  ))
+  AND (($14::text = '' AND $15::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
+    WHERE ($14::text = '' OR translate(email->>'type', $16::text, $17::text) COLLATE "C" = $14::text)
+      AND ($15::text = '' OR email->>'value' = $15::text)
+  ))
+  AND ($18::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'value', $19::text, $20::text) COLLATE "C" = $18::text
+  ))
+  AND ($21::text = '' OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE translate(phone->>'type', $22::text, $23::text) COLLATE "C" = $21::text
+  ))
+  AND (($24::text = '' AND $25::text = '') OR EXISTS (
+    SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
+    WHERE ($24::text = '' OR translate(phone->>'type', $26::text, $27::text) COLLATE "C" = $24::text)
+      AND ($25::text = '' OR translate(phone->>'value', $28::text, $29::text) COLLATE "C" = $25::text)
+  ))
+  AND (NOT $30::boolean OR jsonb_array_length(du.scim_emails) > 0)
+  AND (NOT $31::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND ($32::text = '' OR du.external_id = $32)
+  AND ($33::boolean IS NULL OR du.active = $33)
+  AND ($34::text = '' OR EXISTS (
+    SELECT 1 FROM directory_group_members dgm
+    JOIN directory_groups dg ON dg.id = dgm.directory_group_id
+      AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
+    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $34
+  ))
+ORDER BY du.id
+LIMIT $36 OFFSET $35
 `
 
 type ListDirectoryUsersParams struct {
-	DirectoryID      string      `json:"directory_id"`
-	FilterUserName   string      `json:"filter_user_name"`
-	FilterExternalID string      `json:"filter_external_id"`
-	FilterActive     pgtype.Bool `json:"filter_active"`
-	OffsetCount      int32       `json:"offset_count"`
-	LimitCount       int32       `json:"limit_count"`
+	DirectoryID                       string      `json:"directory_id"`
+	FilterID                          string      `json:"filter_id"`
+	FilterUserName                    string      `json:"filter_user_name"`
+	FilterUserDisplayName             string      `json:"filter_user_display_name"`
+	FilterUserDisplayNameFoldFrom     string      `json:"filter_user_display_name_fold_from"`
+	FilterUserDisplayNameFoldTo       string      `json:"filter_user_display_name_fold_to"`
+	FilterDisplayNameContains         string      `json:"filter_display_name_contains"`
+	FilterDisplayNameContainsFoldFrom string      `json:"filter_display_name_contains_fold_from"`
+	FilterDisplayNameContainsFoldTo   string      `json:"filter_display_name_contains_fold_to"`
+	FilterEmail                       string      `json:"filter_email"`
+	FilterEmailType                   string      `json:"filter_email_type"`
+	FilterEmailTypeFoldFrom           string      `json:"filter_email_type_fold_from"`
+	FilterEmailTypeFoldTo             string      `json:"filter_email_type_fold_to"`
+	FilterEmailPathType               string      `json:"filter_email_path_type"`
+	FilterEmailPathValue              string      `json:"filter_email_path_value"`
+	FilterEmailPathTypeFoldFrom       string      `json:"filter_email_path_type_fold_from"`
+	FilterEmailPathTypeFoldTo         string      `json:"filter_email_path_type_fold_to"`
+	FilterPhone                       string      `json:"filter_phone"`
+	FilterPhoneFoldFrom               string      `json:"filter_phone_fold_from"`
+	FilterPhoneFoldTo                 string      `json:"filter_phone_fold_to"`
+	FilterPhoneType                   string      `json:"filter_phone_type"`
+	FilterPhoneTypeFoldFrom           string      `json:"filter_phone_type_fold_from"`
+	FilterPhoneTypeFoldTo             string      `json:"filter_phone_type_fold_to"`
+	FilterPhonePathType               string      `json:"filter_phone_path_type"`
+	FilterPhonePathValue              string      `json:"filter_phone_path_value"`
+	FilterPhonePathTypeFoldFrom       string      `json:"filter_phone_path_type_fold_from"`
+	FilterPhonePathTypeFoldTo         string      `json:"filter_phone_path_type_fold_to"`
+	FilterPhonePathValueFoldFrom      string      `json:"filter_phone_path_value_fold_from"`
+	FilterPhonePathValueFoldTo        string      `json:"filter_phone_path_value_fold_to"`
+	FilterEmailPresent                bool        `json:"filter_email_present"`
+	FilterPhonePresent                bool        `json:"filter_phone_present"`
+	FilterExternalID                  string      `json:"filter_external_id"`
+	FilterActive                      pgtype.Bool `json:"filter_active"`
+	FilterGroupResourceID             string      `json:"filter_group_resource_id"`
+	OffsetCount                       int32       `json:"offset_count"`
+	LimitCount                        int32       `json:"limit_count"`
 }
 
 func (q *Queries) ListDirectoryUsers(ctx context.Context, arg ListDirectoryUsersParams) ([]DirectoryUser, error) {
 	rows, err := q.db.Query(ctx, listDirectoryUsers,
 		arg.DirectoryID,
+		arg.FilterID,
 		arg.FilterUserName,
+		arg.FilterUserDisplayName,
+		arg.FilterUserDisplayNameFoldFrom,
+		arg.FilterUserDisplayNameFoldTo,
+		arg.FilterDisplayNameContains,
+		arg.FilterDisplayNameContainsFoldFrom,
+		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterEmail,
+		arg.FilterEmailType,
+		arg.FilterEmailTypeFoldFrom,
+		arg.FilterEmailTypeFoldTo,
+		arg.FilterEmailPathType,
+		arg.FilterEmailPathValue,
+		arg.FilterEmailPathTypeFoldFrom,
+		arg.FilterEmailPathTypeFoldTo,
+		arg.FilterPhone,
+		arg.FilterPhoneFoldFrom,
+		arg.FilterPhoneFoldTo,
+		arg.FilterPhoneType,
+		arg.FilterPhoneTypeFoldFrom,
+		arg.FilterPhoneTypeFoldTo,
+		arg.FilterPhonePathType,
+		arg.FilterPhonePathValue,
+		arg.FilterPhonePathTypeFoldFrom,
+		arg.FilterPhonePathTypeFoldTo,
+		arg.FilterPhonePathValueFoldFrom,
+		arg.FilterPhonePathValueFoldTo,
+		arg.FilterEmailPresent,
+		arg.FilterPhonePresent,
 		arg.FilterExternalID,
 		arg.FilterActive,
+		arg.FilterGroupResourceID,
 		arg.OffsetCount,
 		arg.LimitCount,
 	)
@@ -960,6 +1201,7 @@ func (q *Queries) ListDirectoryUsers(ctx context.Context, arg ListDirectoryUsers
 			&i.DeletedAt,
 			&i.ScimName,
 			&i.ScimEmails,
+			&i.ScimPhoneNumbers,
 		); err != nil {
 			return nil, err
 		}
@@ -1138,7 +1380,7 @@ func (q *Queries) LockDirectoryGroup(ctx context.Context, arg LockDirectoryGroup
 }
 
 const lockDirectoryUser = `-- name: LockDirectoryUser :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 FROM directory_users WHERE directory_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE
 `
 
@@ -1165,6 +1407,7 @@ func (q *Queries) LockDirectoryUser(ctx context.Context, arg LockDirectoryUserPa
 		&i.DeletedAt,
 		&i.ScimName,
 		&i.ScimEmails,
+		&i.ScimPhoneNumbers,
 	)
 	return i, err
 }
@@ -1295,9 +1538,9 @@ func (q *Queries) RotateDirectoryToken(ctx context.Context, arg RotateDirectoryT
 }
 
 const tombstoneDirectoryUser = `-- name: TombstoneDirectoryUser :one
-UPDATE directory_users SET active = false, deleted_at = now(), scim_name = '{}', scim_emails = '[]', version = version + 1, updated_at = now()
+UPDATE directory_users SET active = false, deleted_at = now(), scim_name = '{}', scim_emails = '[]', scim_phone_numbers = '[]', version = version + 1, updated_at = now()
 WHERE directory_id = $1 AND id = $2 AND version = $3
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 `
 
 type TombstoneDirectoryUserParams struct {
@@ -1324,6 +1567,7 @@ func (q *Queries) TombstoneDirectoryUser(ctx context.Context, arg TombstoneDirec
 		&i.DeletedAt,
 		&i.ScimName,
 		&i.ScimEmails,
+		&i.ScimPhoneNumbers,
 	)
 	return i, err
 }
@@ -1406,20 +1650,21 @@ func (q *Queries) UpdateDirectoryGroup(ctx context.Context, arg UpdateDirectoryG
 
 const updateDirectoryUser = `-- name: UpdateDirectoryUser :one
 UPDATE directory_users SET user_name = $1, display_name = $2, scim_name = $3,
-    scim_emails = $4, active = $5, version = version + 1, updated_at = now()
-WHERE directory_id = $6 AND id = $7 AND version = $8
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails
+    scim_emails = $4, scim_phone_numbers = $5, active = $6, version = version + 1, updated_at = now()
+WHERE directory_id = $7 AND id = $8 AND version = $9
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
 `
 
 type UpdateDirectoryUserParams struct {
-	UserName    string `json:"user_name"`
-	DisplayName string `json:"display_name"`
-	ScimName    []byte `json:"scim_name"`
-	ScimEmails  []byte `json:"scim_emails"`
-	Active      bool   `json:"active"`
-	DirectoryID string `json:"directory_id"`
-	ID          string `json:"id"`
-	Version     int64  `json:"version"`
+	UserName         string `json:"user_name"`
+	DisplayName      string `json:"display_name"`
+	ScimName         []byte `json:"scim_name"`
+	ScimEmails       []byte `json:"scim_emails"`
+	ScimPhoneNumbers []byte `json:"scim_phone_numbers"`
+	Active           bool   `json:"active"`
+	DirectoryID      string `json:"directory_id"`
+	ID               string `json:"id"`
+	Version          int64  `json:"version"`
 }
 
 func (q *Queries) UpdateDirectoryUser(ctx context.Context, arg UpdateDirectoryUserParams) (DirectoryUser, error) {
@@ -1428,6 +1673,7 @@ func (q *Queries) UpdateDirectoryUser(ctx context.Context, arg UpdateDirectoryUs
 		arg.DisplayName,
 		arg.ScimName,
 		arg.ScimEmails,
+		arg.ScimPhoneNumbers,
 		arg.Active,
 		arg.DirectoryID,
 		arg.ID,
@@ -1449,6 +1695,7 @@ func (q *Queries) UpdateDirectoryUser(ctx context.Context, arg UpdateDirectoryUs
 		&i.DeletedAt,
 		&i.ScimName,
 		&i.ScimEmails,
+		&i.ScimPhoneNumbers,
 	)
 	return i, err
 }
