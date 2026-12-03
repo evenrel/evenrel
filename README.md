@@ -256,6 +256,33 @@ recovery URL and retain a record of the authoritative changes you reconcile.
    independent session retains access. Complete reconciliation of all changes after the backup
    timestamp before opening recovered traffic.
 
+#### Reconcile SCIM directory credentials rotated after the backup
+
+A backup taken before a directory token rotation contains the original credential digest.
+In an isolated restore, that credential can authenticate again. Identify affected directories
+from the source rotation audit and provisioning records. Keep synchronization paused while
+an authorized administrator reconciles each directory on the recovered service.
+
+1. Complete TOTP step-up for `directories.list` with the operation and `space_id` in the
+   request. Read `GET /v1/spaces/{space_id}/directories` and match the directory ID. Use the
+   recovered row's `version` to construct the management validator, for example `W/"1"`.
+2. Complete a fresh step-up for `directories.update` in the recovered administrator session.
+   Its request contains `operation`, `space_id`, `directory_id`, the numeric `version`,
+   `name: ""`, `rotate_token: true`, `sso_connection_id: null` and `sso_identity_claim: null`.
+   Send `PATCH /v1/spaces/{space_id}/directories/{directory_id}` with that `If-Match` and
+   `{"rotate_token":true}`. On HTTP 412, read the current recovered version and reauthorize.
+   Store the one-time token in the provisioning connector's secret store.
+3. Read a known SCIM user using the new credential. In a rehearsal with dedicated credentials,
+   confirm both earlier tokens receive HTTP 401 on the recovered service. Check its Space
+   audit log for a successful `directory.token.rotate` event with the directory and request
+   IDs. Resume provisioning against the recovered service after reconciliation.
+
+Run the local rehearsal with Docker and
+`go test -race ./cmd/plystra-auth -run '^TestSCIMDirectoryCredentialRotationAfterRestore$' -count=1`.
+It takes a PostgreSQL logical backup before rotating the source token, restores into another
+PostgreSQL instance and verifies independent credentials, SCIM data and rotation audits
+through the running Auth services.
+
 ### Integrate application sign-in
 
 1. Register an application with its exact HTTPS callback and `human_oidc_enabled: true`.
@@ -277,4 +304,5 @@ recovery URL and retain a record of the authoritative changes you reconcile.
 
 Install the Go version declared in [go.mod](go.mod), Make and Docker. Run `make check` from
 a clean checkout for generated-file consistency, lint, race-enabled tests, vet and
-vulnerability checks. Integration tests start disposable PostgreSQL containers.
+vulnerability checks. Integration tests start disposable PostgreSQL containers. The race-enabled
+suite allows 25 minutes per package for the real-time TOTP and multi-process tests.
