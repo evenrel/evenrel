@@ -103,6 +103,29 @@ func WriteAccountEvent(ctx context.Context, q *db.Queries, in SecurityEvent) err
 	return appendSecurityEvent(ctx, q, in, "", []MemberSnapshot{}, true)
 }
 
+// WriteAccountSessionEvent keeps account-wide session activity outside Space
+// audit visibility, while retaining the selected human identity when present.
+func WriteAccountSessionEvent(ctx context.Context, q *db.Queries, in SecurityEvent) error {
+	if in.ActorType != "user" || in.UserID == "" || in.ActorID != in.UserID ||
+		(in.Resource.Type != "session" && in.Resource.Type != "user") || in.Resource.ID == "" ||
+		(in.Resource.Type == "user" && in.Resource.ID != in.UserID) ||
+		in.Resource.SpaceID != "" || in.Resource.GroupID != "" {
+		return errors.New("session audit requires an unscoped user and resource")
+	}
+	memberType := ""
+	if in.MemberID != "" {
+		chain, err := q.GetAuditMemberChain(ctx, db.GetAuditMemberChainParams{MemberID: in.MemberID})
+		if err != nil {
+			return err
+		}
+		if len(chain) != 1 || chain[0].MemberType != "human" {
+			return errors.New("session audit requires the selected human member")
+		}
+		memberType = chain[0].MemberType
+	}
+	return appendSecurityEvent(ctx, q, in, memberType, []MemberSnapshot{}, true)
+}
+
 // WriteDirectoryEvent records a credential-authenticated directory operation
 // without pretending the directory is a member. Its persisted Space controls
 // tenant visibility in the same way as other structured security events.

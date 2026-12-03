@@ -597,31 +597,6 @@ func (s *Service) ListUserSessions(ctx context.Context, userID string) ([]Device
 	return out, nil
 }
 
-func (s *Service) RevokeUserSession(ctx context.Context, userID, sessionID string) error {
-	return s.Store.InTx(ctx, func(q *db.Queries) error {
-		row, err := q.GetSession(ctx, db.GetSessionParams{ID: sessionID})
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && row.UserID != userID {
-			return apierr.New("NOT_FOUND", "session was not found")
-		}
-		if err != nil {
-			return err
-		}
-		if err := q.RevokeUserSession(ctx, db.RevokeUserSessionParams{ID: sessionID, UserID: userID}); err != nil {
-			return err
-		}
-		return q.RevokeSessionRefreshTokens(ctx, db.RevokeSessionRefreshTokensParams{SessionID: sessionID})
-	})
-}
-
-func (s *Service) RevokeAllUserSessions(ctx context.Context, userID string) error {
-	return s.Store.InTx(ctx, func(q *db.Queries) error {
-		if err := q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{UserID: userID}); err != nil {
-			return err
-		}
-		return q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: userID})
-	})
-}
-
 // CurrentSigner resolves the ring for this operation. The local signer is used
 // only in deployments explicitly configured for ephemeral development keys.
 func (s *Service) CurrentSigner(ctx context.Context, q *db.Queries) (*security.Signer, error) {

@@ -713,11 +713,7 @@ func (a *API) logout(ctx context.Context, in *LogoutInput) (*LogoutOutput, error
 	if claims.SessionID == "" {
 		return nil, apierr.New("unauthorized", "session claim is required")
 	}
-	if in.Body != nil && in.Body.All {
-		e = a.Sessions.RevokeAllUserSessions(ctx, claims.Subject)
-	} else {
-		e = a.Sessions.Revoke(ctx, claims.SessionID)
-	}
+	e = a.Sessions.LogoutAuthenticated(ctx, strings.Fields(in.Authorization)[1], claims, in.Body != nil && in.Body.All)
 	if e != nil {
 		return nil, e
 	}
@@ -745,7 +741,7 @@ func (a *API) revokeSession(ctx context.Context, in *SessionPathInput) (*Session
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Sessions.RevokeUserSession(ctx, claims.Subject, in.ID); err != nil {
+	if err := a.Sessions.RevokeUserSessionAuthenticated(ctx, strings.Fields(in.Authorization)[1], claims, in.ID); err != nil {
 		return nil, err
 	}
 	out := &SessionOutput{}
