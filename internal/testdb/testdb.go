@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/moby/moby/client"
 	"github.com/plystra/auth/internal/store"
+	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
@@ -95,6 +97,27 @@ func (h *Harness) Clone(ctx context.Context) (Database, error) {
 // CloneEmpty isolates an external application's schema from the Auth schema.
 func (h *Harness) CloneEmpty(ctx context.Context) (Database, error) {
 	return h.clone(ctx, "template0")
+}
+
+// Pause and Resume let integration tests exercise a stalled disposable database.
+func (h *Harness) Pause(ctx context.Context) error {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = docker.Close() }()
+	_, err = docker.ContainerPause(ctx, h.container.GetContainerID(), client.ContainerPauseOptions{})
+	return err
+}
+
+func (h *Harness) Resume(ctx context.Context) error {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = docker.Close() }()
+	_, err = docker.ContainerUnpause(ctx, h.container.GetContainerID(), client.ContainerUnpauseOptions{})
+	return err
 }
 
 func (h *Harness) clone(ctx context.Context, template string) (Database, error) {
