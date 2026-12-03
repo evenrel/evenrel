@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,11 +24,13 @@ import (
 	"github.com/plystra/auth/internal/secret"
 )
 
-// The SaaS uses only public Auth HTTP endpoints and its own empty database.
-// No Auth fixture SQL or domain service constructs its business authorization.
-func runInvoiceSaaSScenario(t *testing.T, scenario mvpDelegationScenario, projectID, otherProjectID, parentID, parentKey, childToken string) func() {
+type invoiceCLI struct {
+	binary, databaseURL string
+}
+
+func buildInvoiceCLI(t *testing.T, databaseURL string) invoiceCLI {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	binary := filepath.Join(t.TempDir(), "invoice-saas.exe")
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -38,19 +41,89 @@ func runInvoiceSaaSScenario(t *testing.T, scenario mvpDelegationScenario, projec
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build Invoice SaaS example: %v\n%s", err, output)
 	}
-	command := func(args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Env = append(os.Environ(), "INVOICE_SAAS_DATABASE_URL="+scenario.BusinessDatabaseURL)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("Invoice SaaS %s: %v\n%s", args[0], err, output)
+	return invoiceCLI{binary: binary, databaseURL: databaseURL}
+}
+
+func (cli invoiceCLI) command(t *testing.T, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), cli.binary, args...)
+	cmd.Env = append(os.Environ(), "INVOICE_SAAS_DATABASE_URL="+cli.databaseURL)
+	return cmd
+}
+
+func (cli invoiceCLI) run(t *testing.T, args ...string) {
+	t.Helper()
+	if err := cli.command(t, args...).Run(); err != nil {
+		t.Fatalf("Invoice SaaS %s: %v", args[0], err)
+	}
+}
+
+func (cli invoiceCLI) serve(t *testing.T, issuer, jwksURL, serverURL, clientID, key string) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal("reserve loopback Invoice SaaS port")
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal("release Invoice SaaS port")
+	}
+	cmd := cli.command(t, "serve")
+	cmd.Env = append(cmd.Env, "INVOICE_SAAS_HTTP_ADDR="+address, "INVOICE_SAAS_AUTH_ISSUER="+issuer,
+		"INVOICE_SAAS_AUTH_JWKS_URL="+jwksURL, "INVOICE_SAAS_AUTH_SERVER_URL="+serverURL,
+		"INVOICE_SAAS_CLIENT_ID="+clientID, "INVOICE_SAAS_API_KEY="+key)
+	if err := cmd.Start(); err != nil {
+		t.Fatal("start Invoice SaaS process", err)
+	}
+	exited := make(chan struct{})
+	var exitErr error
+	go func() { exitErr = cmd.Wait(); close(exited) }()
+	t.Cleanup(func() {
+		if cmd.Cancel != nil {
+			_ = cmd.Cancel()
+		}
+		<-exited
+	})
+	base := "http://" + address
+	client := http.Client{Timeout: time.Second}
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case <-exited:
+			t.Fatalf("Invoice SaaS exited before readiness: %v", exitErr)
+		case <-deadline.C:
+			t.Fatal("timed out waiting for Invoice SaaS")
+		case <-poll.C:
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/invoices/inv_ready", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				continue
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusUnauthorized {
+				return base
+			}
 		}
 	}
-	command("migrate")
+}
+
+// The SaaS uses only public Auth HTTP endpoints and its own empty database.
+// No Auth fixture SQL or domain service constructs its business authorization.
+func runInvoiceSaaSScenario(t *testing.T, scenario mvpDelegationScenario, projectID, otherProjectID, parentID, parentKey, childToken string) func() {
+	t.Helper()
+	ctx := context.Background()
+	cli := buildInvoiceCLI(t, scenario.BusinessDatabaseURL)
+	cli.run(t, "migrate")
 	for _, invoice := range []struct{ id, group string }{
 		{"inv_delegated", projectID}, {"inv_other", otherProjectID}, {"inv_approve", projectID}, {"inv_unavailable", projectID},
 	} {
-		command("seed", "--id", invoice.id, "--space-id", scenario.SpaceID, "--group-id", invoice.group, "--amount-cents", "12345", "--currency", "USD")
+		cli.run(t, "seed", "--id", invoice.id, "--space-id", scenario.SpaceID, "--group-id", invoice.group, "--amount-cents", "12345", "--currency", "USD")
 	}
 	principal := httptest.NewServer(scenario.Principal)
 	t.Cleanup(principal.Close)
