@@ -626,7 +626,7 @@ func (q *Queries) LockSSOConnection(ctx context.Context, arg LockSSOConnectionPa
 
 const lockSSOConnectionInSpace = `-- name: LockSSOConnectionInSpace :one
 SELECT id, space_id, provider, status, updated_at, saml_entity_id, saml_sso_url,
-    saml_sso_binding, saml_idp_certificate
+    saml_sso_binding, saml_idp_certificate, groups_claim, role_mappings, role_mapping_authority
 FROM sso_connections
 WHERE id = $1 AND space_id = $2
 FOR UPDATE
@@ -638,15 +638,18 @@ type LockSSOConnectionInSpaceParams struct {
 }
 
 type LockSSOConnectionInSpaceRow struct {
-	ID                 string             `json:"id"`
-	SpaceID            string             `json:"space_id"`
-	Provider           string             `json:"provider"`
-	Status             string             `json:"status"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
-	SamlEntityID       pgtype.Text        `json:"saml_entity_id"`
-	SamlSsoUrl         pgtype.Text        `json:"saml_sso_url"`
-	SamlSsoBinding     pgtype.Text        `json:"saml_sso_binding"`
-	SamlIdpCertificate pgtype.Text        `json:"saml_idp_certificate"`
+	ID                   string             `json:"id"`
+	SpaceID              string             `json:"space_id"`
+	Provider             string             `json:"provider"`
+	Status               string             `json:"status"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+	SamlEntityID         pgtype.Text        `json:"saml_entity_id"`
+	SamlSsoUrl           pgtype.Text        `json:"saml_sso_url"`
+	SamlSsoBinding       pgtype.Text        `json:"saml_sso_binding"`
+	SamlIdpCertificate   pgtype.Text        `json:"saml_idp_certificate"`
+	GroupsClaim          string             `json:"groups_claim"`
+	RoleMappings         []byte             `json:"role_mappings"`
+	RoleMappingAuthority []byte             `json:"role_mapping_authority"`
 }
 
 func (q *Queries) LockSSOConnectionInSpace(ctx context.Context, arg LockSSOConnectionInSpaceParams) (LockSSOConnectionInSpaceRow, error) {
@@ -662,6 +665,9 @@ func (q *Queries) LockSSOConnectionInSpace(ctx context.Context, arg LockSSOConne
 		&i.SamlSsoUrl,
 		&i.SamlSsoBinding,
 		&i.SamlIdpCertificate,
+		&i.GroupsClaim,
+		&i.RoleMappings,
+		&i.RoleMappingAuthority,
 	)
 	return i, err
 }
@@ -823,15 +829,16 @@ func (q *Queries) ReplaceSAMLSigningCertificates(ctx context.Context, arg Replac
 
 const replaceSSORoleMappings = `-- name: ReplaceSSORoleMappings :one
 UPDATE sso_connections
-SET role_mappings = $1,
-    role_mapping_authority = $2,
+SET groups_claim = $1, role_mappings = $2,
+    role_mapping_authority = $3,
     updated_at = GREATEST(clock_timestamp(), updated_at + INTERVAL '1 microsecond')
-WHERE id = $3 AND space_id = $4
+WHERE id = $4 AND space_id = $5
 RETURNING id, space_id, name, provider, issuer, client_id, redirect_uri, groups_claim,
     role_mappings, status, covers_subtree, created_at, updated_at, token_endpoint_auth_method
 `
 
 type ReplaceSSORoleMappingsParams struct {
+	GroupsClaim          string `json:"groups_claim"`
 	RoleMappings         []byte `json:"role_mappings"`
 	RoleMappingAuthority []byte `json:"role_mapping_authority"`
 	ID                   string `json:"id"`
@@ -857,6 +864,7 @@ type ReplaceSSORoleMappingsRow struct {
 
 func (q *Queries) ReplaceSSORoleMappings(ctx context.Context, arg ReplaceSSORoleMappingsParams) (ReplaceSSORoleMappingsRow, error) {
 	row := q.db.QueryRow(ctx, replaceSSORoleMappings,
+		arg.GroupsClaim,
 		arg.RoleMappings,
 		arg.RoleMappingAuthority,
 		arg.ID,

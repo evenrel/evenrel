@@ -174,12 +174,9 @@ func (s *Service) CreateConnection(ctx context.Context, actorMemberID, spaceID s
 	in.Issuer = strings.TrimSpace(in.Issuer)
 	in.ClientID = strings.TrimSpace(in.ClientID)
 	in.RedirectURI = strings.TrimSpace(in.RedirectURI)
-	in.GroupsClaim = strings.TrimSpace(in.GroupsClaim)
+	in.GroupsClaim = normalizedSSOGroupsClaim(in.GroupsClaim)
 	in.SAMLMetadata = strings.TrimSpace(in.SAMLMetadata)
-	if in.GroupsClaim == "" {
-		in.GroupsClaim = defaultGroupsClaim
-	}
-	if in.Name == "" || len(in.Name) > 128 || len(in.GroupsClaim) > 128 {
+	if in.Name == "" || len(in.Name) > 128 || len(in.GroupsClaim) > 128 || strings.ContainsRune(in.GroupsClaim, '\x00') {
 		return Connection{}, apierr.New("validation_failed", "SSO connection fields are invalid")
 	}
 	var samlDetails *samlConnectionDetails

@@ -36,7 +36,6 @@ import (
 	"github.com/plystra/auth/internal/plane/principal"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/stepup"
 	"github.com/pquerna/otp/totp"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -50,11 +49,13 @@ const (
 	keycloakClientSecret = "fixture-workforce-client-secret"
 	keycloakUserPassword = "fixture-workforce-user-password"
 	keycloakEmployeeID   = "0ecc4840-867d-4867-8893-386e38e31839"
+	keycloakFullGroups   = "workforce_groups"
 )
 
 func TestKeycloakWorkforceOIDCUsesCurrentRoleMapping(t *testing.T) {
 	ctx := t.Context()
 	st, authz, svc, owner, spaceID, _ := newSSOHTTPFixture(t)
+	svc.Sessions.Factors = &factor.Service{Store: st, DataKey: svc.DataKey}
 	svc.StepUp = svc.Sessions
 	mux := http.NewServeMux()
 	(&principal.API{Authorization: authz, Sessions: svc.Sessions, Enterprise: svc}).Register(
@@ -70,15 +71,15 @@ func TestKeycloakWorkforceOIDCUsesCurrentRoleMapping(t *testing.T) {
 
 	const ownerUser = "usr_sso_http_owner"
 	actor := authorization.WithHumanActor(ctx, owner.ID, ownerUser)
-	role := func(name string) string {
+	role := func(name, permission string) string {
 		t.Helper()
-		created, err := authz.CreateRole(actor, owner.ID, spaceID, name, "", []string{"auth.members:read"})
+		created, err := authz.CreateRole(actor, owner.ID, spaceID, name, "", []string{permission})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return created.ID
 	}
-	oldRole, newRole := role("Original engineering"), role("Updated engineering")
+	oldRole, newRole := role("Original engineering", "auth.members:read"), role("Updated engineering", "auth.audit:read")
 	connection, err := svc.CreateConnection(actor, owner.ID, spaceID, enterprise.ConnectionInput{
 		Name: "Keycloak Workforce", Provider: "oidc", Issuer: issuer, ClientID: keycloakClientID,
 		ClientSecret: keycloakClientSecret, RedirectURI: callback, RoleMappings: map[string]string{"engineering": oldRole},
@@ -102,43 +103,78 @@ func TestKeycloakWorkforceOIDCUsesCurrentRoleMapping(t *testing.T) {
 		}
 		return result
 	}
-	assertRole := func(login account.AuthResult, present, absent string) {
+	assertAccess := func(login account.AuthResult, membersStatus, auditStatus int) {
 		t.Helper()
-		claims, err := svc.Sessions.VerifyAccess(ctx, login.Tokens.AccessToken)
-		if err != nil || claims.MemberID == "" {
-			t.Fatal("employee session did not bind a current member")
-		}
-		var count, unexpected int
-		err = st.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE role_id=$2), count(*) FILTER (WHERE role_id=$3)
-			FROM authorization_grants WHERE grantee_member_id=$1 AND revoked_at IS NULL`, claims.MemberID, present, absent).Scan(&count, &unexpected)
-		if err != nil || count != 1 || unexpected != 0 {
-			t.Fatalf("unexpected role grants: expected=%d other=%d err=%v", count, unexpected, err)
-		}
+		space := "/v1/spaces/" + spaceID
+		client.send(t, http.MethodGet, space+"/members", login.Tokens.AccessToken, "", "", nil).requireStatus(t, membersStatus)
+		client.send(t, http.MethodGet, space+"/audit-logs", login.Tokens.AccessToken, "", "", nil).requireStatus(t, auditStatus)
 	}
 	initial := login("original")
-	assertRole(initial, oldRole, newRole)
+	assertAccess(initial, http.StatusOK, http.StatusForbidden)
 	admin, err := svc.Sessions.CreateForMember(ctx, ownerUser, owner.ID, nil, "interop", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mappings := map[string]string{"engineering": newRole}
-	digest, err := stepup.DigestValue(enterprise.SSORoleMappingUpdateRequest(spaceID, connection.ID, connection.ETag(), mappings))
+	enrollment, err := svc.Sessions.Factors.BeginTOTP(ctx, ownerUser, "sso-http-owner@example.test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Pool.Exec(ctx, `UPDATE sessions SET step_up_operation=$2, step_up_digest=$3,
-		step_up_method='totp', step_up_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=$1`, admin.SessionID, enterprise.SSOConnectionUpdateOperation, digest); err != nil {
-		t.Fatal(err)
-	}
-	updated := client.send(t, http.MethodPatch, "/v1/spaces/"+spaceID+"/sso-connections/"+connection.ID,
-		admin.AccessToken, "application/json", connection.ETag(), map[string]any{"role_mappings": mappings})
-	updated.requireStatus(t, http.StatusOK)
-	assertRole(login("newcomer"), newRole, oldRole)
+	update := keycloakMappingUpdates(t, client, connection, admin.AccessToken, enrollment.Secret)
+	update(map[string]string{"engineering": newRole, "/engineering": oldRole}, nil)
+	newcomer := login("newcomer")
+	assertAccess(newcomer, http.StatusForbidden, http.StatusOK)
+	claim := keycloakFullGroups
+	update(nil, &claim)
+	switched := login("transferred")
+	assertAccess(switched, http.StatusOK, http.StatusForbidden)
 	again := login("original")
-	if again.User.ID != initial.User.ID {
+	if again.User.ID != initial.User.ID || switched.User.ID == initial.User.ID || switched.User.ID == newcomer.User.ID {
 		t.Fatal("repeat Keycloak login did not reuse the original identity")
 	}
-	assertRole(again, oldRole, newRole)
+	assertAccess(again, http.StatusOK, http.StatusForbidden)
+	assertAccess(newcomer, http.StatusForbidden, http.StatusOK)
+}
+
+func keycloakMappingUpdates(t *testing.T, client employeeLifecycleClient, conn enterprise.Connection, bearer string, factorSecret secret.String) func(map[string]string, *string) {
+	t.Helper()
+	tag, lastPeriod := conn.ETag(), int64(-1)
+	return func(mappings map[string]string, claim *string) {
+		t.Helper()
+		now := time.Now().UTC()
+		if now.Unix()/30 == lastPeriod {
+			timer := time.NewTimer(time.Until(time.Unix((lastPeriod+1)*30, 0)))
+			defer timer.Stop()
+			select {
+			case <-t.Context().Done():
+				t.Fatal("waiting for the next TOTP period was canceled")
+			case <-timer.C:
+			}
+			now = time.Now().UTC()
+		}
+		lastPeriod = now.Unix() / 30
+		code, err := totp.GenerateCode(factorSecret.Value(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := map[string]any{}
+		if mappings != nil {
+			input["role_mappings"] = mappings
+		}
+		if claim != nil {
+			input["groups_claim"] = *claim
+		}
+		const jsonType = "application/json"
+		client.send(t, http.MethodPost, "/v1/auth/step-up", bearer, jsonType, "", map[string]any{
+			"operation": enterprise.SSOConnectionUpdateOperation, "mfa_code": code,
+			"request": enterprise.SSORoleMappingUpdateRequest(conn.SpaceID, conn.ID, tag, mappings, claim),
+		}).requireStatus(t, http.StatusOK)
+		updated := client.send(t, http.MethodPatch, "/v1/spaces/"+conn.SpaceID+"/sso-connections/"+conn.ID, bearer, jsonType, tag, input)
+		actual := employeeLifecycleData[enterprise.Connection](t, updated)
+		if actual.ID != conn.ID || updated.etag == "" || updated.etag == tag || (claim != nil && actual.GroupsClaim != *claim) {
+			t.Fatal("the mapping update did not retain the connection and advance its configuration")
+		}
+		tag = updated.etag
+	}
 }
 
 func TestKeycloakExistingAccountLinksAndSignsInToRelyingParty(t *testing.T) {
@@ -726,8 +762,8 @@ func startKeycloakFixture(t *testing.T, callback, hostname string, options ...te
 }
 
 func keycloakRealmConfiguration(callback string) map[string]any {
-	users := make([]map[string]any, 0, 2)
-	for _, username := range []string{"original", "newcomer"} {
+	users := make([]map[string]any, 0, 3)
+	for _, username := range []string{"original", "newcomer", "transferred"} {
 		user := map[string]any{
 			"username": username, "enabled": true, "email": username + "@workforce.example.test", "emailVerified": true,
 			"firstName": "Workforce", "lastName": "Employee", "groups": []string{"/engineering"},
@@ -749,6 +785,9 @@ func keycloakRealmConfiguration(callback string) map[string]any {
 			"protocolMappers": []map[string]any{{
 				"name": "workforce-groups", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
 				"config": map[string]string{"id.token.claim": "true", "claim.name": "groups", "full.path": "false"},
+			}, {
+				"name": "workforce-group-paths", "protocol": "openid-connect", "protocolMapper": "oidc-group-membership-mapper",
+				"config": map[string]string{"id.token.claim": "true", "claim.name": keycloakFullGroups, "full.path": "true"},
 			}},
 		}},
 	}

@@ -3889,6 +3889,9 @@
           "client_secret": {
             "type": "string"
           },
+          "groups_claim": {
+            "type": "string"
+          },
           "role_mappings": {
             "additionalProperties": {
               "type": "string"

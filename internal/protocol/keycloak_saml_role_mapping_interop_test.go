@@ -15,7 +15,6 @@ import (
 	"github.com/plystra/auth/internal/factor"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/secret"
-	"github.com/pquerna/otp/totp"
 	"github.com/testcontainers/testcontainers-go"
 	"golang.org/x/oauth2"
 )
@@ -38,10 +37,11 @@ func TestKeycloakWorkforceSAMLUsesCurrentRoleMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rp.st.Pool.Exec(ctx, `INSERT INTO authorization_grants (id,space_id,permission_keys,grantee_member_id,scope,anchor_space_id,granted_by)
-		VALUES ('grt_keycloak_saml_mapping',$1,'["auth.connections:manage"]',$2,'space',$1,$2)`, space.ID, owner.ID); err != nil {
-		t.Fatal(err)
-	}
+	client := employeeLifecycleClient{server: rp.host}
+	base := "/v1/spaces/" + space.ID
+	client.send(t, http.MethodPost, base+"/grants", rp.session.AccessToken, "application/json", "", map[string]any{
+		"grantee": map[string]string{"member_id": owner.ID}, "permissions": []string{"auth.connections:manage"}, "scope": "space",
+	}).requireStatus(t, http.StatusOK)
 	actor := authorization.WithHumanActor(ctx, owner.ID, adminID)
 	role := func(name, permission string) string {
 		t.Helper()
@@ -62,7 +62,17 @@ func TestKeycloakWorkforceSAMLUsesCurrentRoleMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registerKeycloakSAMLConnection(t, rp, upstream, issuer, adminPassword, space.ID, connection)
+	admin := registerKeycloakSAMLConnection(t, rp, upstream, issuer, adminPassword, space.ID, connection)
+	entity := rp.workforce.Issuer + "/saml/" + connection.ID
+	var clients []struct{ ID, ClientID string }
+	admin.call(t, http.MethodGet, "/clients?clientId="+url.QueryEscape(entity)+"&exact=true", nil, &clients, http.StatusOK)
+	if len(clients) != 1 || clients[0].ID == "" || clients[0].ClientID != entity {
+		t.Fatal("Keycloak did not return the registered SAML client")
+	}
+	admin.call(t, http.MethodPost, "/clients/"+url.PathEscape(clients[0].ID)+"/protocol-mappers/models", map[string]any{
+		"name": "workforce-group-paths", "protocol": "saml", "protocolMapper": "saml-group-membership-mapper",
+		"config": map[string]string{"attribute.name": keycloakFullGroups, "attribute.nameformat": "Basic", "single": "true", "full.path": "true"},
+	}, nil, http.StatusCreated)
 	domain, err := rp.workforce.CreateDomain(actor, owner.ID, space.ID,
 		enterprise.DomainInput{Domain: "workforce.example.test", ConnectionID: connection.ID, ForceSSO: true})
 	if err != nil {
@@ -107,13 +117,25 @@ func TestKeycloakWorkforceSAMLUsesCurrentRoleMapping(t *testing.T) {
 	}
 	assertRole := func(user, want, excluded string) {
 		t.Helper()
-		var matched, rejected int
-		err := rp.st.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE g.role_id=$3), count(*) FILTER (WHERE g.role_id=$4)
-			FROM authorization_grants g JOIN user_members b ON b.member_id=g.grantee_member_id
-			WHERE b.user_id=$1 AND b.status='active' AND b.revoked_at IS NULL AND g.space_id=$2 AND g.revoked_at IS NULL`,
-			user, space.ID, want, excluded).Scan(&matched, &rejected)
-		if err != nil || matched != 1 || rejected != 0 {
-			t.Fatalf("expected one mapped role and no conflicting grant, got %d/%d: %v", matched, rejected, err)
+		grants := employeeLifecycleData[[]authorization.Grant](t, client.send(t, http.MethodGet, base+"/grants", rp.session.AccessToken, "", "", nil))
+		found := 0
+		for _, grant := range grants {
+			if grant.RoleID != want && grant.RoleID != excluded {
+				continue
+			}
+			bindings := employeeLifecycleData[[]authorization.Binding](t, client.send(t, http.MethodGet,
+				base+"/members/"+grant.GranteeMemberID+"/users", rp.session.AccessToken, "", "", nil))
+			for _, binding := range bindings {
+				if binding.UserID == user && binding.Status == "active" {
+					if grant.RoleID == excluded {
+						t.Fatal("the employee received a role from the wrong group attribute")
+					}
+					found++
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("expected one mapped role for the signed-in employee, got %d", found)
 		}
 	}
 	first := login("original")
@@ -124,27 +146,17 @@ func TestKeycloakWorkforceSAMLUsesCurrentRoleMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := totp.GenerateCode(enrollment.Secret.Value(), time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := employeeLifecycleClient{server: rp.host}
-	const jsonType = "application/json"
-	mappings := map[string]string{"engineering": replacement}
-	client.send(t, http.MethodPost, "/v1/auth/step-up", rp.session.AccessToken, jsonType, "", map[string]any{
-		"operation": enterprise.SSOConnectionUpdateOperation, "mfa_code": code,
-		"request": enterprise.SSORoleMappingUpdateRequest(space.ID, connection.ID, connection.ETag(), mappings),
-	}).requireStatus(t, http.StatusOK)
-	updated := client.send(t, http.MethodPatch, "/v1/spaces/"+space.ID+"/sso-connections/"+connection.ID,
-		rp.session.AccessToken, jsonType, connection.ETag(), map[string]any{"role_mappings": mappings})
-	updated.requireStatus(t, http.StatusOK)
-	if updated.etag == "" || updated.etag == connection.ETag() {
-		t.Fatal("connection mapping update did not advance the version")
-	}
+	update := keycloakMappingUpdates(t, client, connection, rp.session.AccessToken, enrollment.Secret)
+	update(map[string]string{"engineering": replacement}, nil)
 	second := login("newcomer")
-	if first == second || login("original") != first {
+	assertRole(second, replacement, original)
+	claim := keycloakFullGroups
+	update(map[string]string{"engineering": replacement, "/engineering": original}, &claim)
+	third := login("transferred")
+	if first == second || first == third || second == third || login("original") != first {
 		t.Fatal("SAML login failed to preserve the distinct account bindings")
 	}
-	assertRole(second, replacement, original)
+	assertRole(third, original, replacement)
 	assertRole(first, original, replacement)
+	assertRole(second, replacement, original)
 }

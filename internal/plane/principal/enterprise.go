@@ -57,6 +57,7 @@ type updateSSOConnectionInput struct {
 	Body          struct {
 		SAMLMetadata *string           `json:"saml_metadata,omitempty" minLength:"1" maxLength:"1048576"`
 		ClientSecret *secret.String    `json:"client_secret,omitempty"`
+		GroupsClaim  *string           `json:"groups_claim,omitempty"`
 		RoleMappings map[string]string `json:"role_mappings,omitempty"`
 	}
 }
@@ -510,20 +511,21 @@ func (a *API) updateSSOConnection(ctx context.Context, in *updateSSOConnectionIn
 	}
 	saml, oidc := in.Body.SAMLMetadata, in.Body.ClientSecret
 	mappings := in.Body.RoleMappings
+	claimsOrMappings := in.Body.GroupsClaim != nil || mappings != nil
 	updates := 0
-	for _, present := range []bool{saml != nil, oidc != nil, mappings != nil} {
+	for _, present := range []bool{saml != nil, oidc != nil, claimsOrMappings} {
 		if present {
 			updates++
 		}
 	}
 	if updates != 1 {
-		return nil, apierr.New("validation_failed", "provide exactly one of saml_metadata, client_secret or role_mappings")
+		return nil, apierr.New("validation_failed", "update SAML metadata, the client secret or the group claim and role mappings separately")
 	}
 	const operation = enterprise.SSOConnectionUpdateOperation
 	var request map[string]string
 	switch {
-	case mappings != nil:
-		request = enterprise.SSORoleMappingUpdateRequest(in.ID, in.ConnectionID, ifMatch, mappings)
+	case claimsOrMappings:
+		request = enterprise.SSORoleMappingUpdateRequest(in.ID, in.ConnectionID, ifMatch, mappings, in.Body.GroupsClaim)
 	case oidc != nil:
 		request = enterprise.OIDCClientSecretUpdateRequest(in.ID, in.ConnectionID, ifMatch, *oidc)
 	default:
@@ -539,8 +541,8 @@ func (a *API) updateSSOConnection(ctx context.Context, in *updateSSOConnectionIn
 	}
 	var connection enterprise.Connection
 	switch {
-	case mappings != nil:
-		connection, err = a.Enterprise.ReplaceSSORoleMappings(ctx, actor.ID, in.ID, in.ConnectionID, ifMatch, mappings)
+	case claimsOrMappings:
+		connection, err = a.Enterprise.ReplaceSSORoleMappings(ctx, actor.ID, in.ID, in.ConnectionID, ifMatch, mappings, in.Body.GroupsClaim)
 	case oidc != nil:
 		connection, err = a.Enterprise.ReplaceOIDCClientSecret(ctx, actor.ID, in.ID, in.ConnectionID, ifMatch, *oidc)
 	default:

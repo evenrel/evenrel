@@ -54,7 +54,7 @@ WHERE id = sqlc.arg(id) AND status <> 'disabled';
 
 -- name: LockSSOConnectionInSpace :one
 SELECT id, space_id, provider, status, updated_at, saml_entity_id, saml_sso_url,
-    saml_sso_binding, saml_idp_certificate
+    saml_sso_binding, saml_idp_certificate, groups_claim, role_mappings, role_mapping_authority
 FROM sso_connections
 WHERE id = sqlc.arg(id) AND space_id = sqlc.arg(space_id)
 FOR UPDATE;
@@ -77,7 +77,7 @@ RETURNING id, space_id, name, provider, issuer, client_id, redirect_uri, groups_
 
 -- name: ReplaceSSORoleMappings :one
 UPDATE sso_connections
-SET role_mappings = sqlc.arg(role_mappings),
+SET groups_claim = sqlc.arg(groups_claim), role_mappings = sqlc.arg(role_mappings),
     role_mapping_authority = sqlc.arg(role_mapping_authority),
     updated_at = GREATEST(clock_timestamp(), updated_at + INTERVAL '1 microsecond')
 WHERE id = sqlc.arg(id) AND space_id = sqlc.arg(space_id)

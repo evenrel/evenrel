@@ -3,9 +3,12 @@ package enterprise
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"maps"
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/audit"
 	"github.com/plystra/auth/internal/authorization"
@@ -29,37 +32,64 @@ func validateSSORoleMappings(mappings map[string]string) error {
 	return nil
 }
 
-func SSORoleMappingUpdateRequest(spaceID, connectionID, ifMatch string, mappings map[string]string) map[string]string {
-	// Maps of strings are encoded in the same canonical form as step-up.
-	encoded, _ := json.Marshal(mappings)
-	return map[string]string{
-		"operation": SSOConnectionUpdateOperation, "space_id": spaceID, "connection_id": connectionID,
-		"if_match": ifMatch, "role_mappings_digest": sha256Hex(string(encoded)),
+func normalizedSSOGroupsClaim(claim string) string {
+	if trimmed := strings.TrimSpace(claim); trimmed != "" {
+		return trimmed
 	}
+	return defaultGroupsClaim
 }
 
-func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spaceID, connectionID, ifMatch string, mappings map[string]string) (Connection, error) {
+func SSORoleMappingUpdateRequest(spaceID, connectionID, ifMatch string, mappings map[string]string, groupsClaim *string) map[string]string {
+	request := map[string]string{
+		"operation": SSOConnectionUpdateOperation, "space_id": spaceID, "connection_id": connectionID,
+		"if_match": ifMatch,
+	}
+	if mappings != nil {
+		encoded, _ := json.Marshal(mappings)
+		request["role_mappings_digest"] = sha256Hex(string(encoded))
+	}
+	if groupsClaim != nil {
+		request["groups_claim_digest"] = sha256Hex(normalizedSSOGroupsClaim(*groupsClaim))
+	}
+	return request
+}
+
+func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spaceID, connectionID, ifMatch string, mappings map[string]string, groupsClaim *string) (Connection, error) {
 	if err := validateSSORoleMappings(mappings); err != nil {
 		return Connection{}, err
 	}
-	if mappings == nil {
-		return Connection{}, apierr.New("validation_failed", "role_mappings must be an object")
+	if mappings == nil && groupsClaim == nil {
+		return Connection{}, apierr.New("validation_failed", "provide groups_claim or role_mappings")
 	}
-	encoded, err := json.Marshal(mappings)
-	if err != nil {
-		return Connection{}, err
+	var claim string
+	if groupsClaim != nil {
+		claim = normalizedSSOGroupsClaim(*groupsClaim)
+		if len(claim) > 128 || strings.ContainsRune(claim, '\x00') {
+			return Connection{}, apierr.New("validation_failed", "groups_claim must be a valid field name of at most 128 bytes")
+		}
 	}
-	request := SSORoleMappingUpdateRequest(spaceID, connectionID, ifMatch, mappings)
+	request := SSORoleMappingUpdateRequest(spaceID, connectionID, ifMatch, mappings, groupsClaim)
 	var out Connection
-	err = s.Store.InTx(ctx, func(q *db.Queries) error {
-		roles, err := authorization.LockSSOMappingUpdateRolesTx(ctx, q, actorMemberID, spaceID, mappings)
+	err := s.Store.InTx(ctx, func(q *db.Queries) error {
+		effective := mappings
+		if effective == nil {
+			// Read only a hint for the role locks. The connection lock and ETag
+			// check below establish which mappings may actually be retained.
+			hint, err := q.GetSSOConnectionInSpace(ctx, db.GetSSOConnectionInSpaceParams{ID: connectionID, SpaceID: spaceID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				if err := json.Unmarshal(hint.RoleMappings, &effective); err != nil {
+					return err
+				}
+			}
+		}
+		roles, err := authorization.LockSSOMappingUpdateRolesTx(ctx, q, actorMemberID, spaceID, effective)
 		if err != nil {
 			return err
 		}
-		if _, err := s.lockConnectionUpdateTx(ctx, q, actorMemberID, request); err != nil {
-			return err
-		}
-		current, err := q.GetSSOConnection(ctx, db.GetSSOConnectionParams{ID: connectionID})
+		current, err := s.lockConnectionUpdateTx(ctx, q, actorMemberID, request)
 		if err != nil {
 			return err
 		}
@@ -67,6 +97,14 @@ func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spa
 		if err := json.Unmarshal(current.RoleMappings, &previous); err != nil {
 			return err
 		}
+		if mappings == nil && !maps.Equal(effective, previous) {
+			return apierr.New("precondition_failed", "the SSO connection changed; read its current configuration")
+		}
+		nextClaim := current.GroupsClaim
+		if groupsClaim != nil {
+			nextClaim = claim
+		}
+		sourceChanged := nextClaim != current.GroupsClaim
 		var sources map[string]ssoMappingAuthority
 		if err := json.Unmarshal(current.RoleMappingAuthority, &sources); err != nil {
 			return err
@@ -74,8 +112,8 @@ func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spa
 		changed := make(map[string]string)
 		updated := make(map[string]ssoMappingAuthority)
 		actor := ssoMappingAuthority{MemberID: actorMemberID, UserID: authorization.HumanActorUserID(ctx, actorMemberID)}
-		for group, role := range mappings {
-			if role != previous[group] {
+		for group, role := range effective {
+			if sourceChanged || role != previous[group] {
 				changed[group], updated[group] = role, actor
 			} else if source, ok := sources[group]; ok {
 				updated[group] = source
@@ -84,12 +122,16 @@ func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spa
 		if err := s.Authorization.CheckSSOMappingUpdateDeltaTx(ctx, q, actorMemberID, spaceID, connectionID, changed, roles); err != nil {
 			return err
 		}
+		encoded, err := json.Marshal(effective)
+		if err != nil {
+			return err
+		}
 		encodedSources, err := json.Marshal(updated)
 		if err != nil {
 			return err
 		}
 		row, err := q.ReplaceSSORoleMappings(ctx, db.ReplaceSSORoleMappingsParams{
-			ID: connectionID, SpaceID: spaceID, RoleMappings: encoded, RoleMappingAuthority: encodedSources,
+			ID: connectionID, SpaceID: spaceID, GroupsClaim: nextClaim, RoleMappings: encoded, RoleMappingAuthority: encodedSources,
 		})
 		if err != nil {
 			return err
@@ -100,7 +142,7 @@ func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spa
 		}
 		removed := 0
 		for group := range previous {
-			if _, retained := mappings[group]; !retained {
+			if _, retained := effective[group]; !retained {
 				removed++
 			}
 		}
@@ -108,7 +150,7 @@ func (s *Service) ReplaceSSORoleMappings(ctx context.Context, actorMemberID, spa
 			ActorType: "member", ActorID: actorMemberID, MemberID: actorMemberID,
 			Action: "sso.connection.role_mappings.update", Outcome: "success", Permission: "auth.connections:manage",
 			Resource: audit.Resource{Type: "sso_connection", ID: connectionID, SpaceID: spaceID},
-			Metadata: map[string]string{"changed": strconv.Itoa(len(changed)), "removed": strconv.Itoa(removed)},
+			Metadata: map[string]string{"changed": strconv.Itoa(len(changed)), "removed": strconv.Itoa(removed), "groups_claim_changed": strconv.FormatBool(sourceChanged)},
 		})
 	})
 	if err != nil {
