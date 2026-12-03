@@ -2,6 +2,7 @@ package principal
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -162,7 +163,77 @@ func TestVerifiedDomainEnforcementHTTPRollsOutAndReverts(t *testing.T) {
 	if _, err := st.Pool.Exec(ctx, `DROP TRIGGER reject_domain_policy_audit ON audit_logs`); err != nil {
 		t.Fatal(err)
 	}
-	enabled := change(verified.ETag, true, http.StatusOK)
+	if _, err := st.Pool.Exec(ctx, `CREATE FUNCTION wait_domain_policy_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.action = 'sso.domain.policy.update' THEN PERFORM pg_advisory_xact_lock(694232); END IF; RETURN NEW; END $$;
+		CREATE TRIGGER wait_domain_policy_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION wait_domain_policy_audit()`); err != nil {
+		t.Fatal("install disposable policy synchronization")
+	}
+	lock, err := st.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal("acquire policy synchronization connection")
+	}
+	if _, err := lock.Exec(ctx, `SELECT pg_advisory_lock(694232)`); err != nil {
+		lock.Release()
+		t.Fatal("acquire policy synchronization lock")
+	}
+	held := true
+	t.Cleanup(func() {
+		if held {
+			_, _ = lock.Exec(context.Background(), `SELECT pg_advisory_unlock(694232)`)
+		}
+		lock.Release()
+	})
+	async := func(method, target, token, version string, payload []byte) <-chan *httptest.ResponseRecorder {
+		result := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			req := httptest.NewRequest(method, target, bytes.NewReader(payload))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			if version != "" {
+				req.Header.Set("If-Match", version)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			result <- response
+		}()
+		return result
+	}
+	waitFor := func(query string, result <-chan *httptest.ResponseRecorder) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			select {
+			case response := <-result:
+				t.Fatalf("request completed before policy synchronization: HTTP %d", response.Code)
+			default:
+			}
+			var waiting bool
+			if err := st.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+				WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE $1)`, query).Scan(&waiting); err != nil {
+				t.Fatal("check policy lock wait")
+			}
+			if waiting {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("request did not reach the expected policy lock")
+	}
+	enabling := async(http.MethodPatch, path, admin.AccessToken, verified.ETag, []byte(`{"force_sso":true}`))
+	waitFor("%AppendSecurityEventAudit%", enabling)
+	logout := async(http.MethodPost, "/v1/auth/sign-out", employee.AccessToken, "", []byte(`{}`))
+	waitFor("%LockForcedSSODomainForLogin%", logout)
+	if _, err := lock.Exec(ctx, `SELECT pg_advisory_unlock(694232)`); err != nil {
+		t.Fatal("release policy synchronization lock")
+	}
+	held = false
+	enabled := <-enabling
+	if enabled.Code != http.StatusOK {
+		t.Fatalf("policy update returned HTTP %d", enabled.Code)
+	}
+	if response := <-logout; response.Code != http.StatusUnauthorized {
+		t.Fatalf("logout waiting on the new policy returned HTTP %d", response.Code)
+	}
 	if err := json.Unmarshal(enabled.Body.Bytes(), &envelope); err != nil || !envelope.Data.ForceSSO || envelope.Data.ETag == verified.ETag || enabled.Header().Get("ETag") != envelope.Data.ETag || !envelope.Data.VerifiedAt.Equal(verified.VerifiedAt) || envelope.Data.ConnectionID != connection.ID {
 		t.Fatal("rollout did not preserve verified ownership and advance the version")
 	}
