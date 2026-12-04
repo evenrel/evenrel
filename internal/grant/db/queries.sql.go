@@ -489,6 +489,42 @@ func (q *Queries) GrantRolePermission(ctx context.Context, arg GrantRolePermissi
 	return err
 }
 
+const listActiveDirectoryRoleGrantGroups = `-- name: ListActiveDirectoryRoleGrantGroups :many
+SELECT DISTINCT g.id
+FROM authorization_grants ag
+JOIN groups g ON g.id = ag.grantee_group_id AND g.space_id = ag.space_id AND g.status = 'active'
+JOIN directory_groups dg ON dg.group_id = g.id AND dg.deleted_at IS NULL
+JOIN directories d ON d.id = dg.directory_id AND d.space_id = ag.space_id AND d.status = 'active'
+WHERE ag.role_id = $1::text AND ag.space_id = $2
+  AND ag.revoked_at IS NULL
+ORDER BY g.id
+`
+
+type ListActiveDirectoryRoleGrantGroupsParams struct {
+	RoleID  string `json:"role_id"`
+	SpaceID string `json:"space_id"`
+}
+
+func (q *Queries) ListActiveDirectoryRoleGrantGroups(ctx context.Context, arg ListActiveDirectoryRoleGrantGroupsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listActiveDirectoryRoleGrantGroups, arg.RoleID, arg.SpaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listActiveRoleGranteeMembers = `-- name: ListActiveRoleGranteeMembers :many
 WITH RECURSIVE role_grantee_groups AS (
     SELECT ag.grantee_group_id AS root_group_id, ag.grantee_group_id AS group_id

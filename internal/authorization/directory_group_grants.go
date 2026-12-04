@@ -97,17 +97,73 @@ func directoryGroupSnapshotTx(ctx context.Context, q *db.Queries, spaceID, group
 }
 
 func (s *Service) coverDirectoryGroupDeltaTx(ctx context.Context, q *db.Queries, actorID, spaceID, groupID string, before delta.Snapshot) error {
-	after, err := directoryGroupSnapshotTx(ctx, q, spaceID, groupID)
-	if err != nil {
-		return err
-	}
-	graph, err := grantDeltaGraphTx(ctx, q, before, after)
-	if err != nil {
-		return err
-	}
-	change, err := delta.Evaluate(before, after, graph)
+	change, err := directoryGroupDeltaTx(ctx, q, spaceID, groupID, before)
 	if err != nil {
 		return err
 	}
 	return s.coverPositiveGrantDeltaTx(ctx, q, change, actorID, groupID, "human", spaceID)
+}
+
+func directoryGroupDeltaTx(ctx context.Context, q *db.Queries, spaceID, groupID string, before delta.Snapshot) (delta.Result, error) {
+	after, err := directoryGroupSnapshotTx(ctx, q, spaceID, groupID)
+	if err != nil {
+		return delta.Result{}, err
+	}
+	graph, err := grantDeltaGraphTx(ctx, q, before, after)
+	if err != nil {
+		return delta.Result{}, err
+	}
+	return delta.Evaluate(before, after, graph)
+}
+
+// The editor needs to cover a directory group's future members even if its
+// current members have no delta. Preview the change before checking authority
+// so a new role permission cannot contribute to the editor's own coverage.
+func (s *Service) updateRolePermissionsTx(ctx context.Context, q *db.Queries, editorID, spaceID, roleID string, permissions []string) error {
+	groups, err := q.ListActiveDirectoryRoleGrantGroups(ctx, db.ListActiveDirectoryRoleGrantGroupsParams{RoleID: roleID, SpaceID: spaceID})
+	if err != nil {
+		return err
+	}
+	if len(groups) == 0 {
+		return replaceRolePermissionsTx(ctx, q, roleID, permissions)
+	}
+	before := make([]delta.Snapshot, len(groups))
+	for i, groupID := range groups {
+		before[i], err = directoryGroupSnapshotTx(ctx, q, spaceID, groupID)
+		if err != nil {
+			return err
+		}
+	}
+	if err := q.BeginDirectoryAuthorityPreview(ctx); err != nil {
+		return err
+	}
+	if err := replaceRolePermissionsTx(ctx, q, roleID, permissions); err != nil {
+		return err
+	}
+	changes := make([]delta.Result, len(groups))
+	for i, groupID := range groups {
+		changes[i], err = directoryGroupDeltaTx(ctx, q, spaceID, groupID, before[i])
+		if err != nil {
+			return err
+		}
+	}
+	if err := q.RestoreDirectoryAuthorityPreview(ctx); err != nil {
+		return err
+	}
+	if err := q.EndDirectoryAuthorityPreview(ctx); err != nil {
+		return err
+	}
+	for i, groupID := range groups {
+		if err := s.coverPositiveGrantDeltaTx(ctx, q, changes[i], editorID, groupID, "human", spaceID); err != nil {
+			return err
+		}
+	}
+	return replaceRolePermissionsTx(ctx, q, roleID, permissions)
+}
+
+func replaceRolePermissionsTx(ctx context.Context, q *db.Queries, roleID string, permissions []string) error {
+	if err := q.ClearRolePermissions(ctx, db.ClearRolePermissionsParams{RoleID: roleID}); err != nil {
+		return err
+	}
+	return addRolePermissions(ctx, q, roleID, permissions)
 }

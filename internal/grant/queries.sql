@@ -82,6 +82,16 @@ ORDER BY m.id;
 -- name: ClearRolePermissions :exec
 DELETE FROM role_permissions WHERE role_id = sqlc.arg(role_id);
 
+-- name: ListActiveDirectoryRoleGrantGroups :many
+SELECT DISTINCT g.id
+FROM authorization_grants ag
+JOIN groups g ON g.id = ag.grantee_group_id AND g.space_id = ag.space_id AND g.status = 'active'
+JOIN directory_groups dg ON dg.group_id = g.id AND dg.deleted_at IS NULL
+JOIN directories d ON d.id = dg.directory_id AND d.space_id = ag.space_id AND d.status = 'active'
+WHERE ag.role_id = sqlc.arg(role_id)::text AND ag.space_id = sqlc.arg(space_id)
+  AND ag.revoked_at IS NULL
+ORDER BY g.id;
+
 -- name: UpdateRole :one
 UPDATE roles
 SET name = sqlc.arg(name), description = sqlc.arg(description)

@@ -1340,10 +1340,7 @@ func (s *Service) UpdateRole(ctx context.Context, actorMemberID, spaceID, roleID
 			affected = append(affected, affectedMember{id: memberID, kind: member.Type, before: before})
 		}
 
-		if err := q.ClearRolePermissions(ctx, db.ClearRolePermissionsParams{RoleID: role.ID}); err != nil {
-			return err
-		}
-		if err := addRolePermissions(ctx, q, role.ID, permissions); err != nil {
+		if err := s.updateRolePermissionsTx(ctx, q, actorMemberID, role.SpaceID, role.ID, permissions); err != nil {
 			return err
 		}
 
