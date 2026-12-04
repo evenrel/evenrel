@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -22,22 +24,44 @@ type enterpriseSettingsListInput struct {
 	ID            string `path:"id"`
 }
 
+// The provider fields may be omitted for SAML, but explicit null is invalid.
+type ssoCreateString[T ~string] struct {
+	Value   T
+	present bool
+}
+
+func (ssoCreateString[T]) Schema(huma.Registry) *huma.Schema {
+	return &huma.Schema{Type: huma.TypeString}
+}
+
+func (s *ssoCreateString[T]) UnmarshalJSON(raw []byte) error {
+	var value *T
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if value == nil {
+		return errors.New("SSO connection field must be a string")
+	}
+	s.Value, s.present = *value, true
+	return nil
+}
+
 type createSSOConnectionInput struct {
 	Authorization string `header:"Authorization"`
 	ApprovalID    string `header:"Approval-Id"`
 	ID            string `path:"id"`
 	Body          struct {
-		Name                    string            `json:"name"`
-		Provider                string            `json:"provider"`
-		Issuer                  string            `json:"issuer"`
-		ClientID                string            `json:"client_id"`
-		ClientSecret            secret.String     `json:"client_secret"`
-		TokenEndpointAuthMethod string            `json:"token_endpoint_auth_method,omitempty" enum:"client_secret_basic,client_secret_post"`
-		RedirectURI             string            `json:"redirect_uri"`
-		GroupsClaim             string            `json:"groups_claim,omitempty"`
-		RoleMappings            map[string]string `json:"role_mappings,omitempty"`
-		SAMLMetadata            string            `json:"saml_metadata,omitempty"`
-		CoversSubtree           bool              `json:"covers_subtree,omitempty"`
+		Name                    string                         `json:"name"`
+		Provider                string                         `json:"provider"`
+		Issuer                  ssoCreateString[string]        `json:"issuer,omitempty" doc:"Required for OIDC. Omit for SAML or match its metadata entity ID."`
+		ClientID                ssoCreateString[string]        `json:"client_id,omitempty" doc:"Required for OIDC. SAML uses the metadata entity ID."`
+		ClientSecret            ssoCreateString[secret.String] `json:"client_secret,omitempty" doc:"Required for OIDC. SAML rejects a nonempty value."`
+		TokenEndpointAuthMethod string                         `json:"token_endpoint_auth_method,omitempty" enum:"client_secret_basic,client_secret_post"`
+		RedirectURI             string                         `json:"redirect_uri"`
+		GroupsClaim             string                         `json:"groups_claim,omitempty"`
+		RoleMappings            map[string]string              `json:"role_mappings,omitempty"`
+		SAMLMetadata            string                         `json:"saml_metadata,omitempty"`
+		CoversSubtree           bool                           `json:"covers_subtree,omitempty"`
 	}
 }
 
@@ -616,15 +640,21 @@ func (a *API) createSSOConnection(ctx context.Context, in *createSSOConnectionIn
 	if a.Enterprise == nil {
 		return nil, apierr.New("unavailable", "enterprise connection service is unavailable")
 	}
-	if strings.EqualFold(strings.TrimSpace(in.Body.Provider), "oidc") && strings.TrimSpace(in.Body.ClientSecret.Value()) == "" {
-		return nil, apierr.New("validation_failed", "client_secret is required")
+	issuer, clientID, clientSecret := in.Body.Issuer.Value, in.Body.ClientID.Value, in.Body.ClientSecret.Value
+	if strings.EqualFold(strings.TrimSpace(in.Body.Provider), "oidc") {
+		if !in.Body.Issuer.present || !in.Body.ClientID.present || !in.Body.ClientSecret.present {
+			return nil, apierr.New("VALIDATION_FAILED", "issuer, client_id, and client_secret are required for OIDC")
+		}
+		if strings.TrimSpace(clientSecret.Value()) == "" {
+			return nil, apierr.New("validation_failed", "client_secret is required")
+		}
 	}
-	secretDigest := sha256.Sum256([]byte(in.Body.ClientSecret.Value()))
+	secretDigest := sha256.Sum256([]byte(clientSecret.Value()))
 	metadataDigest := sha256.Sum256([]byte(in.Body.SAMLMetadata))
 	request := map[string]any{
 		"operation": "sso_connections.create", "space_id": in.ID, "name": strings.TrimSpace(in.Body.Name),
-		"provider": strings.TrimSpace(in.Body.Provider), "issuer": strings.TrimSpace(in.Body.Issuer),
-		"client_id": strings.TrimSpace(in.Body.ClientID), "redirect_uri": strings.TrimSpace(in.Body.RedirectURI),
+		"provider": strings.TrimSpace(in.Body.Provider), "issuer": strings.TrimSpace(issuer),
+		"client_id": strings.TrimSpace(clientID), "redirect_uri": strings.TrimSpace(in.Body.RedirectURI),
 		"groups_claim": strings.TrimSpace(in.Body.GroupsClaim), "role_mappings": in.Body.RoleMappings,
 		"client_secret_digest": hex.EncodeToString(secretDigest[:]), "saml_metadata_digest": hex.EncodeToString(metadataDigest[:]),
 		"covers_subtree": in.Body.CoversSubtree,
@@ -641,8 +671,8 @@ func (a *API) createSSOConnection(ctx context.Context, in *createSSOConnectionIn
 		return nil, err
 	}
 	connection, err := a.Enterprise.CreateConnection(ctx, actor.ID, in.ID, enterprise.ConnectionInput{
-		Name: in.Body.Name, Provider: in.Body.Provider, Issuer: in.Body.Issuer, ClientID: in.Body.ClientID,
-		ClientSecret: in.Body.ClientSecret.Value(), RedirectURI: in.Body.RedirectURI,
+		Name: in.Body.Name, Provider: in.Body.Provider, Issuer: issuer, ClientID: clientID,
+		ClientSecret: clientSecret.Value(), RedirectURI: in.Body.RedirectURI,
 		TokenEndpointAuthMethod: in.Body.TokenEndpointAuthMethod,
 		GroupsClaim:             in.Body.GroupsClaim, RoleMappings: in.Body.RoleMappings, SAMLMetadata: in.Body.SAMLMetadata, CoversSubtree: in.Body.CoversSubtree,
 	})

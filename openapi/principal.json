@@ -1246,9 +1246,11 @@
         "additionalProperties": false,
         "properties": {
           "client_id": {
+            "description": "Required for OIDC. SAML uses the metadata entity ID.",
             "type": "string"
           },
           "client_secret": {
+            "description": "Required for OIDC. SAML rejects a nonempty value.",
             "type": "string"
           },
           "covers_subtree": {
@@ -1258,6 +1260,7 @@
             "type": "string"
           },
           "issuer": {
+            "description": "Required for OIDC. Omit for SAML or match its metadata entity ID.",
             "type": "string"
           },
           "name": {
@@ -1289,9 +1292,6 @@
         "required": [
           "name",
           "provider",
-          "issuer",
-          "client_id",
-          "client_secret",
           "redirect_uri"
         ],
         "type": "object"
