@@ -35,6 +35,8 @@ type SignInOutput struct {
 			AccessToken secret.String `json:"access_token"`
 			TokenType   string        `json:"token_type"`
 			ExpiresAt   time.Time     `json:"expires_at"`
+			UserID      string        `json:"user_id"`
+			SessionID   string        `json:"session_id"`
 		} `json:"data"`
 	}
 }
@@ -256,6 +258,8 @@ func (a *API) signIn(ctx context.Context, in *SignInInput) (*SignInOutput, error
 	out.Body.Data.AccessToken = s.Token
 	out.Body.Data.TokenType = "Bearer"
 	out.Body.Data.ExpiresAt = s.ExpiresAt
+	out.Body.Data.UserID = s.UserID
+	out.Body.Data.SessionID = s.ID
 	return out, nil
 }
 func (a *API) stepUp(ctx context.Context, in *StepUpInput) (*AcceptedOutput, error) {

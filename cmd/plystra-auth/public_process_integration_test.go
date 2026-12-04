@@ -338,12 +338,14 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 	signInOperator := func() string {
 		t.Helper()
 		login := publicProcessData[struct {
-			Access string `json:"access_token"`
+			Access    string `json:"access_token"`
+			UserID    string `json:"user_id"`
+			SessionID string `json:"session_id"`
 		}](t, request(opsURL, http.MethodPost, "/ops/v1/auth/sign-in", "", jsonType, "", map[string]string{
 			"email": "operator@example.test", "password": operatorPassword, "mfa_code": nextTOTP(operatorSecret),
 		}, http.StatusOK))
-		if login.Access == "" {
-			t.Fatal("operator login omitted access token")
+		if login.Access == "" || !strings.HasPrefix(login.UserID, "usr_") || !strings.HasPrefix(login.SessionID, "ops_") {
+			t.Fatal("operator login omitted access token or verified session identity")
 		}
 		return login.Access
 	}

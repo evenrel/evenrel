@@ -77,14 +77,22 @@
             "format": "date-time",
             "type": "string"
           },
+          "session_id": {
+            "type": "string"
+          },
           "token_type": {
+            "type": "string"
+          },
+          "user_id": {
             "type": "string"
           }
         },
         "required": [
           "access_token",
           "token_type",
-          "expires_at"
+          "expires_at",
+          "user_id",
+          "session_id"
         ],
         "type": "object"
       },

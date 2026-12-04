@@ -81,8 +81,9 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 	if !found {
 		t.Fatal("operator bootstrap omitted its result")
 	}
-	_, secretLine, found = strings.Cut(secretLine, secretLabel)
-	if !found {
+	operatorLine, secretLine, found := strings.Cut(secretLine, secretLabel)
+	operatorUserID := strings.TrimSpace(operatorLine)
+	if !found || operatorUserID == "" {
 		t.Fatal("operator bootstrap omitted TOTP enrollment")
 	}
 	secretValue, _, found := strings.Cut(secretLine, "\n")
@@ -151,10 +152,24 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 	var loginResult struct {
 		Data struct {
 			AccessToken string `json:"access_token"`
+			UserID      string `json:"user_id"`
+			SessionID   string `json:"session_id"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(login.Body.Bytes(), &loginResult); err != nil || loginResult.Data.AccessToken == "" {
-		t.Fatal("operator sign-in omitted access token")
+	if err := json.Unmarshal(login.Body.Bytes(), &loginResult); err != nil || loginResult.Data.AccessToken == "" ||
+		loginResult.Data.UserID != operatorUserID || !strings.HasPrefix(loginResult.Data.SessionID, "ops_") ||
+		login.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("operator sign-in omitted its verified identity or no-store response")
+	}
+	query := url.Values{"action": {"ops.auth.sign_in"}, "request_id": {login.Header().Get("X-Request-Id")}}
+	auditResponse := request(http.MethodGet, "/ops/v1/audit-logs?"+query.Encode(), loginResult.Data.AccessToken, "")
+	var signInAudit struct {
+		Data []audit.Event `json:"data"`
+	}
+	if auditResponse.Code != http.StatusOK || json.Unmarshal(auditResponse.Body.Bytes(), &signInAudit) != nil || len(signInAudit.Data) != 1 ||
+		signInAudit.Data[0].ActorID != operatorUserID || signInAudit.Data[0].ResourceID != loginResult.Data.SessionID ||
+		signInAudit.Data[0].Outcome != "success" || strings.Contains(auditResponse.Body.String(), loginResult.Data.AccessToken) {
+		t.Fatal("operator sign-in audit did not correlate the verified user and session safely")
 	}
 
 	for _, item := range []struct {
