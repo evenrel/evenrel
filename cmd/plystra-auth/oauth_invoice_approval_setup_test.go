@@ -19,9 +19,9 @@ import (
 )
 
 type oauthInvoiceApprovalSetup struct {
-	customer, publisher                                                                               processSpaceAdmin
-	customerFactor, appID, clientID, serverKey, projectID, parentID, parentToken, childID, childToken string
-	secrets                                                                                           []string
+	customer, publisher                                                                                         processSpaceAdmin
+	customerFactor, appID, clientID, serverKey, projectID, parentID, parentToken, childID, childToken, childKey string
+	secrets                                                                                                     []string
 }
 
 const (
@@ -177,7 +177,7 @@ func setupPublicInvoiceApproval(t *testing.T, f *publicAuthProcess) oauthInvoice
 	}
 	return oauthInvoiceApprovalSetup{
 		customer: customer, publisher: publisher, customerFactor: customerFactor, appID: app.ID, clientID: app.ClientID, serverKey: key.Secret, projectID: project.ID,
-		parentID: root.MemberID, parentToken: parent.AccessToken, childID: child.Agent.ID, childToken: delegated.AccessToken,
+		parentID: root.MemberID, parentToken: parent.AccessToken, childID: child.Agent.ID, childToken: delegated.AccessToken, childKey: child.Key,
 		secrets: append(consentSecrets, publisher.token, publisher.refresh, publisher.password, publisherFactor, customer.token, customer.refresh, customer.password, customerFactor, f.operatorToken, f.operatorSecret,
 			key.Secret, parent.AccessToken, parent.RefreshToken, governance.AccessToken, governance.RefreshToken, child.Key, delegated.AccessToken),
 	}

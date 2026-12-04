@@ -584,4 +584,73 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+
+	// Restore only the read grant so the original credentials and the same
+	// parent-to-child exchange are usable immediately before stopping the tree.
+	_, _, restoredSecrets := consentPublicInvoiceOAuth(t, f, s.customer, s.clientID, []string{"invoice:read", "auth.agents:create"}, "req_saas_restore_read_before_stop")
+	s.secrets = append(s.secrets, restoredSecrets...)
+	introspect := func(node, token string) publicProcessResponse {
+		t.Helper()
+		return checked(f.request(node, http.MethodPost, "/server/v1/tokens/introspect", s.serverKey, jsonType, "", map[string]string{"token": token}, http.StatusOK))
+	}
+	expiresAt := make(map[string]int64, len(agents)+1)
+	for _, a := range agents {
+		identity := publicProcessData[server.IntrospectIdentity](t, introspect(f.serverURL, a.token))
+		if !identity.Active || identity.MemberID != a.member || identity.ExpiresAt <= time.Now().Unix() {
+			t.Fatal("the original credential was not active before stopping the approval chain")
+		}
+		expiresAt[a.token] = identity.ExpiresAt
+		if invoice := read(invoiceID, a.token); invoice.Status != "approved" || invoice.Version != 2 {
+			t.Fatal("restored consent did not permit reading the original approved invoice")
+		}
+	}
+	exchangeForm := url.Values{
+		"grant_type": {"urn:ietf:params:oauth:grant-type:token-exchange"}, "subject_token": {s.parentToken},
+		"actor_token": {s.childKey}, "resource": {s.clientID}, "scope": {"invoice:read"},
+	}
+	const formType = "application/x-www-form-urlencoded"
+	issued := f.request(f.principalURL, http.MethodPost, "/oauth/token", "", formType, "", exchangeForm, http.StatusOK)
+	var newChild struct {
+		Token string `json:"access_token"`
+	}
+	if json.Unmarshal(issued.body, &newChild) != nil || newChild.Token == "" {
+		t.Fatal("the original delegation could not exchange credentials immediately before stop")
+	}
+	s.secrets = append(s.secrets, newChild.Token)
+	issuedIdentity := publicProcessData[server.IntrospectIdentity](t, introspect(f.serverURL, newChild.Token))
+	if !issuedIdentity.Active || issuedIdentity.MemberID != s.childID || issuedIdentity.ExpiresAt <= time.Now().Unix() {
+		t.Fatal("the pre-stop token exchange did not return an active credential for the original child")
+	}
+	expiresAt[newChild.Token] = issuedIdentity.ExpiresAt
+
+	const stopRequest = "req_saas_stop_approved_invoice_agent"
+	checked(f.request(f.peerURL, http.MethodPost, "/v1/me/agents/"+s.parentID+"/stop", s.customer.token, jsonType, "", nil, http.StatusOK,
+		http.Header{"X-Request-Id": {stopRequest}}))
+	for _, node := range []string{f.serverURL, f.peerServerURL} {
+		for _, token := range []string{s.parentToken, s.childToken, newChild.Token} {
+			fields := publicProcessData[map[string]json.RawMessage](t, introspect(node, token))
+			if time.Now().Unix() >= expiresAt[token] {
+				t.Fatal("a credential reached its natural expiry before stop was verified")
+			}
+			if len(fields) != 1 || string(fields["active"]) != "false" {
+				t.Fatal("a stopped approval-chain credential remained active or disclosed its identity")
+			}
+		}
+	}
+	exchangeDenied := checked(f.request(f.principalURL, http.MethodPost, "/oauth/token", "", formType, "", exchangeForm, http.StatusBadRequest))
+	var oauthError map[string]string
+	if json.Unmarshal(exchangeDenied.body, &oauthError) != nil || len(oauthError) != 2 || oauthError["error"] != "invalid_grant" || oauthError["error_description"] == "" {
+		t.Fatal("the original exchange was not rejected with invalid_grant after stop")
+	}
+	stopped := events(url.Values{"action": {"agent.stop"}, "request_id": {stopRequest}})
+	if len(stopped) != 1 || stopped[0].Outcome != "success" || stopped[0].UserID != s.customer.userID || stopped[0].ActorID != s.customer.memberID ||
+		stopped[0].MemberID != s.parentID || stopped[0].ResourceType != "member" || stopped[0].ResourceID != s.parentID ||
+		stopped[0].SpaceID != s.customer.spaceID || len(stopped[0].OwnerChain) != 1 || stopped[0].OwnerChain[0].MemberID != s.customer.memberID {
+		t.Fatal("stop audit did not identify the same customer, parent and owner as the approval and denial")
+	}
+	consumed := events(url.Values{"action": {"approval.consume"}, "request_id": {successRequest}})
+	if len(consumed) != 1 || consumed[0].ResourceID != item.ID || consumed[0].ApplicationID != s.appID || consumed[0].MemberID != stopped[0].MemberID ||
+		len(consumed[0].OwnerChain) != 1 || consumed[0].OwnerChain[0].MemberID != stopped[0].OwnerChain[0].MemberID {
+		t.Fatal("stopping the Agent changed the original approval consumption audit or its owner chain")
+	}
 }
