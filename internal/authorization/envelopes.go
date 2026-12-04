@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/authz/delta"
 	"github.com/plystra/auth/internal/db"
 )
@@ -56,34 +57,26 @@ func (f *envelopeFacts) space(ctx context.Context, spaceID, permission string) (
 	if allowed, ok := f.spaceCache[key]; ok {
 		return allowed, nil
 	}
-	ancestors, err := spaceAncestorsQueries(ctx, f.q, spaceID)
+	lineage, err := f.q.CheckSpaceEnvelopeLineage(ctx, db.CheckSpaceEnvelopeLineageParams{SpaceID: spaceID, PermissionKey: permission})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
-		if errors.Is(err, errSpaceInactive) {
-			return false, nil
-		}
 		return false, err
 	}
-	chain := append([]string{spaceID}, ancestors...)
-	allowed := true
-	for i := len(chain) - 1; i >= 0; i-- {
-		_, err := f.q.GetSpace(ctx, db.GetSpaceParams{ID: chain[i]})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		mode, err := f.q.GetSpaceEnvelopePermission(ctx, db.GetSpaceEnvelopePermissionParams{SpaceID: chain[i], PermissionKey: permission})
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return false, err
-		}
-		allowed = allowed && mode.Valid
+	switch lineage.LineageStatus {
+	case "active":
+		f.spaceCache[key] = lineage.Permitted
+		return lineage.Permitted, nil
+	case "inactive":
+		return false, nil
+	case "cycle":
+		return false, apierr.New("INVALID_RESOURCE", "Space hierarchy contains a cycle")
+	case "too_deep":
+		return false, apierr.New("INVALID_RESOURCE", "Space hierarchy is too deep")
+	default:
+		return false, errors.New("unrecognized Space envelope lineage status")
 	}
-	f.spaceCache[key] = allowed
-	return allowed, nil
 }
 
 func (f *envelopeFacts) group(ctx context.Context, groupID, spaceID, permission string) (bool, error) {

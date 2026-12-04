@@ -186,6 +186,35 @@ LEFT JOIN space_envelope_entries e
  AND e.permission_id = (SELECT id FROM permissions WHERE key = sqlc.arg(permission_key))
 WHERE p.space_id = sqlc.arg(space_id);
 
+-- name: CheckSpaceEnvelopeLineage :one
+WITH RECURSIVE lineage AS (
+    SELECT s.id, s.parent_id, s.status, ARRAY[s.id] AS visited, 1 AS depth
+    FROM spaces s
+    WHERE s.id = sqlc.arg(space_id)
+    UNION ALL
+    SELECT parent.id, parent.parent_id, parent.status, array_append(child.visited, parent.id), child.depth + 1
+    FROM lineage child
+    JOIN spaces parent ON parent.id = child.parent_id
+    WHERE child.status = 'active' AND child.depth < 64 AND parent.id <> ALL(child.visited)
+)
+SELECT CASE
+           WHEN tail.status <> 'active' THEN 'inactive'
+           WHEN tail.parent_id IS NULL OR tail.parent_id = '' THEN 'active'
+           WHEN tail.parent_id = ANY(tail.visited) THEN 'cycle'
+           WHEN tail.depth = 64 THEN 'too_deep'
+           ELSE 'inactive'
+       END::text AS lineage_status,
+       NOT EXISTS (
+           SELECT 1
+           FROM lineage node
+           JOIN space_envelopes envelope ON envelope.space_id = node.id
+           LEFT JOIN space_envelope_entries entry
+               ON entry.space_id = envelope.space_id
+              AND entry.permission_id = (SELECT id FROM permissions WHERE key = sqlc.arg(permission_key))
+           WHERE entry.permission_id IS NULL
+       ) AS permitted
+FROM (SELECT status, parent_id, visited, depth FROM lineage ORDER BY depth DESC LIMIT 1) tail;
+
 -- name: GetGroupEnvelopePermission :one
 SELECT e.mode
 FROM group_envelopes p
