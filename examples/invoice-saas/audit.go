@@ -215,15 +215,16 @@ func (s *Store) deliverAudit(ctx context.Context, auth *AuthClient, id string) e
 }
 
 type AuditDeliveryStatus struct {
-	ID        string    `json:"id"`
-	InvoiceID string    `json:"invoice_id"`
-	Action    string    `json:"action"`
-	Outcome   string    `json:"outcome"`
-	State     string    `json:"state"`
-	AuditID   string    `json:"audit_id,omitempty"`
-	LastError string    `json:"last_error,omitempty"`
-	RequestID string    `json:"request_id"`
-	CreatedAt time.Time `json:"created_at"`
+	ID            string     `json:"id"`
+	InvoiceID     string     `json:"invoice_id"`
+	Action        string     `json:"action"`
+	Outcome       string     `json:"outcome"`
+	State         string     `json:"state"`
+	AuditID       string     `json:"audit_id,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	RequestID     string     `json:"request_id"`
+	CreatedAt     time.Time  `json:"created_at"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
 }
 
 func (s *Store) AuditStatus(ctx context.Context, after string, limit int) ([]AuditDeliveryStatus, error) {
@@ -245,8 +246,12 @@ func (s *Store) AuditStatusByRequest(ctx context.Context, requestID, after strin
 	}
 	result := make([]AuditDeliveryStatus, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, AuditDeliveryStatus{ID: row.ID, InvoiceID: row.InvoiceID, Action: row.Action, Outcome: row.Outcome,
-			State: row.State, AuditID: row.AuditID.String, LastError: row.LastError.String, RequestID: row.RequestID, CreatedAt: row.CreatedAt.Time})
+		status := AuditDeliveryStatus{ID: row.ID, InvoiceID: row.InvoiceID, Action: row.Action, Outcome: row.Outcome,
+			State: row.State, AuditID: row.AuditID.String, LastError: row.LastError.String, RequestID: row.RequestID, CreatedAt: row.CreatedAt.Time}
+		if row.NextAttemptAt.Valid {
+			status.NextAttemptAt = &row.NextAttemptAt.Time
+		}
+		result = append(result, status)
 	}
 	return result, nil
 }

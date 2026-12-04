@@ -7,9 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,7 +49,21 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	// Testcontainers may return localhost. The example requires a literal loopback IP for HTTP.
 	jwks := strings.Replace(f.peerURL, "http://localhost:", "http://127.0.0.1:", 1) + "/.well-known/jwks.json"
 	serverURL := strings.Replace(f.serverURL, "http://localhost:", "http://127.0.0.1:", 1)
-	business := cli.serve(t, issuer, jwks, serverURL, s.clientID, s.serverKey)
+	target, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatal("parse isolated Auth server URL")
+	}
+	forward := &httputil.ReverseProxy{Rewrite: func(req *httputil.ProxyRequest) { req.SetURL(target) }}
+	var auditUnavailable atomic.Bool
+	auditProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/server/v1/audit/events" && r.Header.Get("X-Request-Id") == successRequest && auditUnavailable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		forward.ServeHTTP(w, r)
+	}))
+	t.Cleanup(auditProxy.Close)
+	business, stopBusiness := cli.serve(t, issuer, jwks, auditProxy.URL, s.clientID, s.serverKey)
 
 	checked := func(r publicProcessResponse) publicProcessResponse {
 		t.Helper()
@@ -221,11 +238,36 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 		}
 	}()
 
+	auditUnavailable.Store(true)
 	success := approve(invoiceID, s.parentToken, successRequest, http.StatusOK)
 	approved := publicProcessData[invoicesaas.Invoice](t, success)
 	if success.decisionID == "" || approved.Status != "approved" || approved.Version != 2 || approved.ApprovedBy != s.parentID || approved.ApprovedAt == nil {
 		t.Fatal("parent retry did not persist one approved invoice version")
 	}
+	var successDeliveryID string
+	retryDeadline := time.Now().Add(15 * time.Second)
+	for successDeliveryID == "" && time.Now().Before(retryDeadline) {
+		deliveries := auditStatus("--request-id", successRequest)
+		if len(deliveries) != 1 || deliveries[0].InvoiceID != invoiceID || deliveries[0].Action != "invoice.approve" ||
+			deliveries[0].Outcome != "success" || deliveries[0].State != "pending" || deliveries[0].AuditID != "" {
+			t.Fatal("the approved invoice did not have one unconfirmed business receipt")
+		}
+		reply := deliveries[0]
+		if reply.LastError == "AUTH_REJECTED" && reply.NextAttemptAt != nil && reply.NextAttemptAt.After(time.Now().Add(5*time.Second)) {
+			successDeliveryID = reply.ID
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if successDeliveryID == "" {
+		t.Fatal("the approval receipt did not reach a durable scheduled retry")
+	}
+	if len(events(url.Values{"action": {"invoice.approve"}, "request_id": {successRequest}})) != 0 {
+		t.Fatal("central audit has a receipt for a blocked delivery")
+	}
+	stopBusiness()
+	auditUnavailable.Store(false)
+	business, _ = cli.serve(t, issuer, jwks, auditProxy.URL, s.clientID, s.serverKey)
 	replayed := rejection(approve(invoiceID, s.parentToken, "req_saas_replay_approval", http.StatusForbidden), "APPROVAL_REQUIRED")
 	if replayed.Details.DecisionID == "" || replayed.Details.ApprovalID != "" {
 		t.Fatal("replay of the stale draft created another approval")
@@ -466,8 +508,8 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 			}
 			if delivery.InvoiceID == invoiceID && delivery.Action == "invoice.approve" && delivery.Outcome == "success" {
 				matches++
-				if delivery.RequestID != successRequest || matches != 1 {
-					t.Fatal("successful approval was reported more than once or lost its request ID")
+				if delivery.ID != successDeliveryID || delivery.RequestID != successRequest || matches != 1 {
+					t.Fatal("restart changed or duplicated the successful approval receipt")
 				}
 				if delivery.State == "delivered" {
 					receipt = delivery.AuditID

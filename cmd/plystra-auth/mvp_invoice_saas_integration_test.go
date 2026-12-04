@@ -58,7 +58,7 @@ func (cli invoiceCLI) run(t *testing.T, args ...string) {
 	}
 }
 
-func (cli invoiceCLI) serve(t *testing.T, issuer, jwksURL, serverURL, clientID, key string) string {
+func (cli invoiceCLI) serve(t *testing.T, issuer, jwksURL, serverURL, clientID, key string) (string, func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -78,12 +78,13 @@ func (cli invoiceCLI) serve(t *testing.T, issuer, jwksURL, serverURL, clientID, 
 	exited := make(chan struct{})
 	var exitErr error
 	go func() { exitErr = cmd.Wait(); close(exited) }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		if cmd.Cancel != nil {
 			_ = cmd.Cancel()
 		}
 		<-exited
 	})
+	t.Cleanup(stop)
 	base := "http://" + address
 	client := http.Client{Timeout: time.Second}
 	deadline := time.NewTimer(20 * time.Second)
@@ -97,7 +98,7 @@ func (cli invoiceCLI) serve(t *testing.T, issuer, jwksURL, serverURL, clientID, 
 		case <-deadline.C:
 			t.Fatal("timed out waiting for Invoice SaaS")
 		case <-poll.C:
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/invoices/inv_ready", nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+"/readyz", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,8 +107,8 @@ func (cli invoiceCLI) serve(t *testing.T, issuer, jwksURL, serverURL, clientID, 
 				continue
 			}
 			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusUnauthorized {
-				return base
+			if resp.StatusCode == http.StatusNoContent {
+				return base, stop
 			}
 		}
 	}

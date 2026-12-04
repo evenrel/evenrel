@@ -28,7 +28,9 @@ SELECT d.id, d.invoice_id, d.action, d.outcome, d.request_id, d.created_at, d.au
     CASE WHEN d.audit_id IS NOT NULL THEN 'delivered'
          WHEN d.blocked THEN 'blocked'
          WHEN j.state IN ('discarded', 'cancelled') THEN 'failed'
-         ELSE 'pending' END::text AS state
+         ELSE 'pending' END::text AS state,
+    CASE WHEN d.audit_id IS NULL AND NOT d.blocked AND j.state IN ('scheduled', 'retryable')
+         THEN j.scheduled_at END::timestamptz AS next_attempt_at
 FROM invoice_audit_deliveries d LEFT JOIN river_job j ON j.id = d.river_job_id
 WHERE (sqlc.arg(after_id)::text = '' OR d.id > sqlc.arg(after_id))
     AND (sqlc.narg(request_filter)::text IS NULL OR d.request_id = sqlc.narg(request_filter))

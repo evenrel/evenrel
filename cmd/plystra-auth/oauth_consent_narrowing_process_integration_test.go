@@ -151,7 +151,7 @@ func TestOAuthConsentNarrowingAcrossAuthProcesses(t *testing.T) {
 		}
 		return "http://127.0.0.1:" + u.Port()
 	}
-	business := cli.serve(t, issuer, loopback(f.principalURL)+"/.well-known/jwks.json", loopback(f.peerServerURL), app.ClientID, key)
+	business, _ := cli.serve(t, issuer, loopback(f.principalURL)+"/.well-known/jwks.json", loopback(f.peerServerURL), app.ClientID, key)
 	child := publicProcessData[struct {
 		Agent struct {
 			ID string `json:"id"`

@@ -76,7 +76,9 @@ SELECT d.id, d.invoice_id, d.action, d.outcome, d.request_id, d.created_at, d.au
     CASE WHEN d.audit_id IS NOT NULL THEN 'delivered'
          WHEN d.blocked THEN 'blocked'
          WHEN j.state IN ('discarded', 'cancelled') THEN 'failed'
-         ELSE 'pending' END::text AS state
+         ELSE 'pending' END::text AS state,
+    CASE WHEN d.audit_id IS NULL AND NOT d.blocked AND j.state IN ('scheduled', 'retryable')
+         THEN j.scheduled_at END::timestamptz AS next_attempt_at
 FROM invoice_audit_deliveries d LEFT JOIN river_job j ON j.id = d.river_job_id
 WHERE ($1::text = '' OR d.id > $1)
     AND ($2::text IS NULL OR d.request_id = $2)
@@ -90,15 +92,16 @@ type ListAuditDeliveriesParams struct {
 }
 
 type ListAuditDeliveriesRow struct {
-	ID        string             `json:"id"`
-	InvoiceID string             `json:"invoice_id"`
-	Action    string             `json:"action"`
-	Outcome   string             `json:"outcome"`
-	RequestID string             `json:"request_id"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	AuditID   pgtype.Text        `json:"audit_id"`
-	LastError pgtype.Text        `json:"last_error"`
-	State     string             `json:"state"`
+	ID            string             `json:"id"`
+	InvoiceID     string             `json:"invoice_id"`
+	Action        string             `json:"action"`
+	Outcome       string             `json:"outcome"`
+	RequestID     string             `json:"request_id"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	AuditID       pgtype.Text        `json:"audit_id"`
+	LastError     pgtype.Text        `json:"last_error"`
+	State         string             `json:"state"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
 }
 
 func (q *Queries) ListAuditDeliveries(ctx context.Context, arg ListAuditDeliveriesParams) ([]ListAuditDeliveriesRow, error) {
@@ -120,6 +123,7 @@ func (q *Queries) ListAuditDeliveries(ctx context.Context, arg ListAuditDeliveri
 			&i.AuditID,
 			&i.LastError,
 			&i.State,
+			&i.NextAttemptAt,
 		); err != nil {
 			return nil, err
 		}

@@ -292,4 +292,18 @@ func TestInvoiceSaaSPostgresAndHTTP(t *testing.T) {
 			}
 		}
 	})
+	t.Run("ReadinessChecksBusinessDatabase", func(t *testing.T) {
+		reply.Store("unavailable")
+		before := checks.Load()
+		status, _, payload := request(http.MethodGet, "/readyz", "", "")
+		if status != http.StatusNoContent || len(payload) != 0 || checks.Load() != before {
+			t.Fatal("Invoice SaaS was not ready while only the remote authorization service was unavailable")
+		}
+		store.Close()
+		status, _, payload = request(http.MethodGet, "/readyz", "", "")
+		if status != http.StatusServiceUnavailable || !bytes.Contains(payload, []byte(`"code":"UNAVAILABLE"`)) ||
+			bytes.Contains(payload, []byte("closed pool")) || checks.Load() != before {
+			t.Fatal("readiness did not report the unavailable business database safely")
+		}
+	})
 }

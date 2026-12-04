@@ -64,11 +64,21 @@ func (a *API) Handler() http.Handler {
 	return route.Middleware(route.Principal, mux)
 }
 
-// Register declares the example's own business API. Authorization is always a
-// public HTTP call to Auth; no Auth domain service or database is accessed.
+// Register declares the example's readiness probe and business API. Business
+// authorization is performed through Auth's public API.
 func (a *API) Register(api huma.API) {
+	route.Register(api, route.NewSpec("invoice-saas.ready", "GET", "/readyz", route.Principal, "", []route.Subject{route.Public}, route.WithStatus(http.StatusNoContent)), a.ready)
 	route.Register(api, route.NewSpec("invoice-saas.read", "GET", "/invoices/{id}", route.Principal, "invoice:read", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.read)
 	route.Register(api, route.NewSpec("invoice-saas.approve", "POST", "/invoices/{id}/approve", route.Principal, "invoice:approve", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.approve)
+}
+
+func (a *API) ready(ctx context.Context, _ *struct{}) (*struct{}, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := a.Store.pool.Ping(ctx); err != nil {
+		return nil, apierr.New("UNAVAILABLE", "The Invoice SaaS database is unavailable.")
+	}
+	return &struct{}{}, nil
 }
 
 func (a *API) load(ctx context.Context, bearer, id string) (db.Invoice, secret.String, subjectIdentity, error) {

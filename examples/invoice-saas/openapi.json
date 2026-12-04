@@ -217,6 +217,27 @@
         },
         "summary": "invoice-saas.approve"
       }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "invoice-saas.ready",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "invoice-saas.ready"
+      }
     }
   }
 }
