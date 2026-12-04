@@ -8,12 +8,15 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -22,6 +25,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -294,22 +298,26 @@ func TestKeycloakExistingAccountLinksAndSignsInToRelyingParty(t *testing.T) {
 }
 
 func TestKeycloakDirectoryEmployeeLosesRelyingPartyAccessOnOffboarding(t *testing.T) {
-	testKeycloakDirectoryEmployee(t, "oidc", false)
+	testKeycloakDirectoryEmployee(t, "oidc", false, "")
+}
+
+func TestKeycloakDirectoryEmployeeUsesPOSTClientAuthentication(t *testing.T) {
+	testKeycloakDirectoryEmployee(t, "oidc", false, "client_secret_post")
 }
 
 func TestKeycloakSAMLDirectoryEmployeeLosesRelyingPartyAccessOnOffboarding(t *testing.T) {
-	testKeycloakDirectoryEmployee(t, "saml", false)
+	testKeycloakDirectoryEmployee(t, "saml", false, "")
 }
 
 func TestKeycloakDirectoryEmployeeCompletesAfterIssuerProcessExit(t *testing.T) {
-	testKeycloakDirectoryEmployee(t, "oidc", true)
+	testKeycloakDirectoryEmployee(t, "oidc", true, "")
 }
 
 func TestKeycloakSAMLDirectoryEmployeeCompletesAfterIssuerProcessExit(t *testing.T) {
-	testKeycloakDirectoryEmployee(t, "saml", true)
+	testKeycloakDirectoryEmployee(t, "saml", true, "")
 }
 
-func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailover bool) {
+func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailover bool, tokenAuthMethod string) {
 	t.Helper()
 	upstream := &http.Client{Timeout: 15 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
@@ -332,6 +340,11 @@ func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailove
 	issuer, transport := idp.issuer, idp.transport
 	upstream.Transport = transport
 	t.Cleanup(transport.CloseIdleConnections)
+	var postAuth *keycloakPostAuthProbe
+	if tokenAuthMethod == "client_secret_post" {
+		postAuth = &keycloakPostAuthProbe{next: transport, endpoint: issuer + "/protocol/openid-connect/token"}
+		upstream.Transport = postAuth
+	}
 
 	ctx := t.Context()
 	const adminID = "usr_human_rp"
@@ -358,9 +371,20 @@ func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailove
 		}
 		claim = keycloakSAMLDirectoryClaim
 	}
-	connection, err := rp.workforce.CreateConnection(admin, owner.ID, space.ID, input)
-	if err != nil {
-		t.Fatal(err)
+	var connection enterprise.Connection
+	var browser oidcBrowser
+	var lastStepTime time.Time
+	if postAuth != nil {
+		browser = newOIDCBrowser(t, rp)
+		enrollKeycloakConnectionTOTP(t, rp)
+		input.TokenEndpointAuthMethod = tokenAuthMethod
+		lastStepTime = time.Now()
+		connection = createKeycloakPOSTConnection(t, rp, space.ID, input, lastStepTime)
+	} else {
+		connection, err = rp.workforce.CreateConnection(admin, owner.ID, space.ID, input)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	var keycloak keycloakAdmin
 	if provider == "saml" {
@@ -417,7 +441,9 @@ func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailove
 		return result.etag
 	}
 
-	browser := newOIDCBrowser(t, rp)
+	if postAuth == nil {
+		browser = newOIDCBrowser(t, rp)
+	}
 	if processFailover {
 		attempt := employeeLifecycleData[account.SignInChallenge](t, client.send(t, http.MethodPost, "/v1/auth/sign-in", "", "application/json", "", map[string]string{"email": "rp@example.test"}))
 		signedIn := employeeLifecycleData[account.AuthResult](t, client.send(t, http.MethodPost, "/v1/auth/sign-in/"+attempt.AttemptID, "", "application/json", "", map[string]string{"password": browserFixturePassword}))
@@ -458,7 +484,14 @@ func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailove
 				exitPrimary()
 				exitPrimary = nil
 			}
+			var before int64
+			if postAuth != nil {
+				before = postAuth.attempts.Load()
+			}
 			loggedIn, _ = browser.request(t, http.MethodPost, path+"/sso/complete", payload, rp.host.URL, "", status)
+			if postAuth != nil && (postAuth.attempts.Load() != before+1 || postAuth.valid.Load() != before+1) {
+				t.Fatal("Auth did not send one Keycloak authorization-code exchange with client_secret_post")
+			}
 			if failedOver {
 				browser.request(t, http.MethodPost, path+"/sso/complete", payload, rp.host.URL, "", http.StatusBadRequest)
 			}
@@ -542,7 +575,10 @@ func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailove
 		admin := newKeycloakAdmin(t, upstream, issuer, adminPassword)
 		replaceSecret := rotateKeycloakOIDCClientSecret(t, admin)
 		consent(http.StatusBadRequest)
-		updateKeycloakOIDCConnectionSecret(t, rp, space.ID, connection, replaceSecret)
+		if postAuth == nil {
+			enrollKeycloakConnectionTOTP(t, rp)
+		}
+		updateKeycloakOIDCConnectionSecret(t, rp, space.ID, connection, replaceSecret, lastStepTime)
 		if after, _ := signIn(); after != subject {
 			t.Fatal("changing the Keycloak client secret changed the relying-party subject")
 		}
@@ -554,6 +590,74 @@ func testKeycloakDirectoryEmployee(t *testing.T, provider string, processFailove
 		client.send(t, http.MethodGet, "/oauth/userinfo", active.AccessToken, "", "", nil).requireStatus(t, http.StatusOK)
 		assertRevoked()
 	}
+}
+
+type keycloakPostAuthProbe struct {
+	next     http.RoundTripper
+	endpoint string
+	attempts atomic.Int64
+	valid    atomic.Int64
+}
+
+func (p *keycloakPostAuthProbe) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() == p.endpoint {
+		p.attempts.Add(1)
+		if req.Method == http.MethodPost && req.Header.Get("Authorization") == "" && req.GetBody != nil {
+			body, err := req.GetBody()
+			if err == nil {
+				data, readErr := io.ReadAll(io.LimitReader(body, 16<<10))
+				_ = body.Close()
+				form, parseErr := url.ParseQuery(string(data))
+				if readErr == nil && parseErr == nil && form.Get("grant_type") == "authorization_code" &&
+					form.Get("client_id") == keycloakClientID && form.Get("client_secret") != "" && form.Get("code_verifier") != "" {
+					p.valid.Add(1)
+				}
+			}
+		}
+	}
+	return p.next.RoundTrip(req)
+}
+
+func enrollKeycloakConnectionTOTP(t *testing.T, rp *humanRP) {
+	t.Helper()
+	request := map[string]string{"kind": "totp", "name": "connection updates"}
+	rp.publisherPost(t, "/v1/auth/step-up", map[string]any{
+		"operation": "me.factors.create", "password": browserFixturePassword, "request": request,
+	}, nil)
+	var enrollment struct {
+		Data struct {
+			ID     string `json:"factor_id"`
+			Secret string `json:"secret"`
+		}
+	}
+	rp.publisherPost(t, "/v1/me/factors", request, &enrollment)
+	if enrollment.Data.ID == "" || enrollment.Data.Secret == "" {
+		t.Fatal("connection administrator could not enroll a TOTP factor")
+	}
+	rp.factorSecret = secret.New(enrollment.Data.Secret)
+}
+
+func createKeycloakPOSTConnection(t *testing.T, rp *humanRP, spaceID string, in enterprise.ConnectionInput, at time.Time) enterprise.Connection {
+	t.Helper()
+	const operation = "sso_connections.create"
+	secretDigest, emptyDigest := sha256.Sum256([]byte(in.ClientSecret)), sha256.Sum256(nil)
+	rp.provePublisherRequest(t, operation, map[string]any{
+		"operation": operation, "space_id": spaceID, "name": in.Name, "provider": in.Provider,
+		"issuer": in.Issuer, "client_id": in.ClientID, "redirect_uri": in.RedirectURI, "token_endpoint_auth_method": in.TokenEndpointAuthMethod,
+		"groups_claim": "", "role_mappings": nil, "covers_subtree": false,
+		"client_secret_digest": hex.EncodeToString(secretDigest[:]), "saml_metadata_digest": hex.EncodeToString(emptyDigest[:]),
+	}, at)
+	client := employeeLifecycleClient{server: rp.host}
+	created := client.send(t, http.MethodPost, "/v1/spaces/"+spaceID+"/sso-connections", rp.session.AccessToken, "application/json", "", map[string]string{
+		"name": in.Name, "provider": in.Provider, "issuer": in.Issuer, "client_id": in.ClientID,
+		"client_secret": in.ClientSecret, "redirect_uri": in.RedirectURI, "token_endpoint_auth_method": in.TokenEndpointAuthMethod,
+	})
+	connection := employeeLifecycleData[enterprise.Connection](t, created)
+	if connection.ID == "" || connection.TokenEndpointAuthMethod != in.TokenEndpointAuthMethod ||
+		created.etag != connection.ETag() || bytes.Contains(created.body, []byte(in.ClientSecret)) {
+		t.Fatal("the configured OIDC connection did not preserve the POST method and hide its credential")
+	}
+	return connection
 }
 
 func verifyKeycloakOIDCSigningRollover(t *testing.T, admin keycloakAdmin, issuer string, signIn func()) {
@@ -615,28 +719,30 @@ func rotateKeycloakOIDCClientSecret(t *testing.T, admin keycloakAdmin) secret.St
 	return secret.New(replacement.Value)
 }
 
-func updateKeycloakOIDCConnectionSecret(t *testing.T, rp *humanRP, spaceID string, connection enterprise.Connection, replacement secret.String) {
+func updateKeycloakOIDCConnectionSecret(t *testing.T, rp *humanRP, spaceID string, connection enterprise.Connection, replacement secret.String, lastStepTime time.Time) {
 	t.Helper()
-	rp.workforce.Sessions.Factors = &factor.Service{Store: rp.st, DataKey: secret.New(strings.Repeat("d", 32))}
-	enrollment, err := rp.workforce.Sessions.Factors.BeginTOTP(t.Context(), "usr_human_rp", "rp@example.test")
-	if err != nil {
-		t.Fatal(err)
+	if freshPeriod := lastStepTime.Truncate(30 * time.Second).Add(30 * time.Second); time.Now().Before(freshPeriod) {
+		timer := time.NewTimer(time.Until(freshPeriod))
+		defer timer.Stop()
+		select {
+		case <-t.Context().Done():
+			t.Fatal("waiting for a fresh connection update TOTP was canceled")
+		case <-timer.C:
+		}
 	}
-	mfa, err := totp.GenerateCode(enrollment.Secret.Value(), time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
+	rp.provePublisherRequest(t, enterprise.SSOConnectionUpdateOperation,
+		enterprise.OIDCClientSecretUpdateRequest(spaceID, connection.ID, connection.ETag(), replacement), time.Now())
 	client := employeeLifecycleClient{server: rp.host}
 	const jsonType = "application/json"
-	client.send(t, http.MethodPost, "/v1/auth/step-up", rp.session.AccessToken, jsonType, "", map[string]any{
-		"operation": enterprise.SSOConnectionUpdateOperation, "mfa_code": mfa,
-		"request": enterprise.OIDCClientSecretUpdateRequest(spaceID, connection.ID, connection.ETag(), replacement),
-	}).requireStatus(t, http.StatusOK)
 	updated := client.send(t, http.MethodPatch, "/v1/spaces/"+spaceID+"/sso-connections/"+connection.ID,
 		rp.session.AccessToken, jsonType, connection.ETag(), map[string]string{"client_secret": replacement.Value()})
 	updated.requireStatus(t, http.StatusOK)
 	if updated.etag == "" || updated.etag == connection.ETag() || bytes.Contains(updated.body, []byte(replacement.Value())) {
 		t.Fatal("connection rotation did not advance the version or exposed the credential")
+	}
+	result := employeeLifecycleData[enterprise.Connection](t, updated)
+	if result.TokenEndpointAuthMethod != connection.TokenEndpointAuthMethod {
+		t.Fatal("connection rotation changed the configured token authentication method")
 	}
 	var auditBody string
 	if err := rp.st.Pool.QueryRow(t.Context(), `SELECT metadata::text FROM audit_logs

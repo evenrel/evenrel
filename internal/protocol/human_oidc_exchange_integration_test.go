@@ -120,8 +120,10 @@ func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, c
 	if err != nil {
 		t.Fatal(err)
 	}
+	if managed || upstream != nil {
+		sessions.Factors = &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32)), StepUp: sessions}
+	}
 	if managed {
-		sessions.Factors = &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32))}
 		authz.StepUp, apps.Authorization, apps.StepUp = sessions, authz, sessions
 	}
 	accounts := &account.Service{Store: st, Sessions: sessions, Passwords: security.DefaultPasswordHasher(), Authorization: authz}
