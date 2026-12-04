@@ -42,6 +42,7 @@ func (h HTTP) Register(mux route.HandlerMux) {
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.metadata", "GET", "/.well-known/oauth-authorization-server", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.metadata))
 	route.RegisterNonJSON(mux, route.NewSpec("oidc.metadata", "GET", "/.well-known/openid-configuration", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.metadata))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.authorize", "GET", "/oauth/authorize", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.authorize))
+	route.RegisterNonJSON(mux, route.NewSpec("oidc.hosted.asset", "GET", "/oidc/assets/{asset}", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.hostedAsset))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.consent", "POST", "/oauth/authorize", route.Principal, "", []route.Subject{route.User}, route.WithNonJSON(), route.WithMaxBodyBytes(64<<10)), http.HandlerFunc(h.consent))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.token", "POST", "/oauth/token", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.token))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.revoke", "POST", "/oauth/revoke", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.revoke))
@@ -86,6 +87,9 @@ func (h HTTP) metadata(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, document)
 }
 func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "Accept")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	q, queryErr := url.ParseQuery(r.URL.RawQuery)
 	if queryErr != nil {
 		writeErr(w, apierr.New("invalid_request", "authorization query is invalid"))
@@ -143,6 +147,9 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 	if containsString(scopes, "openid") {
 		if q.Get("resource") != "" {
 			writeErr(w, apierr.New("invalid_target", "user sign-in does not accept a business resource"))
+			return
+		}
+		if client.HumanOIDCEnabled && h.HostedOrigin != "" && acceptsHostedPage(r.Header.Values("Accept")) && serveHostedPage(w) {
 			return
 		}
 		request, err := h.Applications.StartOIDCLogin(r.Context(), application.OIDCLoginRequestInput{

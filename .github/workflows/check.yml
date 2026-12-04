@@ -22,8 +22,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
       - name: Run checks
         run: make check
+      - name: Install Chromium for hosted sign-in
+        working-directory: web/hosted
+        run: bun x playwright install --with-deps chromium
+      - name: Verify hosted sign-in through an HTTPS browser
+        run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
       - name: Verify workforce login failover, domain recovery, role mapping and account linking
         run: go test -tags interop -race ./internal/protocol -run '^TestKeycloak((SAML)?DirectoryEmployeeCompletesAfterIssuerProcessExit|WorkforceRecoversFromForcedDomainOutage|Workforce(OIDC|SAML)UsesCurrentRoleMapping|ExistingAccountLinksSAMLAndSignsInToRelyingParty)$' -count=1
       - name: Verify directory access lifecycle and upstream credential rotation

@@ -1,0 +1,170 @@
+//go:build browser
+
+package main
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"maps"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+)
+
+func TestHostedOIDCThroughPublicProcess(t *testing.T) {
+	const jsonType = "application/json"
+	edge := httptest.NewUnstartedServer(nil)
+	t.Cleanup(edge.Close)
+	edge.TLS = &tls.Config{Certificates: []tls.Certificate{hostedLoopbackCertificate(t)}, MinVersion: tls.VersionTLS12}
+	issuer := "https://" + strings.Replace(edge.Listener.Addr().String(), "127.0.0.1", "localhost", 1)
+	f := startPublicAuthProcess(t, issuer)
+	backend, err := url.Parse(f.principalURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge.Config.Handler = httputil.NewSingleHostReverseProxy(backend)
+	edge.StartTLS()
+
+	received := make(chan url.Values, 2)
+	rp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" || r.Referer() != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		received <- r.URL.Query()
+		_, _ = io.WriteString(w, "Returned to the relying party.")
+	}))
+	t.Cleanup(rp.Close)
+	redirect := rp.URL + "/callback"
+
+	const approvedEmail = "publisher@example.test"
+	const deniedEmail = "reader@example.test"
+	publisher := f.registerSpaceAdmin(t, approvedEmail, "Publisher", "publisher")
+	reader := f.registerSpaceAdmin(t, deniedEmail, "Reader", "reader")
+	f.request(f.principalURL, http.MethodPost, "/v1/spaces/"+publisher.spaceID+"/grants",
+		publisher.token, jsonType, "", map[string]any{
+			"grantee": map[string]string{"member_id": publisher.memberID}, "permissions": []string{"auth.applications:manage"},
+			"scope": "space", "anchor_space_id": publisher.spaceID,
+		}, http.StatusOK)
+	factor := publisher.enrollTOTP()
+	registration := map[string]any{
+		"name": "Example Relying Party", "visibility": "private", "redirect_uris": []string{redirect},
+		"manifest_permissions": []string{}, "human_oidc_enabled": true,
+	}
+	proof := maps.Clone(registration)
+	proof["space_id"] = publisher.spaceID
+	f.step(f.principalURL, publisher.token, factor, "applications.register", proof)
+	application := publicProcessData[struct {
+		ClientID string `json:"client_id"`
+	}](t, f.request(f.principalURL, http.MethodPost, "/v1/spaces/"+publisher.spaceID+"/applications",
+		publisher.token, jsonType, "", registration, http.StatusOK))
+
+	ctx := oidc.ClientContext(t.Context(), edge.Client())
+	provider, err := oidc.NewProvider(ctx, issuer)
+	if err != nil {
+		t.Fatal("discover disposable Auth issuer", err)
+	}
+	oauth := oauth2.Config{ClientID: application.ClientID, Endpoint: provider.Endpoint(), Scopes: []string{"openid", "email"}, RedirectURL: redirect}
+	oauth.Endpoint.AuthStyle = oauth2.AuthStyleInParams
+	verifier, nonce, approvedState, deniedState := f.random(), f.random(), f.random(), f.random()
+	authorize := func(state string) string {
+		return oauth.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier))
+	}
+	legacy, err := edge.Client().Get(authorize(f.random()))
+	if err != nil {
+		t.Fatal("read authorization through the JSON client", err)
+	}
+	_ = legacy.Body.Close()
+	if legacy.StatusCode != http.StatusOK || legacy.Header.Get("Content-Type") != jsonType || len(legacy.Cookies()) != 0 {
+		t.Fatal("the JSON authorization client did not retain the unbound request flow")
+	}
+
+	// The browser runs separately and interacts only with Auth's HTTPS principal
+	// listener and the relying party's registered callback.
+	browser := exec.CommandContext(t.Context(), "bun", "run", "browser")
+	browser.Dir = "../../web"
+	code := f.nextTOTP(factor)
+	browser.Env = append(os.Environ(),
+		"PLYSTRA_TEST_APPROVE_URL="+authorize(approvedState),
+		"PLYSTRA_TEST_APPROVE_EMAIL="+approvedEmail,
+		"PLYSTRA_TEST_APPROVE_PASSWORD="+publisher.password,
+		"PLYSTRA_TEST_APPROVE_TOTP="+code,
+		"PLYSTRA_TEST_DENY_URL="+authorize(deniedState),
+		"PLYSTRA_TEST_DENY_EMAIL="+deniedEmail,
+		"PLYSTRA_TEST_DENY_PASSWORD="+reader.password,
+		"PLYSTRA_TEST_RP_CALLBACK="+redirect,
+		"PLYSTRA_TEST_SERVER_URL="+f.serverURL,
+		"PLYSTRA_TEST_OPS_URL="+f.opsURL,
+	)
+	output, err := browser.CombinedOutput()
+	redact := strings.NewReplacer(publisher.password, "[redacted]", reader.password, "[redacted]", code, "[redacted]")
+	if err != nil {
+		t.Fatalf("hosted browser acceptance failed: %v\n%s", err, redact.Replace(string(output)))
+	}
+	t.Logf("hosted browser acceptance:\n%s", redact.Replace(string(output)))
+	callbacks := make(map[string]url.Values, 2)
+	for range 2 {
+		select {
+		case result := <-received:
+			callbacks[result.Get("state")] = result
+		case <-time.After(time.Second):
+			t.Fatal("the relying party did not receive both browser decisions")
+		}
+	}
+	if denied := callbacks[deniedState]; denied.Get("error") != "access_denied" || denied.Get("code") != "" {
+		t.Fatal("the relying party did not receive its state and access_denied")
+	}
+	approved := callbacks[approvedState]
+	if approved.Get("code") == "" || approved.Get("error") != "" {
+		t.Fatal("the relying party did not receive its state and authorization code")
+	}
+	if _, err := oauth.Exchange(ctx, approved.Get("code"), oauth2.VerifierOption(f.random())); err == nil {
+		t.Fatal("the relying party exchanged a code without the original verifier")
+	}
+	tokens, err := oauth.Exchange(ctx, approved.Get("code"), oauth2.VerifierOption(verifier))
+	if err != nil || tokens.RefreshToken != "" {
+		t.Fatal("the relying party could not exchange the browser authorization code")
+	}
+	rawID, _ := tokens.Extra("id_token").(string)
+	identity, err := provider.Verifier(&oidc.Config{ClientID: application.ClientID}).Verify(ctx, rawID)
+	if err != nil || identity.Nonce != nonce || identity.Subject != publisher.userID {
+		t.Fatal("relying party did not receive the signed OIDC identity, audience and original nonce")
+	}
+	info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(tokens))
+	if err != nil || info.Subject != publisher.userID || info.Email != approvedEmail {
+		t.Fatal("the approved identity and email were unavailable to the relying party")
+	}
+}
+
+func hostedLoopbackCertificate(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal("generate TLS key for the test issuer", err)
+	}
+	now := time.Now()
+	certificate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{"localhost"},
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, certificate, certificate, key.Public(), key)
+	if err != nil {
+		t.Fatal("generate TLS certificate for the test issuer", err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}

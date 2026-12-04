@@ -1,0 +1,5 @@
+node_modules/
+dist/hosted/
+hosted/src/generated/
+playwright-report/
+test-results/

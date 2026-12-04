@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  color: #172328;
+  background: #f2f5f4;
+  font-family: system-ui, sans-serif;
+}
+
+.sign-in {
+  @apply grid min-h-dvh place-items-center px-4 py-10;
+}
+
+.sign-in__panel {
+  @apply w-full max-w-md rounded-2xl border bg-white p-6 sm:p-9;
+  border-color: #d8e1df;
+  box-shadow: 0 12px 40px #1723280d;
+  overflow-wrap: anywhere;
+}
+
+.wordmark {
+  @apply mb-9 text-sm font-semibold;
+  color: #215c51;
+}
+
+h1 {
+  @apply mb-2 text-3xl font-semibold;
+}
+
+h1:focus {
+  outline: none;
+}
+
+p {
+  @apply leading-relaxed;
+}
+
+p strong {
+  font-weight: 650;
+}
+
+form {
+  @apply mt-6 grid gap-3;
+}
+
+label {
+  @apply text-sm font-medium;
+}
+
+input {
+  @apply min-w-0 rounded-lg border bg-white px-3 py-2.5;
+  border-color: #829691;
+}
+
+input:focus-visible,
+.button:focus-visible,
+.change-email:focus-visible {
+  outline: 2px solid #215c51;
+  outline-offset: 3px;
+}
+
+.button {
+  @apply cursor-pointer rounded-lg border px-4 py-2.5 font-semibold;
+  border-color: #215c51;
+  color: #fff;
+  background: #215c51;
+}
+
+.button:hover:not(:disabled) {
+  background: #16483e;
+}
+
+.button:disabled {
+  @apply cursor-wait opacity-60;
+}
+
+.button--secondary {
+  border-color: #829691;
+  color: inherit;
+  background: #fff;
+}
+
+.button--secondary:hover:not(:disabled) {
+  background: #f2f5f4;
+}
+
+.change-email {
+  @apply justify-self-center cursor-pointer rounded-sm text-sm underline underline-offset-4;
+  color: #215c51;
+}
+
+.change-email:disabled {
+  @apply cursor-wait opacity-60;
+}
+
+.account {
+  @apply my-4 border-b pb-4 text-sm;
+  border-color: #d8e1df;
+}
+
+.scope-list {
+  @apply my-4 list-disc space-y-1 pl-5 text-sm;
+}
+
+.actions {
+  @apply mt-6 flex flex-wrap justify-end gap-3;
+}
+
+.error {
+  @apply text-sm;
+  color: #8e251d;
+}

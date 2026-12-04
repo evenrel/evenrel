@@ -68,8 +68,8 @@ see the [Invoice SaaS backend](examples/invoice-saas/README.md).
    A hosted OIDC interaction can use an enterprise OIDC connection registered with the HTTPS
    issuer origin and the `/oidc/upstream` callback path. The same-origin page submits the IdP
    code and state to `/v1/auth/oidc-interactions/{id}/sso/complete` with the original interaction
-   cookie. Auth returns the next consent step and signed-in account. The built-in hosted pages
-   are still under development.
+   cookie. Auth returns the next consent step and signed-in account. The built-in password and
+   TOTP page routes users with a required enterprise method back to their application's sign-in.
 4. On departure, use SCIM to set `active=false` with the current resource `If-Match` value.
    Related sessions and refresh credentials lose online access on commit, including sessions
    established through that binding before switching members. Reprovisioned employees sign in again.
@@ -343,18 +343,35 @@ through the running Auth services.
    one-time client secret.
 2. Load the issuer's OpenID configuration from `/.well-known/openid-configuration`.
    Begin a code request with `scope=openid`, unique state and nonce, and a PKCE S256
-   challenge. The authorization API returns the pending request for authenticated consent.
-3. Submit the consent decision to `POST /oauth/authorize` with a user access token.
-   The application receives the code at its registered callback after consent navigation.
+   challenge. Navigate the user's browser to the advertised authorization endpoint. With an HTTPS
+   issuer and a build that includes the hosted bundle, Auth prompts for email, password and any
+   enrolled TOTP factor. The user sees the application name, account and requested information
+   before choosing **Allow sign-in** or **Deny**.
+3. Receive the browser at the registered callback. Approval includes the code and original state.
+   Denial includes `error=access_denied` and the original state.
    Verify state, exchange the code with its original callback and PKCE verifier, and validate
    the signed ID token against the issuer's JWKS, issuer, audience, expiry and original nonce.
 4. Use the returned access token with UserInfo for approved claims. To roll a confidential
    client's credentials, use `POST /v1/applications/{app_id}/oauth-client-secret/rotate`
    with request-bound step-up and choose the old secret's overlap window.
 
+Build the binary with `make build` or the Dockerfile to include the hosted bundle. Serve the
+principal listener through a TLS proxy at the exact public `PLYSTRA_AUTH_ISSUER` origin.
+The HTTP Compose default supports the authorization JSON API. API clients can request JSON
+explicitly and submit their authenticated consent to `POST /oauth/authorize` with a user access token.
+
 ## Verify a checkout
 
-Install the Go version declared in [go.mod](go.mod), Make and Docker. Run `make check` from
-a clean checkout for generated-file consistency, lint, race-enabled tests, vet and
-vulnerability checks. Integration tests start disposable PostgreSQL containers. The race-enabled
-suite allows 25 minutes per package for the real-time TOTP and multi-process tests.
+Install the Go version declared in [go.mod](go.mod), Bun 1.3.14, Make and Docker. Run `make check`
+from a clean checkout for generated-file consistency, frontend checks and build, lint,
+race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL
+containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
+multi-process tests.
+
+For the hosted page, install Playwright Chromium after `make web-check` and run the separate
+browser gate.
+
+```sh
+(cd web/hosted && bun x playwright install chromium)
+go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
+```

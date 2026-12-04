@@ -1,12 +1,12 @@
 GO ?= go
 
 ifeq ($(OS),Windows_NT)
-WEB_CHECK = if exist web (cd web && bun run typecheck && bun run test --run)
+WEB_CHECK = if exist web (cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build)
 else
-WEB_CHECK = if [ -d web ]; then cd web && bun run typecheck && bun run test --run; fi
+WEB_CHECK = if [ -d web ]; then cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build; fi
 endif
 
-.PHONY: gen check web-check dev test build migrate openapi
+.PHONY: gen check web-check web-build dev test build migrate openapi
 
 gen:
 	$(GO) tool sqlc generate
@@ -28,13 +28,16 @@ check: gen
 web-check:
 	@$(WEB_CHECK)
 
+web-build:
+	cd web && bun install --frozen-lockfile && bun run build
+
 dev:
 	docker compose -f docker-compose.dev.yml up --build
 
 test:
 	$(GO) test ./...
 
-build:
+build: web-build
 	$(GO) build ./cmd/plystra-auth
 
 migrate:

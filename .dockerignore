@@ -4,6 +4,12 @@
 **/.env.*
 !**/.env.example
 schema/schema.sql
-openapi
+openapi/*
+!openapi/principal.json
 testdata
 **/*_test.go
+web/**/node_modules
+web/hosted/src/generated
+web/dist/hosted
+web/**/test-results
+web/**/playwright-report
