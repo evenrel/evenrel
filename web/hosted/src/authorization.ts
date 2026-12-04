@@ -4,9 +4,11 @@ import type { components, paths } from "./generated/principal";
 export type Interaction = components["schemas"]["OidcBrowserState"];
 export type Decision = components["schemas"]["OidcBrowserDecisionInputBody"]["decision"];
 export type Authentication = components["schemas"]["OidcBrowserAuthenticateInputBody"];
+type UpstreamAuthorization = components["schemas"]["OidcBrowserSSOInputBody"];
 
 const api = createClient<paths>({ credentials: "same-origin", redirect: "error" });
 api.use({ onError: () => new Error("Auth could not be reached. Check your connection and try again.") });
+const upstreamInteractionKey = "plystra-auth:upstream-interaction";
 
 export function authorizationParameters(search: URLSearchParams): components["schemas"]["OidcBrowserStartInputBody"] {
   const maxAge = search.get("max_age");
@@ -61,6 +63,50 @@ export async function authenticate(id: string, body: Authentication): Promise<In
   return data.data;
 }
 
+export function startUpstream(interaction: Interaction): boolean {
+  if (interaction.next_step !== "sso" || interaction.authorization_method || !interaction.authorization_url) {
+    return false;
+  }
+  const destination = new URL(interaction.authorization_url);
+  if (destination.protocol !== "https:") {
+    throw new Error("Your organization’s sign-in address is unavailable.");
+  }
+  // The interaction ID locates the request. Its HttpOnly cookie proves browser ownership.
+  sessionStorage.setItem(upstreamInteractionKey, interaction.id);
+  window.location.assign(destination);
+  return true;
+}
+
+export function upstreamAuthorization(search: string): UpstreamAuthorization {
+  const query = new URLSearchParams(search);
+  const [code, ...extraCodes] = query.getAll("code");
+  const [state, ...extraStates] = query.getAll("state");
+  if (query.has("error") || !code || !state || extraCodes.length || extraStates.length) {
+    throw new Error("Your organization’s sign-in could not be completed. Return to your application and try again.");
+  }
+  return { code, state };
+}
+
+export async function continueUpstream(): Promise<Interaction> {
+  const search = window.location.search;
+  const fragment = window.location.hash;
+  if (search || fragment) {
+    window.history.replaceState(window.history.state, "", window.location.pathname);
+  }
+  const id = sessionStorage.getItem(upstreamInteractionKey);
+  if (!id || fragment) {
+    throw new Error("This sign-in link has expired. Return to your application and try again.");
+  }
+  const params = { path: { id } };
+  const response = search
+    ? await api.POST("/v1/auth/oidc-interactions/{id}/sso/complete", { params, body: upstreamAuthorization(search) })
+    : await api.GET("/v1/auth/oidc-interactions/{id}", { params });
+  if (response.data?.data.next_step !== "consent") {
+    throw new Error("Your organization’s sign-in could not be completed. Return to your application and try again.");
+  }
+  return response.data.data;
+}
+
 export async function decide(id: string, decision: Decision): Promise<void> {
   const { data } = await api.POST("/v1/auth/oidc-interactions/{id}/decision", {
     params: { path: { id } },
@@ -68,6 +114,9 @@ export async function decide(id: string, decision: Decision): Promise<void> {
   });
   if (!data) {
     throw new Error("We could not record your decision. Return to your application and try again.");
+  }
+  if (window.location.pathname === "/oidc/upstream") {
+    sessionStorage.removeItem(upstreamInteractionKey);
   }
   // The server revalidates the relying party's registered callback before returning it.
   window.location.assign(data.data.redirect_to);

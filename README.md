@@ -73,11 +73,11 @@ see the [Invoice SaaS backend](examples/invoice-saas/README.md).
    The employee's `externalId` must exactly match the selected IdP claim.
 3. Start the employee's login at `GET /v1/sso/{connection_id}/start` and submit the IdP
    response to the matching callback. The account can renew its session at `/v1/auth/refresh`.
-   A hosted OIDC interaction can use an enterprise OIDC connection registered with the HTTPS
-   issuer origin and the `/oidc/upstream` callback path. The same-origin page submits the IdP
-   code and state to `/v1/auth/oidc-interactions/{id}/sso/complete` with the original interaction
-   cookie. Auth returns the next consent step and signed-in account. The built-in password and
-   TOTP page routes users with a required enterprise method back to their application's sign-in.
+   For the built-in application sign-in page, register the enterprise OIDC callback at
+   `/oidc/upstream` on the exact HTTPS Auth issuer origin. When an employee enters an email from
+   a verified domain that requires this connection, Auth sends the browser to the IdP and then
+   resumes consent for the original application. Use the same browser tab throughout the prompt.
+   The registered connection and the verified upstream credentials determine the signed-in account.
 4. On departure, use SCIM to set `active=false` with the current resource `If-Match` value.
    Related sessions and refresh credentials lose online access on commit, including sessions
    established through that binding before switching members. Reprovisioned employees sign in again.
@@ -376,10 +376,11 @@ race-enabled tests, vet and vulnerability checks. Integration tests start dispos
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
 multi-process tests.
 
-For the hosted page, install Playwright Chromium after `make web-check` and run the separate
-browser gate.
+For the hosted page, install Playwright Chromium after `make web-check` and run the browser gates.
+The workforce gate starts a disposable Keycloak instance.
 
 ```sh
 (cd web/hosted && bun x playwright install chromium)
 go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
+go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
 ```

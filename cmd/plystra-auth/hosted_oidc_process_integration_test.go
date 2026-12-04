@@ -95,7 +95,7 @@ func TestHostedOIDCThroughPublicProcess(t *testing.T) {
 
 	// The browser runs separately and interacts only with Auth's HTTPS principal
 	// listener and the relying party's registered callback.
-	browser := exec.CommandContext(t.Context(), "bun", "run", "browser")
+	browser := exec.CommandContext(t.Context(), "bun", "run", "browser", "hosted-oidc.spec.ts")
 	browser.Dir = "../../web"
 	code := f.nextTOTP(factor)
 	browser.Env = append(os.Environ(),

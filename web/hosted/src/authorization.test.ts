@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { authorizationParameters } from "./authorization";
+import { authorizationParameters, upstreamAuthorization } from "./authorization";
 
 test("forwards the original authorization parameters without importing request handles", () => {
   const query = new URLSearchParams({
@@ -25,4 +25,21 @@ test("forwards the original authorization parameters without importing request h
   });
   query.delete("max_age");
   expect(authorizationParameters(query)).not.toHaveProperty("max_age");
+});
+
+test("extracts a single upstream code and state", () => {
+  expect(upstreamAuthorization("?code=code%2Bvalue&state=state%20value&session_state=provider-optional")).toEqual({
+    code: "code+value",
+    state: "state value",
+  });
+});
+
+test.each([
+  "?code=code",
+  "?state=state&code=",
+  "?code=code&code=another&state=state",
+  "?code=code&state=state&state=another",
+  "?code=code&state=state&error=access_denied",
+])("rejects incomplete, ambiguous or denied upstream responses (%s)", (query) => {
+  expect(() => upstreamAuthorization(query)).toThrow("could not be completed");
 });

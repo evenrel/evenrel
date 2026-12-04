@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { authenticate, decide, identify, startInteraction, type Decision, type Interaction } from "./authorization";
+import { authenticate, continueUpstream, decide, identify, startInteraction, startUpstream, type Decision, type Interaction } from "./authorization";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -13,34 +13,41 @@ const queryClient = new QueryClient({
 });
 
 function AuthorizationPage() {
-  const [interaction, setInteraction] = useState<Interaction>();
   const request = useQuery({
     queryKey: ["authorize", window.location.search],
     queryFn: () => startInteraction(new URLSearchParams(window.location.search)),
     staleTime: Infinity,
   });
-  const active = interaction ?? request.data;
+  if (request.error) return <SignInFailure message={request.error.message} />;
+  if (!request.data) return <h1 role="status">Preparing sign-in…</h1>;
+  return <SignIn initial={request.data} />;
+}
+
+function UpstreamPage() {
+  const request = useQuery({
+    queryKey: ["upstream"],
+    queryFn: continueUpstream,
+    staleTime: Infinity,
+  });
+  if (request.error) return <SignInFailure message={request.error.message} />;
+  if (!request.data) return <h1 role="status">Completing organization sign-in…</h1>;
+  return <SignIn initial={request.data} />;
+}
+
+function SignInFailure({ message }: { message: string }) {
   return (
-    <main className="sign-in">
-      <section className="sign-in__panel" aria-label="Plystra Auth sign-in">
-        <p className="wordmark">Plystra Auth</p>
-        {request.isPending && <h1 role="status">Preparing sign-in…</h1>}
-        {request.isError && (
-          <>
-            <h1>Sign-in unavailable</h1>
-            <p role="alert">{request.error.message}</p>
-          </>
-        )}
-        {active && <SignIn key={active.next_step} interaction={active} onContinue={setInteraction} />}
-      </section>
-    </main>
+    <>
+      <h1>Sign-in unavailable</h1>
+      <p role="alert">{message}</p>
+    </>
   );
 }
 
-function SignIn({ interaction, onContinue }: { interaction: Interaction; onContinue: (next: Interaction) => void }) {
+function SignIn({ initial }: { initial: Interaction }) {
+  const [interaction, setInteraction] = useState(initial);
   const { id, client_name: clientName, next_step: step } = interaction;
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => heading.current?.focus(), [step]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -107,7 +114,7 @@ function SignIn({ interaction, onContinue }: { interaction: Interaction; onConti
         const next = step === "identify"
           ? await identify(id, value)
           : await authenticate(id, step === "password" ? { password: value } : { mfa_code: value });
-        onContinue(next);
+        if (!startUpstream(next)) setInteraction(next);
       });
     }
   }
@@ -116,7 +123,7 @@ function SignIn({ interaction, onContinue }: { interaction: Interaction; onConti
     <>
       <h1 tabIndex={-1} ref={heading}>{step === "totp" ? "Verify it’s you" : "Sign in"}</h1>
       <p>{step === "totp" ? "Enter the six-digit code from your authenticator app." : <>Continue to <strong>{clientName}</strong>.</>}</p>
-      <form onSubmit={onSubmit}>
+      <form key={step} onSubmit={onSubmit}>
         <label htmlFor={step}>{label}</label>
         <input id={step} name="value" required disabled={pending} {...field} />
         {error && <p className="error" role="alert">{error}</p>}
@@ -136,9 +143,15 @@ function SignIn({ interaction, onContinue }: { interaction: Interaction; onConti
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <BrowserRouter>
-      <Routes>
-        <Route path="/oauth/authorize" element={<AuthorizationPage />} />
-      </Routes>
+      <main className="sign-in">
+        <section className="sign-in__panel" aria-label="Plystra Auth sign-in">
+          <p className="wordmark">Plystra Auth</p>
+          <Routes>
+            <Route path="/oauth/authorize" element={<AuthorizationPage />} />
+            <Route path="/oidc/upstream" element={<UpstreamPage />} />
+          </Routes>
+        </section>
+      </main>
     </BrowserRouter>
   </QueryClientProvider>,
 );

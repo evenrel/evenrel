@@ -24,6 +24,7 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   for (const plane of ["SERVER_URL", "OPS_URL"]) {
     expect((await page.request.get(fixture(plane) + script)).status()).toBe(404);
     expect((await page.request.get(fixture(plane) + "/oauth/authorize")).status()).toBe(404);
+    expect((await page.request.get(fixture(plane) + "/oidc/upstream")).status()).toBe(404);
   }
 
   const cookies = await page.context().cookies(page.url());

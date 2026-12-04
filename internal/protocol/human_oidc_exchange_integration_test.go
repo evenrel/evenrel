@@ -67,6 +67,11 @@ func newConfiguredHumanRP(t *testing.T, managed bool, upstream *oidcTestProvider
 
 func newHumanRPWithWorkforce(t *testing.T, managed bool, upstream *http.Client) *humanRP {
 	t.Helper()
+	return newHumanRPWithCallback(t, managed, upstream, "https://rp.example.test/callback")
+}
+
+func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, callback string) *humanRP {
+	t.Helper()
 	ctx := t.Context()
 	database, err := protocolDB.Clone(ctx)
 	if err != nil {
@@ -88,7 +93,6 @@ func newHumanRPWithWorkforce(t *testing.T, managed bool, upstream *http.Client) 
 		t.Fatal(err)
 	}
 	const client = "https://rp.example.test/client"
-	const callback = "https://rp.example.test/callback"
 	password := "test value:+%"
 	key := []byte(strings.Repeat("k", 32))
 	if !managed {
