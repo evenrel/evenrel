@@ -49,7 +49,7 @@ func TestAuthzCheckSubjectAssertionAndKeyScope(t *testing.T) {
 	ctx := context.Background()
 	st, authz, member, spaceID, key, sessions := newServerFixture(t)
 	api := &API{Applications: &application.Service{Store: st, HMACKeys: [][]byte{[]byte(strings.Repeat("s", 32))}}, Authorization: authz, Sessions: sessions}
-	if _, err := api.resolveSubject(ctx, application.Key{SpaceID: spaceID}, CheckSubject{MemberID: member.ID}, spaceID); err == nil {
+	if _, err := api.resolveSubjectWithQueries(ctx, nil, application.Key{SpaceID: spaceID}, CheckSubject{MemberID: member.ID}, spaceID); err == nil {
 		t.Fatal("member_id subject assertion succeeded without explicit API-key enablement")
 	} else {
 		assertServerError(t, err, "VALIDATION_FAILED")
@@ -311,7 +311,7 @@ func TestAuthzCheckTokenUsesSelectedMemberWhenUserHasMultipleMembers(t *testing.
 		t.Fatal(err)
 	}
 	api := &API{Applications: &application.Service{Store: st, HMACKeys: [][]byte{[]byte(strings.Repeat("s", 32))}}, Authorization: authz, Sessions: sessions}
-	resolved, err := api.resolveSubject(ctx, application.Key{SpaceID: spaceID, ClientID: "server-test-client"}, CheckSubject{Token: token}, spaceID)
+	resolved, err := api.resolveSubjectWithQueries(ctx, nil, application.Key{SpaceID: spaceID, ClientID: "server-test-client"}, CheckSubject{Token: token}, spaceID)
 	if err != nil {
 		t.Fatal(err)
 	}

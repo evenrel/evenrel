@@ -31,7 +31,7 @@ func TestAuthzHTTPPerformanceThroughPublicProcess(t *testing.T) {
 	const opsSpacing = 250 * time.Millisecond
 
 	f := startPublicAuthProcess(t, "http://localhost")
-	spaceID, agentID, agentKey, key := createAuthzPerformanceFixture(t, f)
+	spaceID, agentID, agentKey, key, _ := createAuthzPerformanceFixture(t, f, time.Hour)
 	image := strings.TrimSpace(os.Getenv("PLYSTRA_TEST_POSTGRES_IMAGE"))
 	if image == "" {
 		image = testdb.DefaultPostgresImage
@@ -142,7 +142,7 @@ func TestAuthzHTTPPerformanceThroughPublicProcess(t *testing.T) {
 	}
 }
 
-func createAuthzPerformanceFixture(t *testing.T, f *publicAuthProcess) (spaceID, agentID, agentKey, applicationKey string) {
+func createAuthzPerformanceFixture(t *testing.T, f *publicAuthProcess, agentLifetime time.Duration) (spaceID, agentID, agentKey, applicationKey string, agentExpiry time.Time) {
 	t.Helper()
 	const jsonType = "application/json"
 	permission := map[string]string{"key": performanceAction}
@@ -191,21 +191,26 @@ func createAuthzPerformanceFixture(t *testing.T, f *publicAuthProcess) (spaceID,
 		t.Fatal("application key creation omitted its one-time secret")
 	}
 
-	agentBody := map[string]any{"name": "Authorization performance reader", "source": "manual", "expires_at": expiry}
-	f.step(f.principalURL, admin.token, factor, "me.agents.create", agentBody)
+	code := f.nextTOTP(factor)
+	agentExpiry = time.Now().UTC().Add(agentLifetime).Truncate(time.Microsecond)
+	agentBody := map[string]any{"name": "Authorization performance reader", "source": "manual", "expires_at": agentExpiry}
+	f.request(f.principalURL, http.MethodPost, "/v1/auth/step-up", admin.token, jsonType, "", map[string]any{
+		"operation": "me.agents.create", "mfa_code": code, "request": agentBody,
+	}, http.StatusOK)
 	agent := publicProcessData[struct {
 		Agent struct {
-			ID string `json:"id"`
+			ID        string    `json:"id"`
+			ExpiresAt time.Time `json:"expires_at"`
 		} `json:"agent"`
 		Key string `json:"agent_key"`
 	}](t, f.request(f.principalURL, http.MethodPost, "/v1/me/agents", admin.token, jsonType, "", agentBody, http.StatusOK))
-	if agent.Agent.ID == "" || agent.Key == "" {
-		t.Fatal("performance Agent creation omitted its ID or credential")
+	if agent.Agent.ID == "" || agent.Key == "" || !agent.Agent.ExpiresAt.Equal(agentExpiry) {
+		t.Fatal("performance Agent creation omitted its ID or credential, or changed the expiry")
 	}
 	f.request(f.principalURL, http.MethodPut, "/v1/me/agents/"+agent.Agent.ID+"/grants", admin.token, jsonType, "", map[string]any{
 		"permissions": []string{performanceAction}, "scope": "space",
 	}, http.StatusOK)
-	return admin.spaceID, agent.Agent.ID, agent.Key, key
+	return admin.spaceID, agent.Agent.ID, agent.Key, key, agent.Agent.ExpiresAt
 }
 
 type performanceOpsResult struct {
