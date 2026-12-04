@@ -203,6 +203,18 @@ go test -tags 'interop monitoring' -race ./cmd/plystra-auth \
 
 ### Provision signing keys
 
+For a new persistent deployment, supply `PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY`
+from the secret store and create the encrypted signing seed in a private
+directory. Point `PLYSTRA_AUTH_SIGNING_KEY_FILE` at that file.
+
+```bash
+(
+  umask 077
+  set -C
+  plystra-auth signing-key generate > "$PLYSTRA_AUTH_SIGNING_KEY_FILE"
+)
+```
+
 Run `plystra-auth migrate` before serving. In deployments that configure an encrypted
 ES256 PEM, use the same initial file, issuer and signing-key encryption key on every replica.
 The first successful startup initializes the shared PostgreSQL signing key set. Later starts

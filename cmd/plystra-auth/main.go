@@ -53,7 +53,7 @@ import (
 
 func main() {
 	root := &cobra.Command{Use: "plystra-auth", Short: "Plystra Auth identity and authorization service"}
-	root.AddCommand(serveCommand(), migrateCommand(), initCommand(), doctorCommand(), verifyCommand(), operatorCommand(), permissionsCommand(), policyCommand(), ssoCommand())
+	root.AddCommand(serveCommand(), migrateCommand(), initCommand(), doctorCommand(), verifyCommand(), operatorCommand(), permissionsCommand(), policyCommand(), ssoCommand(), signingKeyCommand())
 	if err := root.Execute(); err != nil {
 		if errors.Is(err, errSAMLTrustAttention) {
 			os.Exit(2)
