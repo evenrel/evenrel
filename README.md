@@ -189,6 +189,18 @@ issue categories, and the monitoring target. Use the JSON check to locate a
 connection, rotate through the normal SAML metadata flow, and wait for a fresh
 scan to confirm that the alert cleared. [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector) · [Prometheus alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 
+With Docker running, the local monitoring acceptance test starts disposable
+PostgreSQL, Auth, Keycloak, Node Exporter, Prometheus, and Alertmanager. It checks
+that the coverage warning reaches a local webhook, then imports Keycloak's
+updated metadata through the Auth API and verifies that the webhook receives the
+matching resolved alert. Run the same steps with your deployment's receiver to
+verify delivery to the on-call channel.
+
+```sh
+go test -tags 'interop monitoring' -race ./cmd/plystra-auth \
+  -run '^TestKeycloakSAMLMonitoringResolvesAfterPublicMetadataUpdate$' -count=1 -timeout=8m
+```
+
 ### Provision signing keys
 
 Run `plystra-auth migrate` before serving. In deployments that configure an encrypted
