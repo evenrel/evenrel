@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/moby/moby/client"
 	"github.com/plystra/auth/examples/invoice-saas"
 	"github.com/plystra/auth/internal/approval"
@@ -28,7 +29,10 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	const jsonType = "application/json"
 	const invoiceID = "inv_public_approval"
 	const invoicePath = "/invoices/" + invoiceID
+	const rejectedInvoiceID = "inv_customer_declined"
+	const revokedInvoiceID = "inv_approval_revoked_before_use"
 	const successRequest = "req_saas_approved_invoice"
+	const failedConsumeRequest = "req_saas_approval_consumption_audit_failure"
 	businessDB, err := f.harness.CloneEmpty(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +41,8 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	cli := buildInvoiceCLI(t, businessDB.URL)
 	cli.run(t, "migrate")
 	cli.run(t, "seed", "--id", invoiceID, "--space-id", s.customer.spaceID, "--group-id", s.projectID, "--amount-cents", "12345", "--currency", "USD")
+	cli.run(t, "seed", "--id", rejectedInvoiceID, "--space-id", s.customer.spaceID, "--group-id", s.projectID, "--amount-cents", "12345", "--currency", "USD")
+	cli.run(t, "seed", "--id", revokedInvoiceID, "--space-id", s.customer.spaceID, "--group-id", s.projectID, "--amount-cents", "12345", "--currency", "USD")
 	// Testcontainers may return localhost. The example requires a literal loopback IP for HTTP.
 	jwks := strings.Replace(f.peerURL, "http://localhost:", "http://127.0.0.1:", 1) + "/.well-known/jwks.json"
 	serverURL := strings.Replace(f.serverURL, "http://localhost:", "http://127.0.0.1:", 1)
@@ -51,18 +57,22 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 		}
 		return r
 	}
-	read := func(token string) invoicesaas.Invoice {
+	events := func(filters url.Values) []audit.Event {
 		t.Helper()
-		result := checked(f.request(business, http.MethodGet, invoicePath, token, "", "", nil, http.StatusOK))
+		return publicProcessData[[]audit.Event](t, checked(f.request(f.principalURL, http.MethodGet, "/v1/spaces/"+s.customer.spaceID+"/audit-logs?"+filters.Encode(), s.customer.token, "", "", nil, http.StatusOK)))
+	}
+	read := func(id, token string) invoicesaas.Invoice {
+		t.Helper()
+		result := checked(f.request(business, http.MethodGet, "/invoices/"+id, token, "", "", nil, http.StatusOK))
 		i := publicProcessData[invoicesaas.Invoice](t, result)
-		if result.decisionID == "" || i.ID != invoiceID || i.SpaceID != s.customer.spaceID || i.GroupID != s.projectID || i.AmountCents != 12345 || i.Currency != "USD" {
+		if result.decisionID == "" || i.ID != id || i.SpaceID != s.customer.spaceID || i.GroupID != s.projectID || i.AmountCents != 12345 || i.Currency != "USD" {
 			t.Fatal("authorized read did not return the seeded customer invoice")
 		}
 		return i
 	}
-	approve := func(token, requestID string, status int) publicProcessResponse {
+	approve := func(id, token, requestID string, status int) publicProcessResponse {
 		t.Helper()
-		return checked(f.request(business, http.MethodPost, invoicePath+"/approve", token, jsonType, "", map[string]int{"expected_version": 1}, status, http.Header{"X-Request-Id": {requestID}}))
+		return checked(f.request(business, http.MethodPost, "/invoices/"+id+"/approve", token, jsonType, "", map[string]int{"expected_version": 1}, status, http.Header{"X-Request-Id": {requestID}}))
 	}
 	type failure struct {
 		Code    string
@@ -80,17 +90,17 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 		}
 		return envelope.Error
 	}
-	child := rejection(approve(s.childToken, "req_saas_readonly_child", http.StatusForbidden), "TOKEN_SCOPE_EXCLUDED")
+	child := rejection(approve(invoiceID, s.childToken, "req_saas_readonly_child", http.StatusForbidden), "TOKEN_SCOPE_EXCLUDED")
 	if child.Details.DecisionID == "" || child.Details.ApprovalID != "" {
 		t.Fatal("a read-only child must receive a denial without an approval")
 	}
-	pending := rejection(approve(s.parentToken, "req_saas_request_approval", http.StatusForbidden), "APPROVAL_REQUIRED")
+	pending := rejection(approve(invoiceID, s.parentToken, "req_saas_request_approval", http.StatusForbidden), "APPROVAL_REQUIRED")
 	sum := sha256.Sum256([]byte(`{"action":"invoice:approve","invoice_id":"inv_public_approval","version":1,"amount_cents":12345,"currency":"USD"}`))
 	digest := hex.EncodeToString(sum[:])
 	if pending.Details.DecisionID == "" || pending.Details.ApprovalID == "" || pending.Details.Digest != digest {
 		t.Fatal("parent request omitted the approval or digest of the exact draft")
 	}
-	if i := read(s.childToken); i.Status != "draft" || i.Version != 1 || i.ApprovedBy != "" || i.ApprovedAt != nil {
+	if i := read(invoiceID, s.childToken); i.Status != "draft" || i.Version != 1 || i.ApprovedBy != "" || i.ApprovedAt != nil {
 		t.Fatal("a denied or pending approval mutated the invoice")
 	}
 	const outageRead = "req_invoice_read_during_outage"
@@ -113,7 +123,7 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 			}
 		}()
 		failedRead := checked(f.request(business, http.MethodGet, invoicePath, s.childToken, "", "", nil, http.StatusServiceUnavailable, http.Header{"X-Request-Id": {outageRead}}))
-		failedApproval := approve(s.parentToken, outageApproval, http.StatusServiceUnavailable)
+		failedApproval := approve(invoiceID, s.parentToken, outageApproval, http.StatusServiceUnavailable)
 		for _, failed := range []publicProcessResponse{failedRead, failedApproval} {
 			details := rejection(failed, "UNAVAILABLE").Details
 			if failed.decisionID != "" || details.DecisionID != "" || details.ApprovalID != "" || bytes.Contains(failed.body, []byte(invoiceID)) {
@@ -121,12 +131,12 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 			}
 		}
 	}()
-	if draft := read(s.childToken); draft.Status != "draft" || draft.Version != 1 || draft.ApprovedAt != nil || draft.ApprovedBy != "" {
+	if draft := read(invoiceID, s.childToken); draft.Status != "draft" || draft.Version != 1 || draft.ApprovedAt != nil || draft.ApprovedBy != "" {
 		t.Fatal("the invoice changed while the Auth decision service was unavailable")
 	}
-	auditStatus := func() []invoicesaas.AuditDeliveryStatus {
+	auditStatus := func(args ...string) []invoicesaas.AuditDeliveryStatus {
 		t.Helper()
-		output, err := cli.command(t, "audit-status").Output()
+		output, err := cli.command(t, append([]string{"audit-status"}, args...)...).Output()
 		if err != nil {
 			t.Fatal("reading the business audit outbox failed")
 		}
@@ -159,29 +169,66 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 		len(item.DelegationChain) != 2 || item.DelegationChain[0].ID != s.parentID || item.DelegationChain[0].Source != "oauth" || item.DelegationChain[0].OAuthClientID != s.clientID || item.DelegationChain[1].ID != s.customer.memberID {
 		t.Fatal("customer inbox lost the draft, application or owner chain")
 	}
-	decide := func(token string, status int) publicProcessResponse {
+	decide := func(approvalID, token string, status int) publicProcessResponse {
 		t.Helper()
-		return checked(f.request(f.peerURL, http.MethodPost, "/v1/approvals/"+item.ID+"/approve", token, jsonType, "", nil, status))
+		return checked(f.request(f.peerURL, http.MethodPost, "/v1/approvals/"+approvalID+"/approve", token, jsonType, "", nil, status))
 	}
-	rejection(decide(s.publisher.token, http.StatusForbidden), "PERMISSION_DENIED")
-	rejection(decide(s.customer.token, http.StatusForbidden), "STEP_UP_REQUIRED")
+	rejection(decide(item.ID, s.publisher.token, http.StatusForbidden), "PERMISSION_DENIED")
+	rejection(decide(item.ID, s.customer.token, http.StatusForbidden), "STEP_UP_REQUIRED")
 	f.step(f.principalURL, s.customer.token, s.customerFactor, "approvals.approve", map[string]string{"approval_id": item.ID})
-	if a := publicProcessData[approval.Request](t, decide(s.customer.token, http.StatusOK)); a.ID != item.ID || a.Status != "approved" {
+	if a := publicProcessData[approval.Request](t, decide(item.ID, s.customer.token, http.StatusOK)); a.ID != item.ID || a.Status != "approved" {
 		t.Fatal("customer step-up did not approve the same request")
 	}
 
-	success := approve(s.parentToken, successRequest, http.StatusOK)
+	// Only approval-consumption audit inserts fail in this disposable Auth
+	// database. All approval state and invoice data is exercised through HTTP.
+	func() {
+		fault, err := pgx.Connect(t.Context(), f.database.OwnerURL)
+		if err != nil {
+			t.Fatal("could not connect to the disposable database to inject the audit failure")
+		}
+		defer func() { _ = fault.Close(context.Background()) }()
+		if _, err := fault.Exec(t.Context(), `CREATE FUNCTION test_reject_invoice_consume_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION '%', TG_NAME; END $$;
+			CREATE TRIGGER test_reject_invoice_consume_audit BEFORE INSERT ON audit_logs
+			FOR EACH ROW WHEN (NEW.action='approval.consume') EXECUTE FUNCTION test_reject_invoice_consume_audit()`); err != nil {
+			t.Fatal("could not enable the disposable approval-consumption audit failure")
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if _, err := fault.Exec(ctx, `ALTER TABLE audit_logs DISABLE TRIGGER test_reject_invoice_consume_audit`); err != nil {
+				t.Fatal("could not restore the disposable approval-consumption audit sink")
+			}
+		}()
+		failed := approve(invoiceID, s.parentToken, failedConsumeRequest, http.StatusServiceUnavailable)
+		details := rejection(failed, "UNAVAILABLE").Details
+		if failed.decisionID != "" || details.DecisionID != "" || details.ApprovalID != "" ||
+			bytes.Contains(failed.body, []byte("test_reject_invoice_consume_audit")) || bytes.Contains(failed.body, []byte(invoiceID)) {
+			t.Fatal("the failed consumption returned a decision, approval, draft or database detail")
+		}
+		if draft := read(invoiceID, s.childToken); draft.Status != "draft" || draft.Version != 1 || draft.ApprovedAt != nil || draft.ApprovedBy != "" {
+			t.Fatal("a failed approval-consumption audit mutated the invoice")
+		}
+		resource := server.CheckResource{Type: "invoice", ID: invoiceID, SpaceID: s.customer.spaceID, GroupID: s.projectID}
+		check := server.CheckBody{Subject: server.CheckSubject{Token: s.parentToken}, Action: "invoice:approve", Resource: resource}
+		explained := publicProcessData[server.ExplainDecision](t, checked(f.request(f.peerServerURL, http.MethodPost, "/server/v1/authz/explain", s.serverKey, jsonType, "", check, http.StatusOK)))
+		if explained.Decision != "allow" || explained.DecisionID == "" || explained.DenyCode != "" {
+			t.Fatal("the other Auth process could not find the original usable approval")
+		}
+		if len(events(url.Values{"action": {"approval.consume"}, "member_id": {s.parentID}})) != 0 {
+			t.Fatal("the failed approval attempt left a consumption audit")
+		}
+	}()
+
+	success := approve(invoiceID, s.parentToken, successRequest, http.StatusOK)
 	approved := publicProcessData[invoicesaas.Invoice](t, success)
 	if success.decisionID == "" || approved.Status != "approved" || approved.Version != 2 || approved.ApprovedBy != s.parentID || approved.ApprovedAt == nil {
 		t.Fatal("parent retry did not persist one approved invoice version")
 	}
-	replayed := rejection(approve(s.parentToken, "req_saas_replay_approval", http.StatusForbidden), "APPROVAL_REQUIRED")
+	replayed := rejection(approve(invoiceID, s.parentToken, "req_saas_replay_approval", http.StatusForbidden), "APPROVAL_REQUIRED")
 	if replayed.Details.DecisionID == "" || replayed.Details.ApprovalID != "" {
 		t.Fatal("replay of the stale draft created another approval")
-	}
-	events := func(filters url.Values) []audit.Event {
-		t.Helper()
-		return publicProcessData[[]audit.Event](t, checked(f.request(f.principalURL, http.MethodGet, "/v1/spaces/"+s.customer.spaceID+"/audit-logs?"+filters.Encode(), s.customer.token, "", "", nil, http.StatusOK)))
 	}
 	agents := []struct {
 		token, member, deny string
@@ -191,11 +238,123 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 		{s.childToken, s.childID, "OWNER_ENVELOPE_EXCLUDED", []string{s.parentID, s.customer.memberID}},
 	}
 	for _, a := range agents {
-		if saved := read(a.token); saved.Status != approved.Status || saved.Version != approved.Version ||
+		if saved := read(invoiceID, a.token); saved.Status != approved.Status || saved.Version != approved.Version ||
 			saved.ApprovedBy != s.parentID || saved.ApprovedAt == nil || !saved.ApprovedAt.Equal(*approved.ApprovedAt) {
 			t.Fatal("the original Agent token could not read the one approved version after replay")
 		}
 	}
+	denyAudit := func(action, id, invoice, permission, member, code string, owners []string) audit.Event {
+		t.Helper()
+		list := events(url.Values{"action": {action}, "decision_id": {id}})
+		if id == "" || len(list) != 1 {
+			t.Fatalf("expected one %s audit for the denied operation, got %d", action, len(list))
+		}
+		e := list[0]
+		if e.DecisionID != id || e.MemberID != member || e.ResourceID != invoice || e.ResourceGroupID != s.projectID ||
+			e.SpaceID != s.customer.spaceID || e.PermissionKey != permission || e.Outcome != "deny" || e.DenyCode != code || len(e.OwnerChain) != len(owners) {
+			t.Fatal("denied invoice operation lost its resource, decision or owner chain")
+		}
+		for i, owner := range owners {
+			if e.OwnerChain[i].MemberID != owner {
+				t.Fatal("denial audit identified a different owner")
+			}
+		}
+		return e
+	}
+	denyAudit("authz.check", child.Details.DecisionID, invoiceID, "invoice:approve", s.childID, child.Code, agents[1].owners)
+	denyAudit("authz.check", pending.Details.DecisionID, invoiceID, "invoice:approve", s.parentID, pending.Code, agents[0].owners)
+
+	const rejectRequest = "req_customer_declines_invoice"
+	const rejectedRetry = "req_saas_retry_declined_invoice"
+	pendingRejected := rejection(approve(rejectedInvoiceID, s.parentToken, "req_saas_request_declined_invoice", http.StatusForbidden), "APPROVAL_REQUIRED")
+	rejectedID := pendingRejected.Details.ApprovalID
+	sumRejected := sha256.Sum256([]byte(`{"action":"invoice:approve","invoice_id":"inv_customer_declined","version":1,"amount_cents":12345,"currency":"USD"}`))
+	rejectedDigest := hex.EncodeToString(sumRejected[:])
+	if rejectedID == "" || pendingRejected.Details.Digest != rejectedDigest {
+		t.Fatal("the declined draft did not have its own approval and digest")
+	}
+	f.step(f.principalURL, s.customer.token, s.customerFactor, "approvals.reject", map[string]string{"approval_id": rejectedID})
+	rejected := publicProcessData[approval.Request](t, checked(f.request(f.peerURL, http.MethodPost,
+		"/v1/approvals/"+rejectedID+"/reject", s.customer.token, jsonType, "", nil, http.StatusOK, http.Header{"X-Request-Id": {rejectRequest}})))
+	if rejected.ID != rejectedID || rejected.Status != "rejected" || rejected.RequestDigest != rejectedDigest {
+		t.Fatal("customer rejection did not preserve the approval and draft digest")
+	}
+	attempt := rejection(approve(rejectedInvoiceID, s.parentToken, rejectedRetry, http.StatusForbidden), "APPROVAL_REJECTED")
+	if attempt.Details.ApprovalID != "" || attempt.Details.Digest != "" || len(inbox(s.customer.token)) != 0 {
+		t.Fatal("retrying the declined draft created another approval")
+	}
+	declined := denyAudit("authz.check", attempt.Details.DecisionID, rejectedInvoiceID, "invoice:approve", s.parentID, attempt.Code, agents[0].owners)
+	if declined.RequestID != rejectedRetry || declined.ApplicationID != s.appID {
+		t.Fatal("the declined retry lost its request or application")
+	}
+	draft := publicProcessData[invoicesaas.Invoice](t, checked(f.request(business, http.MethodGet, "/invoices/"+rejectedInvoiceID,
+		s.childToken, "", "", nil, http.StatusOK, http.Header{"X-Request-Id": {rejectedRetry}})))
+	if draft.Status != "draft" || draft.Version != 1 || draft.ApprovedAt != nil || draft.ApprovedBy != "" {
+		t.Fatal("rejecting a customer approval changed the draft")
+	}
+	rejectAudit := events(url.Values{"action": {"approval.rejected"}, "request_id": {rejectRequest}})
+	if len(rejectAudit) != 1 || rejectAudit[0].ResourceID != rejectedID || rejectAudit[0].UserID != s.customer.userID ||
+		rejectAudit[0].MemberID != s.parentID || len(rejectAudit[0].OwnerChain) != 1 || rejectAudit[0].OwnerChain[0].MemberID != s.customer.memberID {
+		t.Fatal("the rejection audit lost the approval, approver or owner chain")
+	}
+
+	// Leave a genuine customer approval outstanding while consent is reduced.
+	const revokePermissionRequest = "req_saas_remove_approve_permission"
+	const retryRevokedApproval = "req_saas_retry_unused_approval"
+	pendingRevoked := rejection(approve(revokedInvoiceID, s.parentToken, "req_saas_second_approval", http.StatusForbidden), "APPROVAL_REQUIRED")
+	revokedSum := sha256.Sum256([]byte(`{"action":"invoice:approve","invoice_id":"` + revokedInvoiceID + `","version":1,"amount_cents":12345,"currency":"USD"}`))
+	revokedDigest := hex.EncodeToString(revokedSum[:])
+	revokedID := pendingRevoked.Details.ApprovalID
+	if revokedID == "" || revokedID == item.ID || pendingRevoked.Details.Digest != revokedDigest {
+		t.Fatal("the second invoice did not request its own draft-bound approval")
+	}
+	f.step(f.principalURL, s.customer.token, s.customerFactor, "approvals.approve", map[string]string{"approval_id": revokedID})
+	unused := publicProcessData[approval.Request](t, decide(revokedID, s.customer.token, http.StatusOK))
+	if unused.ID != revokedID || unused.Status != "approved" || unused.Resource.ID != revokedInvoiceID || unused.RequestDigest != revokedDigest {
+		t.Fatal("the customer did not approve the second draft")
+	}
+	approvalCheck := server.CheckBody{
+		Subject: server.CheckSubject{Token: s.parentToken}, Action: "invoice:approve",
+		Resource: server.CheckResource{Type: "invoice", ID: revokedInvoiceID, SpaceID: s.customer.spaceID, GroupID: s.projectID},
+	}
+	for _, node := range []string{f.serverURL, f.peerServerURL} {
+		explained := publicProcessData[server.ExplainDecision](t, checked(f.request(node, http.MethodPost, "/server/v1/authz/explain", s.serverKey, jsonType, "", approvalCheck, http.StatusOK)))
+		if explained.Decision != "allow" || explained.DecisionID == "" || explained.DenyCode != "" {
+			t.Fatal("the unused approval was not authorized on both nodes before consent changed")
+		}
+	}
+	_, _, removedSecrets := consentPublicInvoiceOAuth(t, f, s.customer, s.clientID, []string{"invoice:read", "auth.agents:create"}, revokePermissionRequest)
+	s.secrets = append(s.secrets, removedSecrets...)
+	consentChange := events(url.Values{"action": {"oauth.consent.approve"}, "request_id": {revokePermissionRequest}})
+	if len(consentChange) != 1 || consentChange[0].ApplicationID != s.appID || consentChange[0].MemberID != s.parentID || consentChange[0].UserID != s.customer.userID ||
+		len(consentChange[0].OwnerChain) != 1 || consentChange[0].OwnerChain[0].MemberID != s.customer.memberID {
+		t.Fatal("withdrawal of approval authority was not audited for the original customer and Agent")
+	}
+	withdrawn := rejection(approve(revokedInvoiceID, s.parentToken, retryRevokedApproval, http.StatusForbidden), "NO_MATCHING_PERMISSION")
+	if withdrawn.Details.ApprovalID != "" || withdrawn.Details.Digest != "" || !time.Now().Before(unused.ExpiresAt) {
+		t.Fatal("revoked authority retried the approval request or the outstanding approval had already expired")
+	}
+	revokedDenial := denyAudit("authz.check", withdrawn.Details.DecisionID, revokedInvoiceID, "invoice:approve", s.parentID, withdrawn.Code, agents[0].owners)
+	if revokedDenial.RequestID != retryRevokedApproval || revokedDenial.ApplicationID != s.appID {
+		t.Fatal("the SaaS retry was not tied to its decision and application")
+	}
+	wantVersion := strconv.FormatInt(revokedDenial.PolicyVersion, 10)
+	for _, node := range []string{f.serverURL, f.peerServerURL} {
+		result := publicProcessData[server.CheckDecision](t, checked(f.request(node, http.MethodPost, "/server/v1/authz/check", s.serverKey, jsonType, "", approvalCheck, http.StatusOK)))
+		explained := publicProcessData[server.ExplainDecision](t, checked(f.request(node, http.MethodPost, "/server/v1/authz/explain", s.serverKey, jsonType, "", approvalCheck, http.StatusOK)))
+		if result.Decision != "deny" || explained.Decision != result.Decision || result.DenyCode != withdrawn.Code || explained.DenyCode != result.DenyCode ||
+			result.PolicyVersion != wantVersion || explained.PolicyVersion != result.PolicyVersion || explained.Summary == "" || len(explained.Trace) == 0 {
+			t.Fatal("an Auth node accepted the old approval or disagreed about the reason for denial")
+		}
+		denyAudit("authz.check", result.DecisionID, revokedInvoiceID, "invoice:approve", s.parentID, withdrawn.Code, agents[0].owners)
+		denyAudit("authz.explain", explained.DecisionID, revokedInvoiceID, "invoice:approve", s.parentID, withdrawn.Code, agents[0].owners)
+	}
+	for _, a := range agents {
+		if draft := read(revokedInvoiceID, a.token); draft.Status != "draft" || draft.Version != 1 || draft.ApprovedAt != nil || draft.ApprovedBy != "" {
+			t.Fatal("retrying an old approval mutated the second draft")
+		}
+	}
+
 	const reducedRequest = "req_saas_reduce_consent"
 	_, _, moreSecrets := consentPublicInvoiceOAuth(t, f, s.customer, s.clientID, []string{"auth.agents:create"}, reducedRequest)
 	s.secrets = append(s.secrets, moreSecrets...)
@@ -221,77 +380,89 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	if len(publicProcessData[[]audit.Event](t, checked(publisherAudit))) != 0 {
 		t.Fatal("publisher audit included the customer's delegated token exchange")
 	}
-	denyAudit := func(action, id, permission, member, code string, owners []string) audit.Event {
-		t.Helper()
-		list := events(url.Values{"action": {action}, "decision_id": {id}})
-		if id == "" || len(list) != 1 {
-			t.Fatalf("expected one %s audit for the denied operation, got %d", action, len(list))
-		}
-		e := list[0]
-		if e.DecisionID != id || e.MemberID != member || e.ResourceID != invoiceID || e.ResourceGroupID != s.projectID ||
-			e.SpaceID != s.customer.spaceID || e.PermissionKey != permission || e.Outcome != "deny" || e.DenyCode != code || len(e.OwnerChain) != len(owners) {
-			t.Fatal("denied invoice operation lost its resource, decision or owner chain")
-		}
-		for i, owner := range owners {
-			if e.OwnerChain[i].MemberID != owner {
-				t.Fatal("denial audit identified a different owner")
-			}
-		}
-		return e
-	}
-	denyAudit("authz.check", child.Details.DecisionID, "invoice:approve", s.childID, child.Code, agents[1].owners)
-	denyAudit("authz.check", pending.Details.DecisionID, "invoice:approve", s.parentID, pending.Code, agents[0].owners)
 	resource := map[string]string{"type": "invoice", "id": invoiceID, "space_id": s.customer.spaceID, "group_id": s.projectID}
 	for _, a := range agents {
 		denied := rejection(checked(f.request(business, http.MethodGet, invoicePath, a.token, "", "", nil, http.StatusForbidden)), a.deny)
-		businessDenial := denyAudit("authz.check", denied.Details.DecisionID, "invoice:read", a.member, a.deny, a.owners)
+		businessDenial := denyAudit("authz.check", denied.Details.DecisionID, invoiceID, "invoice:read", a.member, a.deny, a.owners)
 		for _, node := range []string{f.serverURL, f.peerServerURL} {
 			body := map[string]any{"subject": map[string]string{"token": a.token}, "action": "invoice:read", "resource": resource}
 			d := publicProcessData[server.ExplainDecision](t, checked(f.request(node, http.MethodPost, "/server/v1/authz/explain", s.serverKey, jsonType, "", body, http.StatusOK)))
 			if d.Decision != "deny" || d.DenyCode != a.deny || d.Summary == "" || len(d.Trace) == 0 || d.PolicyVersion != strconv.FormatInt(businessDenial.PolicyVersion, 10) {
 				t.Fatal("an Auth node's explanation disagreed with the SaaS read denial")
 			}
-			denyAudit("authz.explain", d.DecisionID, "invoice:read", a.member, a.deny, a.owners)
+			denyAudit("authz.explain", d.DecisionID, invoiceID, "invoice:read", a.member, a.deny, a.owners)
 		}
 	}
 	// A subsequent stale approval request cannot change the invoice. Its
 	// business audit digest identifies the persisted version even after read access was withdrawn.
 	const staleRequest = "req_saas_stale_draft_after_reduction"
-	stale := rejection(approve(s.parentToken, staleRequest, http.StatusForbidden), "NO_MATCHING_PERMISSION")
+	stale := rejection(approve(invoiceID, s.parentToken, staleRequest, http.StatusForbidden), "NO_MATCHING_PERMISSION")
 	if stale.Details.DecisionID == "" || stale.Details.ApprovalID != "" {
 		t.Fatal("a stale draft retry after consent reduction created another approval")
 	}
 	for _, action := range []string{"approval.create", "approval.approved", "approval.consume"} {
+		expected := map[string]struct{ invoice, digest string }{item.ID: {invoiceID, digest}}
+		if action != "approval.consume" {
+			expected[revokedID] = struct{ invoice, digest string }{revokedInvoiceID, revokedDigest}
+		}
+		if action == "approval.create" {
+			expected[rejectedID] = struct{ invoice, digest string }{rejectedInvoiceID, rejectedDigest}
+		}
 		list := events(url.Values{"action": {action}, "member_id": {s.parentID}})
-		if len(list) != 1 {
-			t.Fatalf("expected one %s audit, got %d", action, len(list))
+		if len(list) != len(expected) {
+			t.Fatalf("expected %d %s audits, got %d", len(expected), action, len(list))
 		}
-		e := list[0]
-		var m map[string]any
-		if json.Unmarshal(e.Metadata, &m) != nil || m["requested_resource_id"] != invoiceID || m["request_digest"] != digest || e.ResourceID != item.ID || e.ResourceType != "approval" ||
-			e.PermissionKey != "invoice:approve" || e.SpaceID != s.customer.spaceID || e.ResourceGroupID != s.projectID || e.MemberID != s.parentID || len(e.OwnerChain) != 1 || e.OwnerChain[0].MemberID != s.customer.memberID {
-			t.Fatalf("%s audit lost approval, invoice or owner identity", action)
-		}
-		if action == "approval.approved" {
-			if e.UserID != s.customer.userID || e.ActorID != e.UserID || e.Plane != "principal" || e.CredentialType != "user_access_token" {
-				t.Fatal("approval lacked its authenticated customer approver")
+		for _, e := range list {
+			want, found := expected[e.ResourceID]
+			delete(expected, e.ResourceID)
+			var m map[string]any
+			if !found || json.Unmarshal(e.Metadata, &m) != nil || m["requested_resource_id"] != want.invoice || m["request_digest"] != want.digest || e.ResourceType != "approval" ||
+				e.PermissionKey != "invoice:approve" || e.SpaceID != s.customer.spaceID || e.ResourceGroupID != s.projectID || e.MemberID != s.parentID || len(e.OwnerChain) != 1 || e.OwnerChain[0].MemberID != s.customer.memberID {
+				t.Fatalf("%s audit lost approval, invoice or owner identity", action)
 			}
-		} else if e.ApplicationID != s.appID || e.Plane != "server" || e.CredentialType != "application_api_key" {
-			t.Fatalf("%s lacked the authenticated publisher application", action)
-		}
-		if action == "approval.consume" && e.RequestID != successRequest {
-			t.Fatal("approval was consumed by a different request than the successful invoice retry")
+			if action == "approval.approved" {
+				if e.UserID != s.customer.userID || e.ActorID != e.UserID || e.Plane != "principal" || e.CredentialType != "user_access_token" {
+					t.Fatal("approval lacked its authenticated customer approver")
+				}
+			} else if e.ApplicationID != s.appID || e.Plane != "server" || e.CredentialType != "application_api_key" {
+				t.Fatalf("%s lacked the authenticated publisher application", action)
+			}
+			if action == "approval.consume" && e.RequestID != successRequest {
+				t.Fatal("approval was consumed by a different request than the successful invoice retry")
+			}
 		}
 	}
 	// The outbox is asynchronous. A confirmed CLI receipt must identify the
 	// same central business event, distinct from Auth's permission decision.
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		var receipt, staleReceipt string
+		declinedDeliveries := auditStatus("--request-id", rejectedRetry)
+		var declinedReceipt string
+		declinedDelivered := 0
+		for _, delivery := range declinedDeliveries {
+			if delivery.RequestID != rejectedRetry || delivery.InvoiceID != rejectedInvoiceID {
+				t.Fatal("filtered business audit returned a different request or invoice")
+			}
+			if delivery.State == "delivered" {
+				declinedDelivered++
+				if delivery.Action == "invoice.approve" && delivery.Outcome == "deny" {
+					declinedReceipt = delivery.AuditID
+				}
+			}
+		}
+		var receipt, staleReceipt, revokedReceipt, failedConsumeReceipt string
 		matches := 0
 		for _, delivery := range auditStatus() {
 			if delivery.RequestID == staleRequest && delivery.State == "delivered" && delivery.Action == "invoice.approve" && delivery.Outcome == "deny" {
 				staleReceipt = delivery.AuditID
+			}
+			if delivery.RequestID == retryRevokedApproval && delivery.State == "delivered" && delivery.Action == "invoice.approve" &&
+				delivery.Outcome == "deny" && delivery.InvoiceID == revokedInvoiceID {
+				revokedReceipt = delivery.AuditID
+			}
+			if delivery.RequestID == failedConsumeRequest && delivery.State == "delivered" && delivery.Action == "invoice.approve" &&
+				delivery.Outcome == "failure" && delivery.InvoiceID == invoiceID {
+				failedConsumeReceipt = delivery.AuditID
 			}
 			if delivery.InvoiceID == invoiceID && delivery.Action == "invoice.approve" && delivery.Outcome == "success" {
 				matches++
@@ -303,7 +474,24 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 				}
 			}
 		}
-		if receipt != "" && staleReceipt != "" {
+		if receipt != "" && staleReceipt != "" && revokedReceipt != "" && failedConsumeReceipt != "" &&
+			declinedReceipt != "" && declinedDelivered == 2 {
+			first := auditStatus("--request-id", rejectedRetry, "--limit", "1")
+			if len(declinedDeliveries) != 2 || len(first) != 1 || first[0] != declinedDeliveries[0] {
+				t.Fatal("filtered limit was not applied to the matching audit entries")
+			}
+			second := auditStatus("--request-id", rejectedRetry, "--limit", "1", "--after", first[0].ID)
+			if len(second) != 1 || second[0] != declinedDeliveries[1] || len(auditStatus("--request-id", strings.ToUpper(rejectedRetry))) != 0 {
+				t.Fatal("filtered pagination lost the exact request match")
+			}
+			declinedEvents := events(url.Values{"action": {"invoice.approve"}, "request_id": {rejectedRetry}})
+			var declinedMeta map[string]any
+			if len(declinedEvents) != 1 || declinedEvents[0].ID != declinedReceipt || declinedEvents[0].Outcome != "deny" ||
+				declinedEvents[0].ResourceID != rejectedInvoiceID || declinedEvents[0].MemberID != s.parentID ||
+				len(declinedEvents[0].OwnerChain) != 1 || declinedEvents[0].OwnerChain[0].MemberID != s.customer.memberID ||
+				json.Unmarshal(declinedEvents[0].Metadata, &declinedMeta) != nil || declinedMeta["request_digest"] != rejectedDigest {
+				t.Fatal("the filtered CLI receipt did not match the declined invoice in customer audit")
+			}
 			list := events(url.Values{"action": {"invoice.approve"}, "request_id": {successRequest}})
 			if len(list) != 1 {
 				t.Fatalf("central audit returned %d business events for the approved retry", len(list))
@@ -315,6 +503,18 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 				m["event_source"] != "application_reported" || m["subject_source"] != "application_assertion" || m["request_digest"] != digest {
 				t.Fatal("business receipt did not match the reported invoice, parent, customer or digest")
 			}
+			failures := events(url.Values{"action": {"invoice.approve"}, "request_id": {failedConsumeRequest}})
+			if len(failures) != 1 {
+				t.Fatalf("the failed approval consumption produced %d business audits, want one", len(failures))
+			}
+			failed := failures[0]
+			var failedMeta map[string]any
+			if failed.ID != failedConsumeReceipt || failed.Outcome != "failure" || failed.MemberID != s.parentID || failed.ApplicationID != s.appID ||
+				failed.ResourceID != invoiceID || failed.ResourceGroupID != s.projectID || failed.SpaceID != s.customer.spaceID ||
+				len(failed.OwnerChain) != 1 || failed.OwnerChain[0].MemberID != s.customer.memberID ||
+				json.Unmarshal(failed.Metadata, &failedMeta) != nil || failedMeta["request_digest"] != digest {
+				t.Fatal("the failed consumption lost its separate business audit, customer identity or approval digest")
+			}
 			current := events(url.Values{"action": {"invoice.approve"}, "request_id": {staleRequest}})
 			versionTwo := sha256.Sum256([]byte(`{"action":"invoice:approve","invoice_id":"inv_public_approval","version":2,"amount_cents":12345,"currency":"USD"}`))
 			var staleMeta map[string]any
@@ -322,10 +522,23 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 				current[0].MemberID != s.parentID || json.Unmarshal(current[0].Metadata, &staleMeta) != nil || staleMeta["request_digest"] != hex.EncodeToString(versionTwo[:]) {
 				t.Fatal("post-revocation audit did not identify the persisted second invoice version")
 			}
+			refused := events(url.Values{"action": {"invoice.approve"}, "request_id": {retryRevokedApproval}})
+			if len(refused) != 1 {
+				t.Fatalf("the unused approval retry produced %d business audits, want one", len(refused))
+			}
+			retry := refused[0]
+			var revokedMeta map[string]any
+			if retry.ID != revokedReceipt || retry.RequestID != revokedDenial.RequestID || retry.Outcome != "deny" ||
+				retry.ResourceID != revokedInvoiceID || retry.ResourceGroupID != s.projectID || retry.SpaceID != s.customer.spaceID ||
+				retry.MemberID != s.parentID || retry.ApplicationID != s.appID || len(retry.OwnerChain) != 1 ||
+				retry.OwnerChain[0].MemberID != s.customer.memberID || json.Unmarshal(retry.Metadata, &revokedMeta) != nil ||
+				revokedMeta["request_digest"] != revokedDigest {
+				t.Fatal("the unused approval retry lost its business receipt, decision correlation or original invoice digest")
+			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("business outbox did not confirm the approved and stale retries")
+			t.Fatal("business outbox did not confirm the approved, denied and failed attempts")
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

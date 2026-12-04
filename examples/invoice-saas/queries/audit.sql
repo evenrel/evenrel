@@ -31,4 +31,5 @@ SELECT d.id, d.invoice_id, d.action, d.outcome, d.request_id, d.created_at, d.au
          ELSE 'pending' END::text AS state
 FROM invoice_audit_deliveries d LEFT JOIN river_job j ON j.id = d.river_job_id
 WHERE (sqlc.arg(after_id)::text = '' OR d.id > sqlc.arg(after_id))
+    AND (sqlc.narg(request_filter)::text IS NULL OR d.request_id = sqlc.narg(request_filter))
 ORDER BY d.id LIMIT sqlc.arg(limit_count);

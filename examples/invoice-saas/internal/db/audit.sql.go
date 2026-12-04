@@ -79,12 +79,14 @@ SELECT d.id, d.invoice_id, d.action, d.outcome, d.request_id, d.created_at, d.au
          ELSE 'pending' END::text AS state
 FROM invoice_audit_deliveries d LEFT JOIN river_job j ON j.id = d.river_job_id
 WHERE ($1::text = '' OR d.id > $1)
-ORDER BY d.id LIMIT $2
+    AND ($2::text IS NULL OR d.request_id = $2)
+ORDER BY d.id LIMIT $3
 `
 
 type ListAuditDeliveriesParams struct {
-	AfterID    string `json:"after_id"`
-	LimitCount int32  `json:"limit_count"`
+	AfterID       string      `json:"after_id"`
+	RequestFilter pgtype.Text `json:"request_filter"`
+	LimitCount    int32       `json:"limit_count"`
 }
 
 type ListAuditDeliveriesRow struct {
@@ -100,7 +102,7 @@ type ListAuditDeliveriesRow struct {
 }
 
 func (q *Queries) ListAuditDeliveries(ctx context.Context, arg ListAuditDeliveriesParams) ([]ListAuditDeliveriesRow, error) {
-	rows, err := q.db.Query(ctx, listAuditDeliveries, arg.AfterID, arg.LimitCount)
+	rows, err := q.db.Query(ctx, listAuditDeliveries, arg.AfterID, arg.RequestFilter, arg.LimitCount)
 	if err != nil {
 		return nil, err
 	}

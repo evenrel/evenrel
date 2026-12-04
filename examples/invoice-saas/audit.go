@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -226,10 +227,19 @@ type AuditDeliveryStatus struct {
 }
 
 func (s *Store) AuditStatus(ctx context.Context, after string, limit int) ([]AuditDeliveryStatus, error) {
+	return s.AuditStatusByRequest(ctx, "", after, limit)
+}
+
+func (s *Store) AuditStatusByRequest(ctx context.Context, requestID, after string, limit int) ([]AuditDeliveryStatus, error) {
 	if limit < 1 || limit > 100 || (after != "" && !strings.HasPrefix(after, "evt_")) {
 		return nil, errors.New("audit-status requires --limit between 1 and 100 and an event ID for --after")
 	}
-	rows, err := s.queries.ListAuditDeliveries(ctx, db.ListAuditDeliveriesParams{AfterID: after, LimitCount: int32(limit)})
+	if len(requestID) > 128 || !utf8.ValidString(requestID) || strings.ContainsRune(requestID, 0) {
+		return nil, errors.New("--request-id requires a valid request ID of at most 128 bytes")
+	}
+	rows, err := s.queries.ListAuditDeliveries(ctx, db.ListAuditDeliveriesParams{
+		AfterID: after, RequestFilter: optionalText(requestID), LimitCount: int32(limit),
+	})
 	if err != nil {
 		return nil, errors.New("cannot read audit delivery status")
 	}

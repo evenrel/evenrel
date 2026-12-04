@@ -60,7 +60,7 @@ func command() *cobra.Command {
 	seed.Flags().StringVar(&groupID, "group-id", "", "authoritative resource group ID")
 	seed.Flags().Int64Var(&amount, "amount-cents", 0, "positive amount in minor units")
 	seed.Flags().StringVar(&currency, "currency", "", "three-letter uppercase currency")
-	var after string
+	var after, requestID string
 	var limit int
 	auditStatus := &cobra.Command{Use: "audit-status", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		databaseURL, err := required("INVOICE_SAAS_DATABASE_URL")
@@ -72,7 +72,7 @@ func command() *cobra.Command {
 			return err
 		}
 		defer store.Close()
-		rows, err := store.AuditStatus(cmd.Context(), after, limit)
+		rows, err := store.AuditStatusByRequest(cmd.Context(), requestID, after, limit)
 		if err != nil {
 			return err
 		}
@@ -81,6 +81,7 @@ func command() *cobra.Command {
 		}{rows})
 	}}
 	auditStatus.Flags().StringVar(&after, "after", "", "continue after this event ID")
+	auditStatus.Flags().StringVar(&requestID, "request-id", "", "filter by the exact HTTP request ID")
 	auditStatus.Flags().IntVar(&limit, "limit", 50, "number of delivery statuses, from 1 to 100")
 	root.AddCommand(seed, auditStatus, &cobra.Command{Use: "serve", Args: cobra.NoArgs, RunE: serve})
 	return root

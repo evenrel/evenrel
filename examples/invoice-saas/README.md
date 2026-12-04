@@ -26,7 +26,7 @@ Auth URL 必须使用 HTTPS；本机演示允许显式回环 IP 上的 HTTP。HT
 go run ./examples/invoice-saas/cmd/invoice-saas migrate
 ```
 
-该命令使用示例自己的迁移表 `invoice_saas_migrations`，可重复执行。升级已有示例数据库时也须先执行：新增的 `0002`、`0003` 创建该业务数据库自己的 River 队列和审计投递记录，不改变 Auth 数据库。服务进程使用受限业务账户，需有发票及投递表的读写权限、River 表的运行权限及其序列的使用权限。不要让业务账户访问 Auth 数据库。
+该命令使用示例自己的迁移表 `invoice_saas_migrations`，可重复执行。升级已有示例数据库时同样先执行迁移。`0002` 与 `0003` 创建业务库的 River 队列和审计投递记录，`0004` 为按请求 ID 查账建立索引。服务进程使用受限业务账户，需有发票及投递表的读写权限、River 表的运行权限及其序列的使用权限。业务账户仅访问独立的 SaaS 数据库。
 
 按手册第 14 节创建资源项目组后，在部署主机导入演示发票。替换以下 Space 与组 ID 为实际响应中的值；资源归属由业务数据库维护，业务 HTTP 请求不能指定或覆盖它们。
 
@@ -76,8 +76,11 @@ Auth 判断与 SaaS 数据库变更是两个独立事务。网络中断、版本
 
 ```text
 go run ./examples/invoice-saas/cmd/invoice-saas audit-status --limit 50
-go run ./examples/invoice-saas/cmd/invoice-saas audit-status --after <evt_id> --limit 50
+go run ./examples/invoice-saas/cmd/invoice-saas audit-status --request-id req_invoice_approve --limit 50
+go run ./examples/invoice-saas/cmd/invoice-saas audit-status --request-id req_invoice_approve --after <evt_id> --limit 50
 ```
+
+用业务响应的 `X-Request-Id` 精确过滤投递记录。多个事件可以共用请求 ID，继续分页时同时传入同一请求 ID 和上一页的末条事件 ID。相同请求 ID 也可用于客户 Space 的公开审计查询，`audit_id` 用于核对相应的中央回执。
 
 `delivered` 带 Auth 审计 ID；`pending` 等待或重试；`failed` 表示 River 自动重试已耗尽；`blocked` 需要核对不确定结果。响应丢失或结果不明时使用原幂等 key；只有收到明确重放的失败响应才推进持久化投递代次。Auth 的去重窗口为 24 小时，示例在首次尝试 23 小时后停止不确定重试；已尝试事件的服务端 URL、应用或密钥变化也会停止发送。失败、阻塞及其事件记录保留，不自动清除或伪造回执。
 
@@ -97,6 +100,8 @@ make check
 示例测试验证独立数据库、重复迁移、SQL 查询准备、公开 CLI、JWT 与 JWKS 安全边界、真实 HTTP、失败关闭和并发业务变更。`TestInvoiceSaaSAuditOutbox` 覆盖业务与入队回滚、River 重启恢复、响应丢失、缓存失败恢复、凭据变化、幂等窗口及秘密扫描。空库接入测试通过公开 Auth API/CLI 建立应用、安装、用户、父子 Agent 与授予，再通过独立 SaaS API 验证资源组隔离、审批后的实际业务落库、单次消费、Auth 故障、中央业务审计故障恢复后的唯一成功记录及撤销审计。专项失败测试使用可控 HTTP 响应；空库场景使用真正的 Auth 授权与审批服务。
 
 公开应用的 OAuth 审批测试启动两个 Auth 进程和一个使用独立业务库的 Invoice SaaS 进程。客户安装发布者的已审核应用并授予权限后，父 Agent 为一张草稿发票申请批准。客户核对发票金额及委托链，完成 step-up，父 Agent 再次提交并保存批准结果。父、子 Agent 均可读取已批准的版本 2。
+
+另一张发票由客户通过正常审批入口拒绝。Agent 的下一次业务请求收到 `APPROVAL_REJECTED`，草稿仍为版本 1，收件箱没有新增请求。测试按请求 ID 分页读取本地审计投递，并将拒绝回执与客户 Space 的公开审计记录核对。
 
 客户随后重新同意，只保留创建 Agent 的权限。两枚原令牌再次读取同一发票都返回 403。测试按决策 ID 核对两台 Auth 的解释和公开拒绝审计，再通过 `audit-status` 查验原审批的业务回执。用旧草稿重试会被拒绝，客户可将该次拒绝的业务摘要与版本 2 核对。
 
