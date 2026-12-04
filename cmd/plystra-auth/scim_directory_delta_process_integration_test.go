@@ -61,6 +61,7 @@ type scimDeltaResource struct {
 }
 
 func TestSCIMDirectoryDeltaThroughPublicProcess(t *testing.T) {
+	t.Parallel()
 	testSCIMDirectoryProcess(t, false)
 }
 
