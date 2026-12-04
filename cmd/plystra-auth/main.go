@@ -68,6 +68,9 @@ func serveCommand() *cobra.Command {
 }
 func migrateCommand() *cobra.Command {
 	return &cobra.Command{Use: "migrate", Short: "apply forward-only PostgreSQL migrations", RunE: func(cmd *cobra.Command, args []string) error {
+		if strings.TrimSpace(os.Getenv("PLYSTRA_AUTH_MIGRATION_DATABASE_URL")) == "" {
+			return errors.New("PLYSTRA_AUTH_MIGRATION_DATABASE_URL is required")
+		}
 		c, e := loadConfig()
 		if e != nil {
 			return e

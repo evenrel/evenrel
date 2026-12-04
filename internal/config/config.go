@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+	"github.com/jackc/pgx/v5"
 )
 
 type Config struct {
@@ -16,7 +17,7 @@ type Config struct {
 	ServerAddr              string        `env:"PLYSTRA_AUTH_SERVER_ADDR" envDefault:":8081"`
 	OpsAddr                 string        `env:"PLYSTRA_AUTH_OPS_ADDR" envDefault:"127.0.0.1:8082"`
 	DatabaseURL             string        `env:"PLYSTRA_AUTH_DATABASE_URL,required"`
-	MigrationDatabaseURL    string        `env:"PLYSTRA_AUTH_MIGRATION_DATABASE_URL,required"`
+	MigrationDatabaseURL    string        `env:"PLYSTRA_AUTH_MIGRATION_DATABASE_URL"`
 	Issuer                  string        `env:"PLYSTRA_AUTH_ISSUER,required"`
 	SessionHMACKeys         string        `env:"PLYSTRA_AUTH_SESSION_HMAC_KEYS,required"`
 	DataKey                 string        `env:"PLYSTRA_AUTH_DATA_KEY,required"`
@@ -46,9 +47,6 @@ func Load() (Config, error) {
 func (c Config) Validate() error {
 	if strings.TrimSpace(c.DatabaseURL) == "" {
 		return errors.New("PLYSTRA_AUTH_DATABASE_URL is required")
-	}
-	if strings.TrimSpace(c.MigrationDatabaseURL) == "" {
-		return errors.New("PLYSTRA_AUTH_MIGRATION_DATABASE_URL is required")
 	}
 	if strings.TrimSpace(c.Issuer) == "" {
 		return errors.New("PLYSTRA_AUTH_ISSUER is required")
@@ -92,17 +90,39 @@ func (c Config) Validate() error {
 		return errors.New("signing key file is required in production")
 	}
 	if strings.EqualFold(c.Environment, "production") {
-		applicationURL, applicationErr := url.Parse(c.DatabaseURL)
-		migrationURL, migrationErr := url.Parse(c.MigrationDatabaseURL)
-		if applicationErr != nil || migrationErr != nil || applicationURL.User == nil || migrationURL.User == nil {
-			return errors.New("production database URLs must identify distinct application and migration roles")
-		}
-		if applicationURL.User.Username() == migrationURL.User.Username() {
-			return errors.New("production database URLs must use distinct application and migration roles")
+		if err := c.validateProductionDatabaseRoles(); err != nil {
+			return err
 		}
 		if c.SMTPHost == "" {
 			return errors.New("PLYSTRA_AUTH_SMTP_HOST and PLYSTRA_AUTH_SMTP_FROM are required in production")
 		}
+	}
+	return nil
+}
+
+func (c Config) validateProductionDatabaseRoles() error {
+	applicationURL, err := url.Parse(c.DatabaseURL)
+	if err != nil || applicationURL.User == nil || applicationURL.User.Username() == "" {
+		return errors.New("PLYSTRA_AUTH_DATABASE_URL must identify the application role in production")
+	}
+	applicationRole := applicationURL.User.Username()
+	if strings.TrimSpace(c.MigrationDatabaseURL) == "" {
+		// Without the owner URL to compare, use the role granted runtime
+		// privileges by the database migrations. Check pgx's effective user
+		// as connection options can override the user in the URL.
+		const runtimeRole = "plystra_auth_app"
+		connection, err := pgx.ParseConfig(c.DatabaseURL)
+		if err != nil || applicationRole != runtimeRole || connection.User != runtimeRole {
+			return fmt.Errorf("PLYSTRA_AUTH_DATABASE_URL must use %s in production when the migration URL is omitted", runtimeRole)
+		}
+		return nil
+	}
+	migrationURL, err := url.Parse(c.MigrationDatabaseURL)
+	if err != nil || migrationURL.User == nil || migrationURL.User.Username() == "" {
+		return errors.New("production database URLs must identify distinct application and migration roles")
+	}
+	if applicationRole == migrationURL.User.Username() {
+		return errors.New("production database URLs must use distinct application and migration roles")
 	}
 	return nil
 }

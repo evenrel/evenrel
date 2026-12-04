@@ -12,7 +12,6 @@ func TestLoadRejectsEveryRequiredSettingWithItsName(t *testing.T) {
 	validSigningKeyEncryptionKey := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("e", 32)))
 	for _, missing := range []string{
 		"PLYSTRA_AUTH_DATABASE_URL",
-		"PLYSTRA_AUTH_MIGRATION_DATABASE_URL",
 		"PLYSTRA_AUTH_ISSUER",
 		"PLYSTRA_AUTH_SESSION_HMAC_KEYS",
 		"PLYSTRA_AUTH_DATA_KEY",
@@ -31,6 +30,43 @@ func TestLoadRejectsEveryRequiredSettingWithItsName(t *testing.T) {
 			_, err := Load()
 			if err == nil || !strings.Contains(err.Error(), missing) {
 				t.Fatalf("Load() error = %v, want missing variable %s", err, missing)
+			}
+		})
+	}
+}
+
+func TestLoadProductionWithoutMigrationDatabaseURL(t *testing.T) {
+	t.Setenv("PLYSTRA_AUTH_MIGRATION_DATABASE_URL", "")
+	t.Setenv("PLYSTRA_AUTH_ISSUER", "https://auth.test")
+	t.Setenv("PLYSTRA_AUTH_SESSION_HMAC_KEYS", strings.Repeat("k", 32))
+	t.Setenv("PLYSTRA_AUTH_DATA_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("d", 32))))
+	t.Setenv("PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("e", 32))))
+	t.Setenv("PLYSTRA_AUTH_ENVIRONMENT", "production")
+	t.Setenv("PLYSTRA_AUTH_SIGNING_KEY_FILE", "encrypted.pem")
+	t.Setenv("PLYSTRA_AUTH_SMTP_HOST", "smtp.example.test")
+	t.Setenv("PLYSTRA_AUTH_SMTP_FROM", "auth@example.test")
+
+	for _, tt := range []struct {
+		name string
+		dsn  string
+		want string
+	}{
+		{name: "application role", dsn: "postgres://plystra_auth_app@localhost/auth?sslmode=disable"},
+		{name: "migration role", dsn: "postgres://plystra_auth_owner@localhost/auth?sslmode=disable", want: "plystra_auth_app"},
+		{name: "connection role override", dsn: "postgres://plystra_auth_app@localhost/auth?sslmode=disable&user=plystra_auth_owner", want: "plystra_auth_app"},
+		{name: "unspecified role", dsn: "postgres://localhost/auth?sslmode=disable", want: "application role"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PLYSTRA_AUTH_DATABASE_URL", tt.dsn)
+			_, err := Load()
+			if tt.want == "" {
+				if err != nil {
+					t.Fatal("application-only production configuration returned", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("expected error identifying %s, got %v", tt.want, err)
 			}
 		})
 	}

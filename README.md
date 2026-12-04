@@ -29,6 +29,14 @@ curl --fail http://127.0.0.1:8080/.well-known/jwks.json
 | 8082 | Operator authentication and deployment policy | [Operations API](openapi/ops.json) |
 | 8090 | Health, readiness and metrics | `/healthz`, `/readyz`, `/metrics` |
 
+### Separate production database credentials
+
+Run `plystra-auth migrate` in a migration job with the owner-role connection in
+`PLYSTRA_AUTH_MIGRATION_DATABASE_URL`. Start `plystra-auth serve` with only the
+`plystra_auth_app` connection in `PLYSTRA_AUTH_DATABASE_URL`. Keep the owner URL
+in the migration job's secrets. Auth continues to validate distinct roles when both
+URLs are configured, as in the local Compose workflow.
+
 ### Create the first operator
 
 Public registration starts closed. In a private terminal on the deployment host, initialize
