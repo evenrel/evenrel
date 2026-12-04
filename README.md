@@ -192,6 +192,27 @@ Development without a configured file continues to use an ephemeral process-loca
 
 Keep the signing-key encryption key outside PostgreSQL and available to restore its backups.
 
+### Measure authorization HTTP latency
+
+Run on an idle development host with Docker. The test provisions its own
+PostgreSQL and Auth processes, account, private application and scoped application
+key through the test harness and public CLI and APIs. It also creates an Agent
+with a read-only grant and uses its Agent key as the subject. Pin the database
+image when comparing runs.
+
+```sh
+PLYSTRA_TEST_POSTGRES_IMAGE=postgres:17.10-alpine go test -tags performance ./cmd/plystra-auth \
+  -run '^TestAuthzHTTPPerformanceThroughPublicProcess$' -v -count=1 -timeout=8m
+```
+
+The baseline checks a single action and a batch of 100 distinct resources. Each
+case makes five warmup requests and measures 60 full HTTP responses from one
+client, then logs nearest-rank p50, p95 and maximum latency. Loaded cases run
+authenticated settings reads on the operations listener at up to four requests
+per second and report their completed count. Keep the database version and
+host resources consistent for comparisons. These measurements use the current
+token-subject business path, which bypasses the subject decision cache.
+
 ### Back up Auth and rehearse workforce recovery
 
 Use a PostgreSQL client that supports the source server version. Configure two libpq services
