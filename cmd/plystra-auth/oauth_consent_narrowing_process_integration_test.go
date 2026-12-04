@@ -29,9 +29,9 @@ func TestOAuthConsentNarrowingAcrossAuthProcesses(t *testing.T) {
 	const issuer = "https://invoice-auth.example.test"
 	f := startPublicAuthProcess(t, issuer)
 	const jsonType = "application/json"
-	const read, manage = "invoice:read", "auth.agents:create"
+	const read, manage, readSpace = "invoice:read", "auth.agents:create", "auth.members:read"
 	const callback = "https://invoice.example.test/callback"
-	permissions := []string{read, manage}
+	permissions := []string{read, manage, readSpace}
 	srvPermissions := []string{"auth.authz:check", "auth.authz:explain", "auth.tokens:introspect", "auth.audit:write"}
 	permission := map[string]string{"key": read}
 	f.step(f.opsURL, f.operatorToken, f.operatorSecret, "ops.permissions.create", permission)
@@ -44,7 +44,7 @@ func TestOAuthConsentNarrowingAcrossAuthProcesses(t *testing.T) {
 	}
 	post(space+"/grants", map[string]any{
 		"grantee": map[string]string{"member_id": admin.memberID}, "scope": "space",
-		"permissions": []string{read, manage, "auth.applications:manage", "auth.authz:explain", "auth.tokens:introspect", "auth.audit:write"},
+		"permissions": []string{read, manage, readSpace, "auth.applications:manage", "auth.authz:explain", "auth.tokens:introspect", "auth.audit:write"},
 	})
 	manifest := slices.Concat(permissions, srvPermissions)
 	factor := admin.enrollTOTP()
@@ -240,7 +240,35 @@ func TestOAuthConsentNarrowingAcrossAuthProcesses(t *testing.T) {
 		}
 		return rows[0]
 	}
+	checkGovernanceSpaceRead := func(wantStatus int) {
+		t.Helper()
+		for _, node := range []string{f.principalURL, f.peerURL} {
+			response := f.request(node, http.MethodGet, space, governance.Access, "", "", nil, wantStatus)
+			checkPublic(response.body)
+			if wantStatus == http.StatusOK {
+				result := publicProcessData[struct {
+					ID string `json:"id"`
+				}](t, response)
+				if result.ID != admin.spaceID {
+					t.Fatal("governance token did not read the expected Space")
+				}
+				continue
+			}
+			var result struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(response.body, &result) != nil || result.Error.Code != "NO_MATCHING_PERMISSION" {
+				t.Fatal("the original governance token did not lose its withdrawn Space permission")
+			}
+		}
+	}
 	beforeNarrowing := checkLiveInvoiceAccess(parent.Access, delegated.Access)
+	// Space reads use the process-local decision cache. Repeat the same read
+	// with the original token on both nodes before changing its consent.
+	checkGovernanceSpaceRead(http.StatusOK)
+	checkGovernanceSpaceRead(http.StatusOK)
 	const narrowingID = "req_invoice_reduced_consent"
 	pending := beginConsent()
 	narrow := func(node string, status int) publicProcessResponse {
@@ -273,6 +301,7 @@ func TestOAuthConsentNarrowingAcrossAuthProcesses(t *testing.T) {
 		}
 	}
 	checkConsentError(narrow(f.principalURL, http.StatusServiceUnavailable), "temporarily_unavailable")
+	checkGovernanceSpaceRead(http.StatusOK)
 	if !slices.Equal(beforeNarrowing, checkLiveInvoiceAccess(parent.Access, delegated.Access)) {
 		t.Fatal("a failed consent changed the parent or child authorization version")
 	}
@@ -285,6 +314,7 @@ func TestOAuthConsentNarrowingAcrossAuthProcesses(t *testing.T) {
 		t.Fatal("could not restore the disposable consent audit sink")
 	}
 	consentCode(pending, narrow(f.peerURL, http.StatusOK))
+	checkGovernanceSpaceRead(http.StatusForbidden)
 	checkConsentError(narrow(f.principalURL, http.StatusBadRequest), "invalid_request")
 	consented := event(url.Values{"action": {"oauth.consent.approve"}, "request_id": {narrowingID}})
 	if consented.MemberID != root || consented.UserID != admin.userID || consented.ApplicationID != app.ID || len(consented.OwnerChain) != 1 || consented.OwnerChain[0].MemberID != admin.memberID {
