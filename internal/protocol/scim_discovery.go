@@ -165,7 +165,8 @@ func scimSchemas(base string) []map[string]any {
 	members["subAttributes"] = []map[string]any{memberValue, memberReference, memberType}
 	return []map[string]any{
 		schema(scimUser, "User", "Directory-provisioned user.", userName, name, emails, phones, groups,
-			attribute("displayName", "string", false, false), attribute("active", "boolean", false, false)),
+			attribute("displayName", "string", false, false), attribute("title", "string", false, false),
+			attribute("active", "boolean", false, false)),
 		schema(scimGroup, "Group", "Directory-managed group with User members.",
 			attribute("displayName", "string", true, false), members),
 	}

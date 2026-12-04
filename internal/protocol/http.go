@@ -788,6 +788,7 @@ type scimUserBody struct {
 	Schemas      []string                     `json:"schemas,omitempty"`
 	ExternalID   string                       `json:"externalId,omitempty"`
 	UserName     string                       `json:"userName,omitempty"`
+	Title        string                       `json:"title,omitempty"`
 	DisplayName  *string                      `json:"displayName,omitempty"`
 	Name         enterprise.SCIMName          `json:"name,omitempty"`
 	Emails       []enterprise.SCIMEmail       `json:"emails,omitempty"`
@@ -807,7 +808,7 @@ func (b scimUserBody) input(patch bool) enterprise.SCIMUserInput {
 	if b.DisplayName != nil {
 		displayName = *b.DisplayName
 	}
-	return enterprise.SCIMUserInput{ExternalID: b.ExternalID, UserName: b.UserName, DisplayName: displayName, DisplayNameSet: b.DisplayName != nil, Name: b.Name, Emails: b.Emails, PhoneNumbers: b.PhoneNumbers, Active: active, ActiveSet: activeSet || !patch}
+	return enterprise.SCIMUserInput{ExternalID: b.ExternalID, UserName: b.UserName, DisplayName: displayName, DisplayNameSet: b.DisplayName != nil, Title: b.Title, Name: b.Name, Emails: b.Emails, PhoneNumbers: b.PhoneNumbers, Active: active, ActiveSet: activeSet || !patch}
 }
 
 func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
@@ -853,6 +854,12 @@ func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
 						return enterprise.SCIMUserInput{}, apierr.New("invalid_request", "displayName must be a string")
 					}
 					input.DisplayName, input.DisplayNameSet = v, true
+				case "title":
+					title, err := scimPatchTitle(value)
+					if err != nil {
+						return enterprise.SCIMUserInput{}, err
+					}
+					input.Title, input.TitleSet = title, true
 				case "active":
 					v, ok := scimPatchActive(value)
 					if !ok {
@@ -905,6 +912,16 @@ func (b scimUserBody) patchInput() (enterprise.SCIMUserInput, error) {
 				return enterprise.SCIMUserInput{}, apierr.New("invalid_request", "displayName must be a string")
 			}
 			input.DisplayName, input.DisplayNameSet = value, true
+		case "title":
+			if op == "remove" {
+				input.Title, input.TitleSet = "", true
+				continue
+			}
+			title, err := scimPatchTitle(operation.Value)
+			if err != nil {
+				return enterprise.SCIMUserInput{}, err
+			}
+			input.Title, input.TitleSet = title, true
 		case "active":
 			if op == "remove" {
 				input.Active, input.ActiveSet = false, true
@@ -954,6 +971,14 @@ func stripSCIMSchemaPrefix(path, schema string) string {
 		return path[len(prefix):]
 	}
 	return path
+}
+
+func scimPatchTitle(value any) (string, error) {
+	title, ok := value.(string)
+	if !ok || !enterprise.ValidSCIMProfileText(title) {
+		return "", apierr.New("invalid_request", "SCIM title is invalid")
+	}
+	return title, nil
 }
 
 func scimNamePatch(op, path string, value any) (enterprise.SCIMName, error) {
@@ -1550,6 +1575,9 @@ func parseSCIMIfMatch(raw string) (int64, error) {
 
 func scimUserResource(user enterprise.SCIMUser, directoryID string) map[string]any {
 	resource := map[string]any{"schemas": []string{scimUser}, "id": user.ID, "externalId": user.ExternalID, "userName": user.UserName, "displayName": user.DisplayName, "active": user.Active, "meta": scimMeta("User", user.Version, user.CreatedAt, user.UpdatedAt, "/scim/v2/"+directoryID+"/Users/"+user.ID)}
+	if user.Title != "" {
+		resource["title"] = user.Title
+	}
 	if len(user.Name) > 0 {
 		resource["name"] = user.Name
 	}

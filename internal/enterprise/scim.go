@@ -28,6 +28,8 @@ type SCIMUserInput struct {
 	ExternalID     string
 	UserName       string
 	DisplayName    string
+	Title          string
+	TitleSet       bool
 	Active         bool
 	ActiveSet      bool
 	DisplayNameSet bool
@@ -44,6 +46,7 @@ type SCIMUser struct {
 	ExternalID   string
 	UserName     string
 	DisplayName  string
+	Title        string
 	Name         SCIMName
 	Emails       []SCIMEmail
 	PhoneNumbers []SCIMPhoneNumber
@@ -103,6 +106,9 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 	if in.ExternalID == "" || len(in.ExternalID) > 512 || !validSCIMWritableUserName(in.UserName) || len(in.DisplayName) > 256 {
 		return SCIMUser{}, apierr.New("invalid_request", "SCIM user fields are invalid")
 	}
+	if !ValidSCIMProfileText(in.Title) {
+		return SCIMUser{}, apierr.New("invalid_request", "SCIM title is invalid")
+	}
 	name, err := encodeSCIMName(in.Name, nil)
 	if err != nil {
 		return SCIMUser{}, apierr.New("invalid_request", "SCIM name is invalid")
@@ -160,7 +166,7 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 		}
 		created, err := q.CreateDirectoryUser(ctx, db.CreateDirectoryUserParams{
 			ID: string(ids.New[ids.ID]("dusr")), DirectoryID: directory.ID, ExternalID: in.ExternalID,
-			UserID: user.ID, MemberID: memberRow.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, ScimName: name, ScimEmails: emails, ScimPhoneNumbers: phones,
+			UserID: user.ID, MemberID: memberRow.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, ScimName: name, ScimEmails: emails, ScimPhoneNumbers: phones, ScimTitle: in.Title,
 		})
 		if err != nil {
 			return err
@@ -406,6 +412,12 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		if !in.DisplayNameSet && patch {
 			in.DisplayName = row.DisplayName
 		}
+		if patch && !in.TitleSet {
+			in.Title = row.ScimTitle
+		}
+		if !ValidSCIMProfileText(in.Title) {
+			return apierr.New("invalid_request", "SCIM title is invalid")
+		}
 		if patch && !in.ActiveSet {
 			in.Active = row.Active
 		}
@@ -423,7 +435,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 			}
 			revokeRestoredBinding = err == nil && binding.Status == "active" && !binding.RevokedAt.Valid
 		}
-		if patch && in.UserName == row.UserName && in.DisplayName == row.DisplayName && in.Active == row.Active {
+		if patch && in.UserName == row.UserName && in.DisplayName == row.DisplayName && in.Title == row.ScimTitle && in.Active == row.Active {
 			var updatedName SCIMName
 			var updatedEmails []SCIMEmail
 			var updatedPhones []SCIMPhoneNumber
@@ -478,7 +490,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 				return err
 			}
 		}
-		updated, err := q.UpdateDirectoryUser(ctx, db.UpdateDirectoryUserParams{DirectoryID: directory.ID, ID: row.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, Version: row.Version, ScimName: name, ScimEmails: emails, ScimPhoneNumbers: phones})
+		updated, err := q.UpdateDirectoryUser(ctx, db.UpdateDirectoryUserParams{DirectoryID: directory.ID, ID: row.ID, UserName: in.UserName, DisplayName: in.DisplayName, Active: in.Active, Version: row.Version, ScimName: name, ScimEmails: emails, ScimPhoneNumbers: phones, ScimTitle: in.Title})
 		if err != nil {
 			return err
 		}
@@ -566,7 +578,7 @@ func scimUserFromRow(row db.DirectoryUser) (SCIMUser, error) {
 	if err := json.Unmarshal(row.ScimPhoneNumbers, &phones); err != nil {
 		return SCIMUser{}, err
 	}
-	return SCIMUser{ID: row.ID, ExternalID: row.ExternalID, UserName: row.UserName, DisplayName: row.DisplayName, Name: name, Emails: emails, PhoneNumbers: phones, Active: row.Active, Version: row.Version, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}, nil
+	return SCIMUser{ID: row.ID, ExternalID: row.ExternalID, UserName: row.UserName, DisplayName: row.DisplayName, Title: row.ScimTitle, Name: name, Emails: emails, PhoneNumbers: phones, Active: row.Active, Version: row.Version, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time}, nil
 }
 
 func scimUserWithGroupsTx(ctx context.Context, q *db.Queries, row db.DirectoryUser) (SCIMUser, error) {

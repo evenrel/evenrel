@@ -29,6 +29,7 @@ func scimDeltaProcessResource(t *testing.T, response publicProcessResponse) scim
 
 type scimDeltaResource struct {
 	DisplayName string            `json:"displayName"`
+	Title       string            `json:"title"`
 	ID          string            `json:"id"`
 	Active      bool              `json:"active"`
 	UserName    string            `json:"userName"`
@@ -330,9 +331,12 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	anchor := publicProcessData[struct {
 		ID string `json:"id"`
 	}](t, request(principalURL, http.MethodPost, spacePath+"/groups", admin, jsonType, "", map[string]string{"name": "Resource group"}, http.StatusOK))
-	covered := provision("Users", map[string]any{"externalId": "covered", "userName": "covered@example.test", "displayName": "Covered Σ worker", "active": true,
+	covered := provision("Users", map[string]any{"externalId": "covered", "userName": "covered@example.test", "displayName": "Covered Σ worker", "title": "Staff Engineer", "active": true,
 		"emails":       []map[string]any{{"value": "work@example.test", "type": "work", "primary": true}},
 		"phoneNumbers": []map[string]any{{"value": "tel:+1-201-555-0123", "type": "work", "primary": true}}})
+	if covered.Title != "Staff Engineer" {
+		t.Fatal("SCIM creation did not return the title")
+	}
 	directoryAuditCount := func(action string) int {
 		t.Helper()
 		path := spacePath + "/audit-logs?" + url.Values{"action": {action}}.Encode()
@@ -456,6 +460,49 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		"externalId": "outsider", "userName": "outsider@example.test", "displayName": "Covered Σ worker", "active": true,
 		"emails": []map[string]string{{"value": "work@example.test", "type": "work"}},
 	}, http.StatusCreated))
+	if outsider.Title != "" {
+		t.Fatal("an unassigned directory user received a title")
+	}
+	titleUserPath := scimPath + "/Users/" + covered.ID
+	request(peerURL, http.MethodGet, otherPath+"/Users/"+covered.ID+"?attributes=title", otherDirectory.Token, "", "", nil, http.StatusNotFound)
+	assertNotModified(peerURL, titleUserPath+"?attributes=title", directory.Token, covered.Meta.Version)
+	projectedTitle := request(peerURL, http.MethodGet, titleUserPath+"?attributes=TiTle", directory.Token, "", "", nil, http.StatusOK)
+	var titleOnly map[string]json.RawMessage
+	if err := json.Unmarshal(projectedTitle.body, &titleOnly); err != nil || len(titleOnly) != 3 || string(titleOnly["title"]) != `"Staff Engineer"` || projectedTitle.etag != covered.Meta.Version {
+		t.Fatal("the peer did not project the title and preserve the resource validator")
+	}
+	titleSearch := request(peerURL, http.MethodPost, scimPath+"/Users/.search", directory.Token, scimType, "", map[string]any{
+		"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:SearchRequest"}, "filter": `id eq "` + covered.ID + `"`,
+		"attributes": []string{userSchema + ":title"},
+	}, http.StatusOK)
+	var titlePage struct {
+		Total     int                 `json:"totalResults"`
+		Resources []scimDeltaResource `json:"Resources"`
+	}
+	if err := json.Unmarshal(titleSearch.body, &titlePage); err != nil || titlePage.Total != 1 || len(titlePage.Resources) != 1 || titlePage.Resources[0].ID != covered.ID || titlePage.Resources[0].Title != covered.Title {
+		t.Fatal("SCIM search did not return the directory user's requested title")
+	}
+	userSchemaPath := scimPath + "/Schemas/" + userSchema
+	var schema struct {
+		Attributes []struct {
+			Name, Type, Mutability, Returned string
+			Required, MultiValued, CaseExact bool
+		} `json:"attributes"`
+	}
+	schemaResponse := request(peerURL, http.MethodGet, userSchemaPath, directory.Token, "", "", nil, http.StatusOK)
+	if err := json.Unmarshal(schemaResponse.body, &schema); err != nil {
+		t.Fatal("invalid SCIM User schema")
+	}
+	foundTitle := false
+	for _, attribute := range schema.Attributes {
+		if attribute.Name == "title" {
+			foundTitle = attribute.Type == "string" && attribute.Mutability == "readWrite" && attribute.Returned == "default" &&
+				!attribute.Required && !attribute.MultiValued && !attribute.CaseExact
+		}
+	}
+	if !foundTitle {
+		t.Fatal("SCIM User discovery did not advertise the optional title")
+	}
 	quotedName := `"back\\slash"@example.test`
 	quoted := provision("Users", map[string]any{"externalId": "quoted-username", "userName": quotedName, "active": true})
 	quotedLiteral, err := json.Marshal(quotedName)
@@ -555,6 +602,26 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	}
 	otherDirectory.Token = rotated.Token
 	otherUserPath := otherPath + "/Users/" + outsider.ID
+	otherFullUser := map[string]any{"externalId": "outsider", "userName": outsider.UserName, "displayName": outsider.DisplayName,
+		"active": true, "title": "Operations Director", "emails": []map[string]string{{"value": "work@example.test", "type": "work"}}}
+	replacedTitle := scimDeltaProcessResource(t, request(peerURL, http.MethodPut, otherUserPath, otherDirectory.Token, scimType, outsider.Meta.Version, otherFullUser, http.StatusOK))
+	if replacedTitle.Title != "Operations Director" {
+		t.Fatal("SCIM full replacement lost the supplied title")
+	}
+	removedTitle := scimDeltaProcessResource(t, request(principalURL, http.MethodPatch, otherUserPath, otherDirectory.Token, scimType, replacedTitle.Meta.Version, map[string]any{
+		"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
+		"Operations": []map[string]any{{"op": "remove", "path": userSchema + ":TiTle"}},
+	}, http.StatusOK))
+	if removedTitle.Title != "" || removedTitle.Meta.Version == replacedTitle.Meta.Version {
+		t.Fatal("SCIM title removal did not clear the attribute")
+	}
+	restoredTitle := scimDeltaProcessResource(t, request(peerURL, http.MethodPut, otherUserPath, otherDirectory.Token, scimType, removedTitle.Meta.Version, otherFullUser, http.StatusOK))
+	delete(otherFullUser, "title")
+	clearedTitle := scimDeltaProcessResource(t, request(peerURL, http.MethodPut, otherUserPath, otherDirectory.Token, scimType, restoredTitle.Meta.Version, otherFullUser, http.StatusOK))
+	if clearedTitle.Title != "" || clearedTitle.Meta.Version == restoredTitle.Meta.Version {
+		t.Fatal("SCIM full replacement did not clear the omitted title")
+	}
+	outsider = clearedTitle
 	setOtherActive := func(base, version string, active bool, status int) publicProcessResponse {
 		t.Helper()
 		return request(base, http.MethodPatch, otherUserPath, otherDirectory.Token, scimType, version, map[string]any{
@@ -581,6 +648,28 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 			"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"}, "Operations": operations,
 		}, status)
 	}
+	beforeTitleUpdate := directoryAuditCount("scim.user.update")
+	titlePatch := []map[string]any{{"op": "add", "value": map[string]string{"TITLE": "Principal Engineer"}}}
+	promoted := scimDeltaProcessResource(t, patchUser(covered.Meta.Version, titlePatch, http.StatusOK))
+	if promoted.Title != "Principal Engineer" || promoted.Meta.Version == covered.Meta.Version || directoryAuditCount("scim.user.update") != beforeTitleUpdate+1 {
+		t.Fatal("SCIM title update did not persist a new version and exactly one audit event")
+	}
+	patchUser(covered.Meta.Version, titlePatch, http.StatusPreconditionFailed)
+	repeatedTitle := scimDeltaProcessResource(t, patchUser(promoted.Meta.Version, titlePatch, http.StatusOK))
+	if repeatedTitle.Meta != promoted.Meta || directoryAuditCount("scim.user.update") != beforeTitleUpdate+1 {
+		t.Fatal("repeating the title update changed the version, timestamp or audit")
+	}
+	badTitlePatch := []map[string]any{
+		{"op": "replace", "path": "displayName", "value": "Must not commit"},
+		{"op": "replace", "path": "title", "value": "Bad\u0085title"},
+		{"op": "replace", "path": userSchema + ":title", "value": "Overwrites invalid title"},
+	}
+	patchUser(promoted.Meta.Version, badTitlePatch, http.StatusBadRequest)
+	verifiedTitle := scimDeltaProcessResource(t, request(peerURL, http.MethodGet, userPath, directory.Token, "", "", nil, http.StatusOK))
+	if verifiedTitle.Meta != promoted.Meta || verifiedTitle.Title != promoted.Title || verifiedTitle.DisplayName != promoted.DisplayName || directoryAuditCount("scim.user.update") != beforeTitleUpdate+1 {
+		t.Fatal("a bad title operation partially committed or wrote a successful audit")
+	}
+	covered = promoted
 	beforeInvalidUpdate := directoryAuditCount("scim.user.update")
 	patchUser(covered.Meta.Version, []map[string]any{
 		{"op": "replace", "path": "displayName", "value": "Must not commit"},
@@ -679,8 +768,8 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		{"op": "replace", "path": `phoneNumbers[type eq "mobile"].primary`, "value": "invalid"},
 	}, http.StatusBadRequest)
 	peerContact := scimDeltaProcessResource(t, request(peerURL, http.MethodGet, userPath, directory.Token, "", "", nil, http.StatusOK))
-	if peerContact.Meta != contactUpdated.Meta || len(peerContact.PhoneNumbers) != 2 || !peerContact.PhoneNumbers[1].Primary {
-		t.Fatal("rejected contact subattribute PATCH changed the peer's user")
+	if peerContact.Meta != contactUpdated.Meta || len(peerContact.PhoneNumbers) != 2 || !peerContact.PhoneNumbers[1].Primary || peerContact.Title != covered.Title {
+		t.Fatal("rejected contact subattribute PATCH changed the peer's user or its retained title")
 	}
 	singleEmail := map[string]any{"op": "add", "path": "emails", "value": map[string]any{"value": "home@example.test", "type": "home", "primary": true}}
 	request(principalURL, http.MethodPatch, userPath, "invalid-directory-token", scimType, contactUpdated.Meta.Version, map[string]any{

@@ -408,9 +408,9 @@ func (q *Queries) CreateDirectoryProvisionedUser(ctx context.Context, arg Create
 }
 
 const createDirectoryUser = `-- name: CreateDirectoryUser :one
-INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails, scim_phone_numbers)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
+INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails, scim_phone_numbers, scim_title)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title
 `
 
 type CreateDirectoryUserParams struct {
@@ -425,6 +425,7 @@ type CreateDirectoryUserParams struct {
 	ScimName         []byte `json:"scim_name"`
 	ScimEmails       []byte `json:"scim_emails"`
 	ScimPhoneNumbers []byte `json:"scim_phone_numbers"`
+	ScimTitle        string `json:"scim_title"`
 }
 
 func (q *Queries) CreateDirectoryUser(ctx context.Context, arg CreateDirectoryUserParams) (DirectoryUser, error) {
@@ -440,6 +441,7 @@ func (q *Queries) CreateDirectoryUser(ctx context.Context, arg CreateDirectoryUs
 		arg.ScimName,
 		arg.ScimEmails,
 		arg.ScimPhoneNumbers,
+		arg.ScimTitle,
 	)
 	var i DirectoryUser
 	err := row.Scan(
@@ -458,6 +460,7 @@ func (q *Queries) CreateDirectoryUser(ctx context.Context, arg CreateDirectoryUs
 		&i.ScimName,
 		&i.ScimEmails,
 		&i.ScimPhoneNumbers,
+		&i.ScimTitle,
 	)
 	return i, err
 }
@@ -708,7 +711,7 @@ func (q *Queries) GetDirectoryLoginIdentity(ctx context.Context, arg GetDirector
 }
 
 const getDirectoryUserByExternalID = `-- name: GetDirectoryUserByExternalID :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title
 FROM directory_users WHERE directory_id = $1 AND external_id = $2
 `
 
@@ -736,12 +739,13 @@ func (q *Queries) GetDirectoryUserByExternalID(ctx context.Context, arg GetDirec
 		&i.ScimName,
 		&i.ScimEmails,
 		&i.ScimPhoneNumbers,
+		&i.ScimTitle,
 	)
 	return i, err
 }
 
 const getDirectoryUserByID = `-- name: GetDirectoryUserByID :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title
 FROM directory_users WHERE directory_id = $1 AND id = $2 AND deleted_at IS NULL
 `
 
@@ -769,6 +773,7 @@ func (q *Queries) GetDirectoryUserByID(ctx context.Context, arg GetDirectoryUser
 		&i.ScimName,
 		&i.ScimEmails,
 		&i.ScimPhoneNumbers,
+		&i.ScimTitle,
 	)
 	return i, err
 }
@@ -1081,7 +1086,7 @@ func (q *Queries) ListDirectoryGroups(ctx context.Context, arg ListDirectoryGrou
 }
 
 const listDirectoryUsers = `-- name: ListDirectoryUsers :many
-SELECT du.id, du.directory_id, du.external_id, du.user_id, du.member_id, du.user_name, du.display_name, du.active, du.version, du.created_at, du.updated_at, du.deleted_at, du.scim_name, du.scim_emails, du.scim_phone_numbers
+SELECT du.id, du.directory_id, du.external_id, du.user_id, du.member_id, du.user_name, du.display_name, du.active, du.version, du.created_at, du.updated_at, du.deleted_at, du.scim_name, du.scim_emails, du.scim_phone_numbers, du.scim_title
 FROM directory_users du
 WHERE du.directory_id = $1 AND du.deleted_at IS NULL
   AND ($2::text = '' OR du.id COLLATE "C" = $2)
@@ -1234,6 +1239,7 @@ func (q *Queries) ListDirectoryUsers(ctx context.Context, arg ListDirectoryUsers
 			&i.ScimName,
 			&i.ScimEmails,
 			&i.ScimPhoneNumbers,
+			&i.ScimTitle,
 		); err != nil {
 			return nil, err
 		}
@@ -1412,7 +1418,7 @@ func (q *Queries) LockDirectoryGroup(ctx context.Context, arg LockDirectoryGroup
 }
 
 const lockDirectoryUser = `-- name: LockDirectoryUser :one
-SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
+SELECT id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title
 FROM directory_users WHERE directory_id = $1 AND id = $2 AND deleted_at IS NULL FOR UPDATE
 `
 
@@ -1440,6 +1446,7 @@ func (q *Queries) LockDirectoryUser(ctx context.Context, arg LockDirectoryUserPa
 		&i.ScimName,
 		&i.ScimEmails,
 		&i.ScimPhoneNumbers,
+		&i.ScimTitle,
 	)
 	return i, err
 }
@@ -1570,9 +1577,9 @@ func (q *Queries) RotateDirectoryToken(ctx context.Context, arg RotateDirectoryT
 }
 
 const tombstoneDirectoryUser = `-- name: TombstoneDirectoryUser :one
-UPDATE directory_users SET active = false, deleted_at = now(), scim_name = '{}', scim_emails = '[]', scim_phone_numbers = '[]', version = version + 1, updated_at = now()
+UPDATE directory_users SET active = false, deleted_at = now(), scim_name = '{}', scim_emails = '[]', scim_phone_numbers = '[]', scim_title = '', version = version + 1, updated_at = now()
 WHERE directory_id = $1 AND id = $2 AND version = $3
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title
 `
 
 type TombstoneDirectoryUserParams struct {
@@ -1600,6 +1607,7 @@ func (q *Queries) TombstoneDirectoryUser(ctx context.Context, arg TombstoneDirec
 		&i.ScimName,
 		&i.ScimEmails,
 		&i.ScimPhoneNumbers,
+		&i.ScimTitle,
 	)
 	return i, err
 }
@@ -1682,9 +1690,9 @@ func (q *Queries) UpdateDirectoryGroup(ctx context.Context, arg UpdateDirectoryG
 
 const updateDirectoryUser = `-- name: UpdateDirectoryUser :one
 UPDATE directory_users SET user_name = $1, display_name = $2, scim_name = $3,
-    scim_emails = $4, scim_phone_numbers = $5, active = $6, version = version + 1, updated_at = now()
-WHERE directory_id = $7 AND id = $8 AND version = $9
-RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers
+    scim_emails = $4, scim_phone_numbers = $5, scim_title = $6, active = $7, version = version + 1, updated_at = now()
+WHERE directory_id = $8 AND id = $9 AND version = $10
+RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title
 `
 
 type UpdateDirectoryUserParams struct {
@@ -1693,6 +1701,7 @@ type UpdateDirectoryUserParams struct {
 	ScimName         []byte `json:"scim_name"`
 	ScimEmails       []byte `json:"scim_emails"`
 	ScimPhoneNumbers []byte `json:"scim_phone_numbers"`
+	ScimTitle        string `json:"scim_title"`
 	Active           bool   `json:"active"`
 	DirectoryID      string `json:"directory_id"`
 	ID               string `json:"id"`
@@ -1706,6 +1715,7 @@ func (q *Queries) UpdateDirectoryUser(ctx context.Context, arg UpdateDirectoryUs
 		arg.ScimName,
 		arg.ScimEmails,
 		arg.ScimPhoneNumbers,
+		arg.ScimTitle,
 		arg.Active,
 		arg.DirectoryID,
 		arg.ID,
@@ -1728,6 +1738,7 @@ func (q *Queries) UpdateDirectoryUser(ctx context.Context, arg UpdateDirectoryUs
 		&i.ScimName,
 		&i.ScimEmails,
 		&i.ScimPhoneNumbers,
+		&i.ScimTitle,
 	)
 	return i, err
 }

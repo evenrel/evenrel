@@ -32,7 +32,7 @@ type SCIMContactFields struct {
 }
 
 func validSCIMProfileType(value string) bool {
-	return len(value) <= 64 && !strings.ContainsAny(value, " \t\r\n") && validSCIMNameValue(value)
+	return len(value) <= 64 && !strings.ContainsAny(value, " \t\r\n") && ValidSCIMProfileText(value)
 }
 
 func normalizeSCIMEmail(address SCIMEmail) (SCIMEmail, error) {
@@ -40,7 +40,7 @@ func normalizeSCIMEmail(address SCIMEmail) (SCIMEmail, error) {
 	address.Type = strings.ToLower(strings.TrimSpace(address.Type))
 	parsed, err := mail.ParseAddress(address.Value)
 	if err != nil || parsed.Address != address.Value || !ValidSCIMUserName(address.Value) ||
-		!validSCIMProfileType(address.Type) || !validSCIMNameValue(address.Display) {
+		!validSCIMProfileType(address.Type) || !ValidSCIMProfileText(address.Display) {
 		return SCIMEmail{}, apierr.New("invalid_request", "SCIM email fields are invalid")
 	}
 	return address, nil

@@ -34,7 +34,7 @@ func (n *SCIMName) UnmarshalJSON(data []byte) error {
 		if value != nil {
 			name = *value
 		}
-		if !validSCIMNameValue(name) {
+		if !ValidSCIMProfileText(name) {
 			return fmt.Errorf("invalid SCIM name value")
 		}
 		result[field] = name
@@ -52,7 +52,8 @@ func scimNameAttribute(raw string) string {
 	return ""
 }
 
-func validSCIMNameValue(value string) bool {
+// ValidSCIMProfileText enforces the directory limit and rejects invalid text.
+func ValidSCIMProfileText(value string) bool {
 	return len(value) <= 256 && utf8.ValidString(value) &&
 		!strings.ContainsRune(value, utf8.RuneError) && !strings.ContainsFunc(value, unicode.IsControl)
 }
@@ -64,7 +65,7 @@ func encodeSCIMName(initial SCIMName, patches []SCIMName) ([]byte, error) {
 			clear(result)
 		}
 		for field, value := range update {
-			if scimNameAttribute(field) != field || field == "" || !validSCIMNameValue(value) {
+			if scimNameAttribute(field) != field || field == "" || !ValidSCIMProfileText(value) {
 				return nil, fmt.Errorf("invalid SCIM name component")
 			}
 			if value == "" {

@@ -292,6 +292,7 @@ type DirectoryUser struct {
 	ScimName         []byte             `json:"scim_name"`
 	ScimEmails       []byte             `json:"scim_emails"`
 	ScimPhoneNumbers []byte             `json:"scim_phone_numbers"`
+	ScimTitle        string             `json:"scim_title"`
 }
 
 type EmailVerificationToken struct {

@@ -93,6 +93,10 @@ SCIM User PATCH requests that leave all supported fields unchanged keep the same
 and modification time. They still require a valid directory token and current `If-Match` value.
 An explicit repeated `active=false` also revokes a binding restored while the directory user was
 inactive, without advancing an otherwise unchanged SCIM resource version.
+SCIM `title` is directory profile data. Migration `0090` leaves existing users' titles unset. Provisioners
+can set it on create, replace or PATCH, project it from User responses, and clear it with a PATCH
+remove or by omitting it from a full replacement.
+
 SCIM `phoneNumbers` are directory profile data and do not establish a verified sign-in or recovery
 factor. Migration `0089` adds an initially empty phone profile to existing directory users.
 Users can also be searched by `emails.value` within the same directory; this matches profile

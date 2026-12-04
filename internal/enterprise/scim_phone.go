@@ -59,8 +59,8 @@ func normalizeSCIMPhoneNumbers(input []SCIMPhoneNumber) ([]SCIMPhoneNumber, erro
 	for _, number := range input {
 		number.Value = strings.TrimSpace(number.Value)
 		number.Type = strings.ToLower(strings.TrimSpace(number.Type))
-		if !strings.ContainsFunc(number.Value, unicode.IsDigit) || !validSCIMNameValue(number.Value) ||
-			!validSCIMProfileType(number.Type) || !validSCIMNameValue(number.Display) {
+		if !strings.ContainsFunc(number.Value, unicode.IsDigit) || !ValidSCIMProfileText(number.Value) ||
+			!validSCIMProfileType(number.Type) || !ValidSCIMProfileText(number.Display) {
 			return nil, apierr.New("invalid_request", "SCIM phone number fields are invalid")
 		}
 		duplicate := slices.ContainsFunc(result, func(existing SCIMPhoneNumber) bool {

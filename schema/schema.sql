@@ -2193,3 +2193,7 @@ ALTER TABLE sso_states
 
 ALTER TABLE directory_users ADD COLUMN scim_phone_numbers jsonb NOT NULL DEFAULT '[]'
     CHECK (jsonb_typeof(scim_phone_numbers) = 'array' AND jsonb_array_length(scim_phone_numbers) <= 16);
+
+-- The job title belongs to directory provisioning, independent of account identity.
+ALTER TABLE directory_users ADD COLUMN scim_title text NOT NULL DEFAULT ''
+    CHECK (octet_length(scim_title) <= 256);
