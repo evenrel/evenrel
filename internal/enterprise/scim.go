@@ -103,7 +103,10 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 	in.ExternalID = strings.TrimSpace(in.ExternalID)
 	in.UserName = strings.TrimSpace(strings.ToLower(in.UserName))
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	if in.ExternalID == "" || len(in.ExternalID) > 512 || !validSCIMWritableUserName(in.UserName) || len(in.DisplayName) > 256 {
+	if !validSCIMExternalID(in.ExternalID) {
+		return SCIMUser{}, apierr.New("invalid_request", "SCIM externalId is invalid")
+	}
+	if !validSCIMWritableUserName(in.UserName) || len(in.DisplayName) > 256 {
 		return SCIMUser{}, apierr.New("invalid_request", "SCIM user fields are invalid")
 	}
 	if !ValidSCIMProfileText(in.Title) {
@@ -619,9 +622,17 @@ func ValidSCIMUserName(value string) bool {
 	return at > 0 && at < len(value)-1 && strings.Count(value, "@") == 1
 }
 
+func validSCIMExternalID(value string) bool {
+	return value != "" && len(value) <= 512 && validSCIMText(value)
+}
+
 func validSCIMWritableUserName(value string) bool {
-	return ValidSCIMUserName(value) && utf8.ValidString(value) &&
-		!strings.ContainsRune(value, utf8.RuneError) && !strings.ContainsFunc(value, unicode.IsControl)
+	return ValidSCIMUserName(value) && validSCIMText(value)
+}
+
+func validSCIMText(value string) bool {
+	return utf8.ValidString(value) && !strings.ContainsRune(value, utf8.RuneError) &&
+		!strings.ContainsFunc(value, unicode.IsControl)
 }
 
 // Preserve previously accepted usernames so a directory can deactivate or repair them.

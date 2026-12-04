@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 )
 
 // SCIMName contains directory-owned name components with their canonical spelling.
@@ -54,8 +52,7 @@ func scimNameAttribute(raw string) string {
 
 // ValidSCIMProfileText enforces the directory limit and rejects invalid text.
 func ValidSCIMProfileText(value string) bool {
-	return len(value) <= 256 && utf8.ValidString(value) &&
-		!strings.ContainsRune(value, utf8.RuneError) && !strings.ContainsFunc(value, unicode.IsControl)
+	return len(value) <= 256 && validSCIMText(value)
 }
 
 func encodeSCIMName(initial SCIMName, patches []SCIMName) ([]byte, error) {

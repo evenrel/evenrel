@@ -29,7 +29,10 @@ func (s *Service) CreateSCIMGroup(ctx context.Context, directoryID string, token
 	}
 	in.ExternalID = strings.TrimSpace(in.ExternalID)
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
-	if in.ExternalID == "" || len(in.ExternalID) > 512 || !validSCIMGroupName(in.DisplayName) || len(in.MemberIDs) > 1000 {
+	if !validSCIMExternalID(in.ExternalID) {
+		return SCIMGroup{}, apierr.New("invalid_request", "SCIM externalId is invalid")
+	}
+	if !validSCIMGroupName(in.DisplayName) || len(in.MemberIDs) > 1000 {
 		return SCIMGroup{}, apierr.New("invalid_request", "SCIM group fields are invalid")
 	}
 	var out SCIMGroup

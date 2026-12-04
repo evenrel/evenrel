@@ -29,6 +29,7 @@ func scimDeltaProcessResource(t *testing.T, response publicProcessResponse) scim
 
 type scimDeltaResource struct {
 	DisplayName string            `json:"displayName"`
+	ExternalID  string            `json:"externalId"`
 	Title       string            `json:"title"`
 	ID          string            `json:"id"`
 	Active      bool              `json:"active"`
@@ -353,8 +354,53 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		"externalId": "invalid-email", "userName": "email@example.test", "active": true,
 		"emails": []map[string]string{{"value": "bad\u0085@example.test", "type": "work"}},
 	}, http.StatusBadRequest)
-	if directoryAuditCount("scim.user.create") != beforeInvalidCreate {
-		t.Fatal("a rejected username or email produced a creation audit")
+	beforeInvalidGroupCreate := directoryAuditCount("scim.group.create")
+	for _, externalID := range []string{"staff\u0085group", "staff\ufffdgroup", "staff\x00group"} {
+		request(principalURL, http.MethodPost, scimPath+"/Users", directory.Token, scimType, "", map[string]string{
+			"externalId": externalID, "userName": "invalid-external-id@example.test",
+		}, http.StatusBadRequest)
+		request(peerURL, http.MethodPost, scimPath+"/Groups", directory.Token, scimType, "", map[string]string{
+			"externalId": externalID, "displayName": "Invalid external ID",
+		}, http.StatusBadRequest)
+	}
+	if directoryAuditCount("scim.user.create") != beforeInvalidCreate || directoryAuditCount("scim.group.create") != beforeInvalidGroupCreate {
+		t.Fatal("malformed directory provisioning produced a creation audit")
+	}
+	if legacyBinary := os.Getenv("PLYSTRA_TEST_LEGACY_SCIM_EXTERNAL_ID_BINARY"); legacyBinary != "" {
+		legacyProcess := f.startProcess(legacyBinary, f.database)
+		legacyURL, err := legacyProcess.PortEndpoint(ctx, "8080/tcp", "http")
+		if err != nil {
+			t.Fatal("resolve legacy SCIM listener")
+		}
+		const legacyExternalID = "legacy\u0085identifier"
+		legacyResources := []struct {
+			collection string
+			input      map[string]any
+		}{
+			{"Users", map[string]any{"externalId": legacyExternalID, "userName": "legacy-external-id@example.test", "displayName": "Legacy user"}},
+			{"Groups", map[string]any{"externalId": legacyExternalID, "displayName": "Legacy group"}},
+		}
+		for _, resource := range legacyResources {
+			collectionPath := scimPath + "/" + resource.collection
+			created := scimDeltaProcessResource(t, request(legacyURL, http.MethodPost, collectionPath, directory.Token, scimType, "", resource.input, http.StatusCreated))
+			resourcePath := collectionPath + "/" + created.ID
+			fetched := scimDeltaProcessResource(t, request(principalURL, http.MethodGet, resourcePath, directory.Token, "", "", nil, http.StatusOK))
+			resource.input["displayName"] = "Updated " + resource.collection
+			if resource.collection == "Users" {
+				resource.input["active"] = false
+			}
+			replaced := scimDeltaProcessResource(t, request(peerURL, http.MethodPut, resourcePath, directory.Token, scimType, fetched.Meta.Version, resource.input, http.StatusOK))
+			if fetched.ExternalID != legacyExternalID || replaced.ExternalID != legacyExternalID || replaced.ID != created.ID ||
+				replaced.Meta.Version == fetched.Meta.Version || replaced.DisplayName != resource.input["displayName"] ||
+				(resource.collection == "Users" && replaced.Active) {
+				t.Fatal("the new Auth processes could not read and update a legacy external ID by resource ID")
+			}
+			request(principalURL, http.MethodDelete, resourcePath, directory.Token, "", replaced.Meta.Version, nil, http.StatusNoContent)
+			request(peerURL, http.MethodGet, resourcePath, directory.Token, "", "", nil, http.StatusNotFound)
+		}
+		if err := legacyProcess.Terminate(ctx); err != nil {
+			t.Fatal("stop legacy SCIM process")
+		}
 	}
 	if legacyBinary := os.Getenv("PLYSTRA_TEST_LEGACY_AUTH_BINARY"); legacyBinary != "" {
 		legacyProcess := f.startProcess(legacyBinary, f.database)
@@ -504,7 +550,8 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		t.Fatal("SCIM User discovery did not advertise the optional title")
 	}
 	quotedName := `"back\\slash"@example.test`
-	quoted := provision("Users", map[string]any{"externalId": "quoted-username", "userName": quotedName, "active": true})
+	const quotedUserExternalID = `HR "Employee"\Case`
+	quoted := provision("Users", map[string]any{"externalId": quotedUserExternalID, "userName": quotedName, "active": true})
 	quotedLiteral, err := json.Marshal(quotedName)
 	if err != nil {
 		t.Fatal("encode quoted username")
@@ -527,7 +574,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 				Resources []scimDeltaResource `json:"Resources"`
 			}
 			if err := json.Unmarshal(result.body, &page); err != nil || page.Total != want || len(page.Resources) != want || want == 1 && page.Resources[0].ID != quoted.ID {
-				t.Fatal("quoted username lookup returned the wrong directory users")
+				t.Fatal("escaped SCIM filter returned the wrong directory users")
 			}
 		}
 	}
@@ -537,6 +584,12 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupQuoted(peerURL, otherPath, otherDirectory.Token, quotedFilter, 0)
 	request(peerURL, http.MethodGet, otherPath+"/Users?"+url.Values{"filter": {quotedFilter}}.Encode(), directory.Token, "", "", nil, http.StatusUnauthorized)
 	request(principalURL, http.MethodGet, scimPath+"/Users?"+url.Values{"filter": {quotedFilter + " or active eq true"}}.Encode(), directory.Token, "", "", nil, http.StatusBadRequest)
+	quotedExternalIDLiteral, err := json.Marshal(quotedUserExternalID)
+	if err != nil {
+		t.Fatal("encode user externalId literal")
+	}
+	quotedExternalIDFilter := "externalId eq " + string(quotedExternalIDLiteral)
+	lookupQuoted(peerURL, scimPath, directory.Token, quotedExternalIDFilter, 1)
 	quotedPath := scimPath + "/Users/" + quoted.ID
 	assertNotModified(peerURL, quotedPath+"?attributes=userName", directory.Token, quoted.Meta.Version)
 	quotedInactive := scimDeltaProcessResource(t, request(peerURL, http.MethodPatch, quotedPath, directory.Token, scimType, quoted.Meta.Version, map[string]any{
@@ -553,6 +606,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupQuoted(peerURL, scimPath, directory.Token, quotedFilter+" and active eq true", 0)
 	request(principalURL, http.MethodDelete, quotedPath, directory.Token, "", quotedInactive.Meta.Version, nil, http.StatusNoContent)
 	lookupQuoted(peerURL, scimPath, directory.Token, quotedFilter, 0)
+	lookupQuoted(peerURL, scimPath, directory.Token, quotedExternalIDFilter, 0)
 	for _, foreignFilter := range []string{`emails.value eq "WORK@EXAMPLE.TEST"`, `displayName eq "COVERED ς WORKER"`,
 		`emails.value eq "WORK@EXAMPLE.TEST" and active eq true`} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -825,7 +879,8 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupDisplay("RENAMED ς WORKER", true)
 	uncovered := provision("Users", map[string]any{"externalId": "uncovered", "userName": "uncovered@example.test", "displayName": "Uncovered worker", "active": true})
 	manualOnly := provision("Users", map[string]any{"externalId": "manual-only", "userName": "manual-only@example.test", "displayName": "Manual worker", "active": true})
-	first := provision("Groups", map[string]string{"externalId": "first", "displayName": "First Σ team"})
+	const quotedGroupExternalID = `HR "Team"\Case`
+	first := provision("Groups", map[string]string{"externalId": quotedGroupExternalID, "displayName": "First Σ team"})
 	assertNotModified(peerURL, scimPath+"/Groups/"+first.ID+"?attributes=displayName", directory.Token, first.Meta.Version)
 	second := provision("Groups", map[string]string{"externalId": "second", "displayName": "Second team"})
 	groupCreated := request(principalURL, http.MethodPost, scimPath+"/Groups?attributes=displayName", directory.Token, scimType, "",
@@ -928,6 +983,11 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		t.Helper()
 		lookupFiltered(collection, attribute+` eq "`+resourceID+`"`, expected...)
 	}
+	groupExternalIDLiteral, err := json.Marshal(quotedGroupExternalID)
+	if err != nil {
+		t.Fatal("encode group externalId literal")
+	}
+	lookupFiltered("Groups", "externalId eq "+string(groupExternalIDLiteral), first.ID)
 	lookupRelated("Groups", "members.value", covered.ID, first.ID, second.ID)
 	lookupRelated("Users", "groups.value", first.ID, covered.ID)
 	lookupFiltered("Groups", `displayName eq "FIRST ς TEAM"`, first.ID)
