@@ -197,7 +197,7 @@ func (s *Service) checkQueries(ctx context.Context, q *db.Queries, in CheckReque
 			return decision, policyVersion, nil
 		}
 	}
-	assignments, _, err := s.assignmentsQueries(ctx, q, in.MemberID)
+	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, in.MemberID, member.SpaceID)
 	if err != nil {
 		return engine.Decision{}, 0, err
 	}
@@ -311,7 +311,7 @@ func (s *Service) ownerRequestQueries(ctx context.Context, q *db.Queries, member
 		}
 		return nil, err
 	}
-	assignments, _, err := s.assignmentsQueries(ctx, q, memberID)
+	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, memberID, member.SpaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -1951,6 +1951,12 @@ func (s *Service) ListEffectivePermissions(ctx context.Context, memberID string)
 }
 
 func (s *Service) assignmentsQueries(ctx context.Context, q *db.Queries, memberID string) ([]engine.Assignment, int64, error) {
+	return assignmentsQueriesWithMemberSpace(ctx, q, memberID, "")
+}
+
+// A Member keeps its home Space for the lifetime of that identity.
+// Callers that just read the Member can supply it without caching any authority.
+func assignmentsQueriesWithMemberSpace(ctx context.Context, q *db.Queries, memberID, memberSpaceID string) ([]engine.Assignment, int64, error) {
 	rows, err := q.ListMemberAssignments(ctx, db.ListMemberAssignmentsParams{MemberID: pgtype.Text{String: memberID, Valid: true}})
 	if err != nil {
 		return nil, 0, err
@@ -1958,11 +1964,14 @@ func (s *Service) assignmentsQueries(ctx context.Context, q *db.Queries, memberI
 	if len(rows) == 0 {
 		return nil, 0, nil
 	}
-	member, err := q.GetMemberForAuthorization(ctx, db.GetMemberForAuthorizationParams{ID: memberID})
-	if err != nil {
-		return nil, 0, err
+	if memberSpaceID == "" {
+		member, err := q.GetMemberForAuthorization(ctx, db.GetMemberForAuthorizationParams{ID: memberID})
+		if err != nil {
+			return nil, 0, err
+		}
+		memberSpaceID = member.SpaceID
 	}
-	return assignmentsFromRows(ctx, q, rows, memberID, member.SpaceID)
+	return assignmentsFromRows(ctx, q, rows, memberID, memberSpaceID)
 }
 
 func assignmentsFromRows(ctx context.Context, q *db.Queries, rows []db.ListMemberAssignmentsRow, subjectID, spaceID string) ([]engine.Assignment, int64, error) {

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/plystra/auth/internal/agent"
 	"github.com/plystra/auth/internal/authz/engine"
 	"github.com/plystra/auth/internal/db"
@@ -284,12 +287,21 @@ func TestAgentAuthorizationUsesOwnerEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agentDecision, _, err := svc.Check(ctx, CheckRequest{MemberID: created.ID, Permission: "auth.members:manage", ResourceSpace: spaceID})
+	in := CheckRequest{MemberID: created.ID, Permission: "auth.members:manage", ResourceSpace: spaceID}
+	agentDecision, version, err := svc.Check(ctx, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if humanDecision.Effect != engine.Allow || agentDecision.Effect != engine.Allow {
 		t.Fatalf("human and agent decisions differ: human=%+v agent=%+v", humanDecision, agentDecision)
+	}
+	reads := &authorizationMemberReadCounter{DBTX: st.Pool}
+	uncached, uncachedVersion, err := svc.checkQueries(ctx, db.New(reads), in, 0, false)
+	if err != nil || uncached.Effect != engine.Allow || version == 0 || uncachedVersion != version || !slices.Equal(agentDecision.Trace, uncached.Trace) {
+		t.Fatalf("uncached Agent decision = %+v at version %d, error %v; want standard check at version %d", uncached, uncachedVersion, err, version)
+	}
+	if reads.memberReads != 2 {
+		t.Fatalf("member reads = %d, want one each for the Agent and owner", reads.memberReads)
 	}
 	if _, err := st.Pool.Exec(ctx, `UPDATE authorization_grants SET revoked_at = now() WHERE grantee_member_id = $1`, actor.ID); err != nil {
 		t.Fatal(err)
@@ -311,6 +323,18 @@ func TestAgentAuthorizationUsesOwnerEnvelope(t *testing.T) {
 	if agentDecision.Code != "OWNER_INACTIVE" {
 		t.Fatalf("inactive owner decision = %+v", agentDecision)
 	}
+}
+
+type authorizationMemberReadCounter struct {
+	db.DBTX
+	memberReads int
+}
+
+func (c *authorizationMemberReadCounter) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	if strings.HasPrefix(query, "-- name: GetMemberForAuthorization ") {
+		c.memberReads++
+	}
+	return c.DBTX.QueryRow(ctx, query, args...)
 }
 
 func TestAuthorizationUsesConfiguredAgentDelegationDepth(t *testing.T) {
