@@ -77,13 +77,19 @@ const countDirectoryGroups = `-- name: CountDirectoryGroups :one
 SELECT count(*)::bigint FROM directory_groups dg WHERE dg.directory_id = $1 AND dg.deleted_at IS NULL
   AND ($2::text = '' OR dg.id COLLATE "C" = $2)
   AND ($3::text = '' OR translate(dg.display_name, $4::text, $5::text) COLLATE "C" = $3::text)
-  AND ($6::text = '' OR strpos(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $6::text) > 0)
-  AND ($9::text = '' OR dg.external_id = $9)
-  AND ($10::text = '' OR EXISTS (
+  AND CASE $6::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $9::text) > 0
+    WHEN 'sw' THEN starts_with(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $9::text)
+    WHEN 'ew' THEN right(translate(dg.display_name, $7::text, $8::text) COLLATE "C", char_length($9::text)) = $9::text
+    ELSE false
+  END
+  AND ($10::text = '' OR dg.external_id = $10)
+  AND ($11::text = '' OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_users du ON du.member_id = dgm.member_id
       AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
-    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $10
+    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $11
   ))
 `
 
@@ -93,9 +99,10 @@ type CountDirectoryGroupsParams struct {
 	FilterDisplayName                 string `json:"filter_display_name"`
 	FilterDisplayNameFoldFrom         string `json:"filter_display_name_fold_from"`
 	FilterDisplayNameFoldTo           string `json:"filter_display_name_fold_to"`
-	FilterDisplayNameContains         string `json:"filter_display_name_contains"`
-	FilterDisplayNameContainsFoldFrom string `json:"filter_display_name_contains_fold_from"`
-	FilterDisplayNameContainsFoldTo   string `json:"filter_display_name_contains_fold_to"`
+	FilterDisplayNameMatch            string `json:"filter_display_name_match"`
+	FilterDisplayNameFragmentFoldFrom string `json:"filter_display_name_fragment_fold_from"`
+	FilterDisplayNameFragmentFoldTo   string `json:"filter_display_name_fragment_fold_to"`
+	FilterDisplayNameFragment         string `json:"filter_display_name_fragment"`
 	FilterExternalID                  string `json:"filter_external_id"`
 	FilterMemberUserID                string `json:"filter_member_user_id"`
 }
@@ -107,9 +114,10 @@ func (q *Queries) CountDirectoryGroups(ctx context.Context, arg CountDirectoryGr
 		arg.FilterDisplayName,
 		arg.FilterDisplayNameFoldFrom,
 		arg.FilterDisplayNameFoldTo,
-		arg.FilterDisplayNameContains,
-		arg.FilterDisplayNameContainsFoldFrom,
-		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterDisplayNameMatch,
+		arg.FilterDisplayNameFragmentFoldFrom,
+		arg.FilterDisplayNameFragmentFoldTo,
+		arg.FilterDisplayNameFragment,
 		arg.FilterExternalID,
 		arg.FilterMemberUserID,
 	)
@@ -124,39 +132,45 @@ WHERE du.directory_id = $1 AND du.deleted_at IS NULL
   AND ($2::text = '' OR du.id COLLATE "C" = $2)
   AND ($3::text = '' OR du.user_name = $3)
   AND ($4::text = '' OR translate(du.display_name, $5::text, $6::text) COLLATE "C" = $4::text)
-  AND ($7::text = '' OR strpos(translate(du.display_name, $8::text, $9::text) COLLATE "C", $7::text) > 0)
-  AND ($10::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', $10::text)))
-  AND ($11::text = '' OR EXISTS (
+  AND CASE $7::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(du.display_name, $8::text, $9::text) COLLATE "C", $10::text) > 0
+    WHEN 'sw' THEN starts_with(translate(du.display_name, $8::text, $9::text) COLLATE "C", $10::text)
+    WHEN 'ew' THEN right(translate(du.display_name, $8::text, $9::text) COLLATE "C", char_length($10::text)) = $10::text
+    ELSE false
+  END
+  AND ($11::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', $11::text)))
+  AND ($12::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
-    WHERE translate(email->>'type', $12::text, $13::text) COLLATE "C" = $11::text
+    WHERE translate(email->>'type', $13::text, $14::text) COLLATE "C" = $12::text
   ))
-  AND (($14::text = '' AND $15::text = '') OR EXISTS (
+  AND (($15::text = '' AND $16::text = '') OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
-    WHERE ($14::text = '' OR translate(email->>'type', $16::text, $17::text) COLLATE "C" = $14::text)
-      AND ($15::text = '' OR email->>'value' = $15::text)
+    WHERE ($15::text = '' OR translate(email->>'type', $17::text, $18::text) COLLATE "C" = $15::text)
+      AND ($16::text = '' OR email->>'value' = $16::text)
   ))
-  AND ($18::text = '' OR EXISTS (
+  AND ($19::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
-    WHERE translate(phone->>'value', $19::text, $20::text) COLLATE "C" = $18::text
+    WHERE translate(phone->>'value', $20::text, $21::text) COLLATE "C" = $19::text
   ))
-  AND ($21::text = '' OR EXISTS (
+  AND ($22::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
-    WHERE translate(phone->>'type', $22::text, $23::text) COLLATE "C" = $21::text
+    WHERE translate(phone->>'type', $23::text, $24::text) COLLATE "C" = $22::text
   ))
-  AND (($24::text = '' AND $25::text = '') OR EXISTS (
+  AND (($25::text = '' AND $26::text = '') OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
-    WHERE ($24::text = '' OR translate(phone->>'type', $26::text, $27::text) COLLATE "C" = $24::text)
-      AND ($25::text = '' OR translate(phone->>'value', $28::text, $29::text) COLLATE "C" = $25::text)
+    WHERE ($25::text = '' OR translate(phone->>'type', $27::text, $28::text) COLLATE "C" = $25::text)
+      AND ($26::text = '' OR translate(phone->>'value', $29::text, $30::text) COLLATE "C" = $26::text)
   ))
-  AND (NOT $30::boolean OR jsonb_array_length(du.scim_emails) > 0)
-  AND (NOT $31::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
-  AND ($32::text = '' OR du.external_id = $32)
-  AND ($33::boolean IS NULL OR du.active = $33)
-  AND ($34::text = '' OR EXISTS (
+  AND (NOT $31::boolean OR jsonb_array_length(du.scim_emails) > 0)
+  AND (NOT $32::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND ($33::text = '' OR du.external_id = $33)
+  AND ($34::boolean IS NULL OR du.active = $34)
+  AND ($35::text = '' OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_groups dg ON dg.id = dgm.directory_group_id
       AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
-    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $34
+    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $35
   ))
 `
 
@@ -167,9 +181,10 @@ type CountDirectoryUsersParams struct {
 	FilterUserDisplayName             string      `json:"filter_user_display_name"`
 	FilterUserDisplayNameFoldFrom     string      `json:"filter_user_display_name_fold_from"`
 	FilterUserDisplayNameFoldTo       string      `json:"filter_user_display_name_fold_to"`
-	FilterDisplayNameContains         string      `json:"filter_display_name_contains"`
-	FilterDisplayNameContainsFoldFrom string      `json:"filter_display_name_contains_fold_from"`
-	FilterDisplayNameContainsFoldTo   string      `json:"filter_display_name_contains_fold_to"`
+	FilterDisplayNameMatch            string      `json:"filter_display_name_match"`
+	FilterDisplayNameFragmentFoldFrom string      `json:"filter_display_name_fragment_fold_from"`
+	FilterDisplayNameFragmentFoldTo   string      `json:"filter_display_name_fragment_fold_to"`
+	FilterDisplayNameFragment         string      `json:"filter_display_name_fragment"`
 	FilterEmail                       string      `json:"filter_email"`
 	FilterEmailType                   string      `json:"filter_email_type"`
 	FilterEmailTypeFoldFrom           string      `json:"filter_email_type_fold_from"`
@@ -205,9 +220,10 @@ func (q *Queries) CountDirectoryUsers(ctx context.Context, arg CountDirectoryUse
 		arg.FilterUserDisplayName,
 		arg.FilterUserDisplayNameFoldFrom,
 		arg.FilterUserDisplayNameFoldTo,
-		arg.FilterDisplayNameContains,
-		arg.FilterDisplayNameContainsFoldFrom,
-		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterDisplayNameMatch,
+		arg.FilterDisplayNameFragmentFoldFrom,
+		arg.FilterDisplayNameFragmentFoldTo,
+		arg.FilterDisplayNameFragment,
 		arg.FilterEmail,
 		arg.FilterEmailType,
 		arg.FilterEmailTypeFoldFrom,
@@ -987,15 +1003,21 @@ SELECT dg.id, dg.directory_id, dg.external_id, dg.group_id, dg.display_name, dg.
 FROM directory_groups dg WHERE dg.directory_id = $1 AND dg.deleted_at IS NULL
   AND ($2::text = '' OR dg.id COLLATE "C" = $2)
   AND ($3::text = '' OR translate(dg.display_name, $4::text, $5::text) COLLATE "C" = $3::text)
-  AND ($6::text = '' OR strpos(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $6::text) > 0)
-  AND ($9::text = '' OR dg.external_id = $9)
-  AND ($10::text = '' OR EXISTS (
+  AND CASE $6::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $9::text) > 0
+    WHEN 'sw' THEN starts_with(translate(dg.display_name, $7::text, $8::text) COLLATE "C", $9::text)
+    WHEN 'ew' THEN right(translate(dg.display_name, $7::text, $8::text) COLLATE "C", char_length($9::text)) = $9::text
+    ELSE false
+  END
+  AND ($10::text = '' OR dg.external_id = $10)
+  AND ($11::text = '' OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_users du ON du.member_id = dgm.member_id
       AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
-    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $10
+    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $11
   ))
-ORDER BY dg.id LIMIT $12 OFFSET $11
+ORDER BY dg.id LIMIT $13 OFFSET $12
 `
 
 type ListDirectoryGroupsParams struct {
@@ -1004,9 +1026,10 @@ type ListDirectoryGroupsParams struct {
 	FilterDisplayName                 string `json:"filter_display_name"`
 	FilterDisplayNameFoldFrom         string `json:"filter_display_name_fold_from"`
 	FilterDisplayNameFoldTo           string `json:"filter_display_name_fold_to"`
-	FilterDisplayNameContains         string `json:"filter_display_name_contains"`
-	FilterDisplayNameContainsFoldFrom string `json:"filter_display_name_contains_fold_from"`
-	FilterDisplayNameContainsFoldTo   string `json:"filter_display_name_contains_fold_to"`
+	FilterDisplayNameMatch            string `json:"filter_display_name_match"`
+	FilterDisplayNameFragmentFoldFrom string `json:"filter_display_name_fragment_fold_from"`
+	FilterDisplayNameFragmentFoldTo   string `json:"filter_display_name_fragment_fold_to"`
+	FilterDisplayNameFragment         string `json:"filter_display_name_fragment"`
 	FilterExternalID                  string `json:"filter_external_id"`
 	FilterMemberUserID                string `json:"filter_member_user_id"`
 	OffsetCount                       int32  `json:"offset_count"`
@@ -1020,9 +1043,10 @@ func (q *Queries) ListDirectoryGroups(ctx context.Context, arg ListDirectoryGrou
 		arg.FilterDisplayName,
 		arg.FilterDisplayNameFoldFrom,
 		arg.FilterDisplayNameFoldTo,
-		arg.FilterDisplayNameContains,
-		arg.FilterDisplayNameContainsFoldFrom,
-		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterDisplayNameMatch,
+		arg.FilterDisplayNameFragmentFoldFrom,
+		arg.FilterDisplayNameFragmentFoldTo,
+		arg.FilterDisplayNameFragment,
 		arg.FilterExternalID,
 		arg.FilterMemberUserID,
 		arg.OffsetCount,
@@ -1063,42 +1087,48 @@ WHERE du.directory_id = $1 AND du.deleted_at IS NULL
   AND ($2::text = '' OR du.id COLLATE "C" = $2)
   AND ($3::text = '' OR du.user_name = $3)
   AND ($4::text = '' OR translate(du.display_name, $5::text, $6::text) COLLATE "C" = $4::text)
-  AND ($7::text = '' OR strpos(translate(du.display_name, $8::text, $9::text) COLLATE "C", $7::text) > 0)
-  AND ($10::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', $10::text)))
-  AND ($11::text = '' OR EXISTS (
+  AND CASE $7::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(du.display_name, $8::text, $9::text) COLLATE "C", $10::text) > 0
+    WHEN 'sw' THEN starts_with(translate(du.display_name, $8::text, $9::text) COLLATE "C", $10::text)
+    WHEN 'ew' THEN right(translate(du.display_name, $8::text, $9::text) COLLATE "C", char_length($10::text)) = $10::text
+    ELSE false
+  END
+  AND ($11::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', $11::text)))
+  AND ($12::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
-    WHERE translate(email->>'type', $12::text, $13::text) COLLATE "C" = $11::text
+    WHERE translate(email->>'type', $13::text, $14::text) COLLATE "C" = $12::text
   ))
-  AND (($14::text = '' AND $15::text = '') OR EXISTS (
+  AND (($15::text = '' AND $16::text = '') OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
-    WHERE ($14::text = '' OR translate(email->>'type', $16::text, $17::text) COLLATE "C" = $14::text)
-      AND ($15::text = '' OR email->>'value' = $15::text)
+    WHERE ($15::text = '' OR translate(email->>'type', $17::text, $18::text) COLLATE "C" = $15::text)
+      AND ($16::text = '' OR email->>'value' = $16::text)
   ))
-  AND ($18::text = '' OR EXISTS (
+  AND ($19::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
-    WHERE translate(phone->>'value', $19::text, $20::text) COLLATE "C" = $18::text
+    WHERE translate(phone->>'value', $20::text, $21::text) COLLATE "C" = $19::text
   ))
-  AND ($21::text = '' OR EXISTS (
+  AND ($22::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
-    WHERE translate(phone->>'type', $22::text, $23::text) COLLATE "C" = $21::text
+    WHERE translate(phone->>'type', $23::text, $24::text) COLLATE "C" = $22::text
   ))
-  AND (($24::text = '' AND $25::text = '') OR EXISTS (
+  AND (($25::text = '' AND $26::text = '') OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS phone
-    WHERE ($24::text = '' OR translate(phone->>'type', $26::text, $27::text) COLLATE "C" = $24::text)
-      AND ($25::text = '' OR translate(phone->>'value', $28::text, $29::text) COLLATE "C" = $25::text)
+    WHERE ($25::text = '' OR translate(phone->>'type', $27::text, $28::text) COLLATE "C" = $25::text)
+      AND ($26::text = '' OR translate(phone->>'value', $29::text, $30::text) COLLATE "C" = $26::text)
   ))
-  AND (NOT $30::boolean OR jsonb_array_length(du.scim_emails) > 0)
-  AND (NOT $31::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
-  AND ($32::text = '' OR du.external_id = $32)
-  AND ($33::boolean IS NULL OR du.active = $33)
-  AND ($34::text = '' OR EXISTS (
+  AND (NOT $31::boolean OR jsonb_array_length(du.scim_emails) > 0)
+  AND (NOT $32::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND ($33::text = '' OR du.external_id = $33)
+  AND ($34::boolean IS NULL OR du.active = $34)
+  AND ($35::text = '' OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_groups dg ON dg.id = dgm.directory_group_id
       AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
-    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $34
+    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $35
   ))
 ORDER BY du.id
-LIMIT $36 OFFSET $35
+LIMIT $37 OFFSET $36
 `
 
 type ListDirectoryUsersParams struct {
@@ -1108,9 +1138,10 @@ type ListDirectoryUsersParams struct {
 	FilterUserDisplayName             string      `json:"filter_user_display_name"`
 	FilterUserDisplayNameFoldFrom     string      `json:"filter_user_display_name_fold_from"`
 	FilterUserDisplayNameFoldTo       string      `json:"filter_user_display_name_fold_to"`
-	FilterDisplayNameContains         string      `json:"filter_display_name_contains"`
-	FilterDisplayNameContainsFoldFrom string      `json:"filter_display_name_contains_fold_from"`
-	FilterDisplayNameContainsFoldTo   string      `json:"filter_display_name_contains_fold_to"`
+	FilterDisplayNameMatch            string      `json:"filter_display_name_match"`
+	FilterDisplayNameFragmentFoldFrom string      `json:"filter_display_name_fragment_fold_from"`
+	FilterDisplayNameFragmentFoldTo   string      `json:"filter_display_name_fragment_fold_to"`
+	FilterDisplayNameFragment         string      `json:"filter_display_name_fragment"`
 	FilterEmail                       string      `json:"filter_email"`
 	FilterEmailType                   string      `json:"filter_email_type"`
 	FilterEmailTypeFoldFrom           string      `json:"filter_email_type_fold_from"`
@@ -1148,9 +1179,10 @@ func (q *Queries) ListDirectoryUsers(ctx context.Context, arg ListDirectoryUsers
 		arg.FilterUserDisplayName,
 		arg.FilterUserDisplayNameFoldFrom,
 		arg.FilterUserDisplayNameFoldTo,
-		arg.FilterDisplayNameContains,
-		arg.FilterDisplayNameContainsFoldFrom,
-		arg.FilterDisplayNameContainsFoldTo,
+		arg.FilterDisplayNameMatch,
+		arg.FilterDisplayNameFragmentFoldFrom,
+		arg.FilterDisplayNameFragmentFoldTo,
+		arg.FilterDisplayNameFragment,
 		arg.FilterEmail,
 		arg.FilterEmailType,
 		arg.FilterEmailTypeFoldFrom,

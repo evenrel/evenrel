@@ -65,7 +65,13 @@ WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
   AND (sqlc.arg(filter_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_id))
   AND (sqlc.arg(filter_user_name)::text = '' OR du.user_name = sqlc.arg(filter_user_name))
   AND (sqlc.arg(filter_user_display_name)::text = '' OR translate(du.display_name, sqlc.arg(filter_user_display_name_fold_from)::text, sqlc.arg(filter_user_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_user_display_name)::text)
-  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(du.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND CASE sqlc.arg(filter_display_name_match)::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text) > 0
+    WHEN 'sw' THEN starts_with(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text)
+    WHEN 'ew' THEN right(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", char_length(sqlc.arg(filter_display_name_fragment)::text)) = sqlc.arg(filter_display_name_fragment)::text
+    ELSE false
+  END
   AND (sqlc.arg(filter_email)::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', sqlc.arg(filter_email)::text)))
   AND (sqlc.arg(filter_email_type)::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
@@ -108,7 +114,13 @@ WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
   AND (sqlc.arg(filter_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_id))
   AND (sqlc.arg(filter_user_name)::text = '' OR du.user_name = sqlc.arg(filter_user_name))
   AND (sqlc.arg(filter_user_display_name)::text = '' OR translate(du.display_name, sqlc.arg(filter_user_display_name_fold_from)::text, sqlc.arg(filter_user_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_user_display_name)::text)
-  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(du.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND CASE sqlc.arg(filter_display_name_match)::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text) > 0
+    WHEN 'sw' THEN starts_with(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text)
+    WHEN 'ew' THEN right(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", char_length(sqlc.arg(filter_display_name_fragment)::text)) = sqlc.arg(filter_display_name_fragment)::text
+    ELSE false
+  END
   AND (sqlc.arg(filter_email)::text = '' OR du.scim_emails @> jsonb_build_array(jsonb_build_object('value', sqlc.arg(filter_email)::text)))
   AND (sqlc.arg(filter_email_type)::text = '' OR EXISTS (
     SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS email
@@ -196,7 +208,13 @@ SELECT dg.id, dg.directory_id, dg.external_id, dg.group_id, dg.display_name, dg.
 FROM directory_groups dg WHERE dg.directory_id = sqlc.arg(directory_id) AND dg.deleted_at IS NULL
   AND (sqlc.arg(filter_id)::text = '' OR dg.id COLLATE "C" = sqlc.arg(filter_id))
   AND (sqlc.arg(filter_display_name)::text = '' OR translate(dg.display_name, sqlc.arg(filter_display_name_fold_from)::text, sqlc.arg(filter_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_display_name)::text)
-  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(dg.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND CASE sqlc.arg(filter_display_name_match)::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(dg.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text) > 0
+    WHEN 'sw' THEN starts_with(translate(dg.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text)
+    WHEN 'ew' THEN right(translate(dg.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", char_length(sqlc.arg(filter_display_name_fragment)::text)) = sqlc.arg(filter_display_name_fragment)::text
+    ELSE false
+  END
   AND (sqlc.arg(filter_external_id)::text = '' OR dg.external_id = sqlc.arg(filter_external_id))
   AND (sqlc.arg(filter_member_user_id)::text = '' OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
@@ -210,7 +228,13 @@ ORDER BY dg.id LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 SELECT count(*)::bigint FROM directory_groups dg WHERE dg.directory_id = sqlc.arg(directory_id) AND dg.deleted_at IS NULL
   AND (sqlc.arg(filter_id)::text = '' OR dg.id COLLATE "C" = sqlc.arg(filter_id))
   AND (sqlc.arg(filter_display_name)::text = '' OR translate(dg.display_name, sqlc.arg(filter_display_name_fold_from)::text, sqlc.arg(filter_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_display_name)::text)
-  AND (sqlc.arg(filter_display_name_contains)::text = '' OR strpos(translate(dg.display_name, sqlc.arg(filter_display_name_contains_fold_from)::text, sqlc.arg(filter_display_name_contains_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_contains)::text) > 0)
+  AND CASE sqlc.arg(filter_display_name_match)::text
+    WHEN '' THEN true
+    WHEN 'co' THEN strpos(translate(dg.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text) > 0
+    WHEN 'sw' THEN starts_with(translate(dg.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text)
+    WHEN 'ew' THEN right(translate(dg.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", char_length(sqlc.arg(filter_display_name_fragment)::text)) = sqlc.arg(filter_display_name_fragment)::text
+    ELSE false
+  END
   AND (sqlc.arg(filter_external_id)::text = '' OR dg.external_id = sqlc.arg(filter_external_id))
   AND (sqlc.arg(filter_member_user_id)::text = '' OR EXISTS (
     SELECT 1 FROM directory_group_members dgm

@@ -1265,8 +1265,8 @@ func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollec
 		}
 		if part.EmailPresent && (filter.EmailPresent || filter.Email != "") || part.Email != "" && filter.EmailPresent ||
 			part.PhonePresent && (filter.PhonePresent || filter.Phone != "") || part.Phone != "" && filter.PhonePresent ||
-			part.DisplayNameContains != "" && (filter.DisplayName != "" || nameAttribute == "displayName" && filter.Name != "") ||
-			filter.DisplayNameContains != "" && (part.DisplayName != "" || nameAttribute == "displayName" && part.Name != "") ||
+			part.DisplayNameFragment != "" && (filter.DisplayName != "" || nameAttribute == "displayName" && filter.Name != "") ||
+			filter.DisplayNameFragment != "" && (part.DisplayName != "" || nameAttribute == "displayName" && part.Name != "") ||
 			(part.EmailPathType != "" || part.EmailPathValue != "") && (filter.EmailPathType != "" || filter.EmailPathValue != "") ||
 			(part.PhonePathType != "" || part.PhonePathValue != "") && (filter.PhonePathType != "" || filter.PhonePathValue != "") {
 			return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "SCIM conjunction repeats an attribute")
@@ -1274,7 +1274,7 @@ func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollec
 		filter.EmailPresent = filter.EmailPresent || part.EmailPresent
 		filter.PhonePresent = filter.PhonePresent || part.PhonePresent
 		for _, pair := range [][2]*string{
-			{&filter.ID, &part.ID}, {&filter.Name, &part.Name}, {&filter.DisplayName, &part.DisplayName}, {&filter.DisplayNameContains, &part.DisplayNameContains},
+			{&filter.ID, &part.ID}, {&filter.Name, &part.Name}, {&filter.DisplayName, &part.DisplayName}, {&filter.DisplayNameFragment, &part.DisplayNameFragment},
 			{&filter.Email, &part.Email}, {&filter.EmailType, &part.EmailType}, {&filter.Phone, &part.Phone}, {&filter.PhoneType, &part.PhoneType}, {&filter.ExternalID, &part.ExternalID},
 			{&filter.EmailPathType, &part.EmailPathType}, {&filter.EmailPathValue, &part.EmailPathValue},
 			{&filter.PhonePathType, &part.PhonePathType}, {&filter.PhonePathValue, &part.PhonePathValue},
@@ -1287,6 +1287,9 @@ func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollec
 				return enterprise.SCIMCollectionFilter{}, apierr.New("invalid_filter", "SCIM conjunction repeats an attribute")
 			}
 			*pair[0] = *pair[1]
+		}
+		if part.DisplayNameFragment != "" {
+			filter.DisplayNameMatch = part.DisplayNameMatch
 		}
 		if part.Active != nil {
 			if filter.Active != nil {
@@ -1424,7 +1427,8 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 	phone := nameAttribute == "userName" && strings.EqualFold(attribute, "phoneNumbers.value")
 	phoneType := nameAttribute == "userName" && strings.EqualFold(attribute, "phoneNumbers.type")
 	display := nameAttribute == "userName" && strings.EqualFold(attribute, "displayName")
-	displayNameContains := strings.EqualFold(attribute, "displayName") && strings.EqualFold(operator, "co")
+	operator = strings.ToLower(operator)
+	displayNameFragment := strings.EqualFold(attribute, "displayName") && (operator == "co" || operator == "sw" || operator == "ew")
 	member := nameAttribute == "displayName" && strings.EqualFold(attribute, "members.value")
 	group := nameAttribute == "userName" && strings.EqualFold(attribute, "groups.value")
 	if (email || phone) && strings.EqualFold(operator, "pr") {
@@ -1435,7 +1439,7 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 		return filter, nil
 	}
 	if (!id && !external && !active && !email && !emailType && !phone && !phoneType && !display && !member && !group && !strings.EqualFold(attribute, nameAttribute)) ||
-		(!strings.EqualFold(operator, "eq") && !displayNameContains) {
+		(operator != "eq" && !displayNameFragment) {
 		return filter, apierr.New("invalid_filter", "the SCIM filter attribute or operator is unsupported")
 	}
 	if !external && len(raw) > 512 {
@@ -1453,7 +1457,7 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 	if !valid {
 		return filter, apierr.New("invalid_filter", "the SCIM filter value is invalid")
 	}
-	if displayNameContains {
+	if displayNameFragment {
 		limit := 256
 		if nameAttribute == "displayName" {
 			limit = 128
@@ -1461,7 +1465,7 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 		if len(value) > limit {
 			return filter, apierr.New("invalid_filter", "the displayName filter value is too long")
 		}
-		filter.DisplayNameContains = value
+		filter.DisplayNameFragment, filter.DisplayNameMatch = value, operator
 		return filter, nil
 	}
 	switch {

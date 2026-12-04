@@ -844,7 +844,7 @@ func TestSCIMRejectsCrossDirectoryReferencesAndUnsupportedPatch(t *testing.T) {
 	f.request(t, "GET", "Groups?filter=members%20eq%20%22example%22", "", "", 400)
 	second.request(t, "POST", "Groups", fmt.Sprintf(`{"externalId":"cross","displayName":"Cross","members":[{"value":%q}]}`, u.ID), "", 400)
 	f.request(t, "GET", `Groups?filter=displayName%20co%20%22x%22`, "", "", 200)
-	f.request(t, "GET", `Groups?filter=displayName%20sw%20%22x%22`, "", "", 400)
+	f.request(t, "GET", `Groups?filter=displayName%20gt%20%22x%22`, "", "", 400)
 	f.request(t, "PATCH", "Users/"+u.ID, scimPatch(map[string]any{"op": "replace", "value": map[string]any{"unknown": true}}), u.Meta.Version, 400)
 	f.request(t, "PATCH", "Users/"+u.ID, scimPatch(map[string]any{"op": "replace", "path": "userName", "value": ""}), u.Meta.Version, 400)
 	f.request(t, "PATCH", "Users/"+u.ID, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[]}`, u.Meta.Version, 400)

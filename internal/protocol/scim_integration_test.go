@@ -184,7 +184,7 @@ func TestSCIMDirectoryProvisioningRotationAndRevocation(t *testing.T) {
 		{`userName eq "Bob\u0040example.test"`, http.StatusOK, `"totalResults":1`},
 		{`displayName eq "Bob"`, http.StatusOK, `"totalResults":1`},
 		{`displayName co "Bo"`, http.StatusOK, `"totalResults":1`},
-		{`displayName sw "Bo"`, http.StatusBadRequest, `"scimType":"invalidFilter"`},
+		{`displayName gt "Bo"`, http.StatusBadRequest, `"scimType":"invalidFilter"`},
 		{`userName eq "bob@@example.test"`, http.StatusBadRequest, `"scimType":"invalidFilter"`},
 		{`userName eq "bob@example.test" or userName eq "anyone@example.test"`, http.StatusBadRequest, `"scimType":"invalidFilter"`},
 	} {

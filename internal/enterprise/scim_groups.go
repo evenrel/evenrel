@@ -81,11 +81,11 @@ func (s *Service) ListSCIMGroups(ctx context.Context, directoryID string, token 
 	groups := []SCIMGroup{}
 	var total int64
 	displayName, displayNameFoldFrom, displayNameFoldTo := scimCaseFold(filter.Name)
-	displayNameContains, displayNameContainsFoldFrom, displayNameContainsFoldTo := scimCaseFold(filter.DisplayNameContains)
+	displayNameFragment, displayNameFragmentFoldFrom, displayNameFragmentFoldTo := scimCaseFold(filter.DisplayNameFragment)
 	err = s.withDirectoryTx(ctx, directory, token, false, func(ctx context.Context, q *db.Queries, directory db.Directory) error {
 		rows, err := q.ListDirectoryGroups(ctx, db.ListDirectoryGroupsParams{
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterDisplayName: displayName, FilterDisplayNameFoldFrom: displayNameFoldFrom, FilterDisplayNameFoldTo: displayNameFoldTo,
-			FilterDisplayNameContains: displayNameContains, FilterDisplayNameContainsFoldFrom: displayNameContainsFoldFrom, FilterDisplayNameContainsFoldTo: displayNameContainsFoldTo,
+			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
 			FilterExternalID: filter.ExternalID, FilterMemberUserID: filter.MemberUserID,
 			OffsetCount: startIndex - 1, LimitCount: count,
 		})
@@ -94,7 +94,7 @@ func (s *Service) ListSCIMGroups(ctx context.Context, directoryID string, token 
 		}
 		total, err = q.CountDirectoryGroups(ctx, db.CountDirectoryGroupsParams{
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterDisplayName: displayName, FilterDisplayNameFoldFrom: displayNameFoldFrom, FilterDisplayNameFoldTo: displayNameFoldTo,
-			FilterDisplayNameContains: displayNameContains, FilterDisplayNameContainsFoldFrom: displayNameContainsFoldFrom, FilterDisplayNameContainsFoldTo: displayNameContainsFoldTo,
+			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
 			FilterExternalID: filter.ExternalID, FilterMemberUserID: filter.MemberUserID,
 		})
 		if err != nil {

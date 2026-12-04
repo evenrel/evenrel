@@ -29,8 +29,10 @@ func TestSCIMConjunctiveCollectionFilters(t *testing.T) {
 		{"qualified user", "userName", scimUser + `:id eq "user-1" and ` + scimUser + `:groups.value eq "group-1"`, enterprise.SCIMCollectionFilter{ID: "user-1", GroupResourceID: "group-1"}},
 		{"quoted operator", "userName", `displayName eq "A \"and\" B" and externalId eq "one and two"`, enterprise.SCIMCollectionFilter{DisplayName: `A "and" B`, ExternalID: "one and two"}},
 		{"quoted username", "userName", `userName eq "\"quoted\"@example.test" and active eq true`, enterprise.SCIMCollectionFilter{Name: `"quoted"@example.test`, Active: &enabled}},
-		{"user display substring", "userName", `displayName co "and" and active eq true`, enterprise.SCIMCollectionFilter{DisplayNameContains: "and", Active: &enabled}},
-		{"group display substring", "displayName", `displayName co "ops" and id eq "group-1"`, enterprise.SCIMCollectionFilter{DisplayNameContains: "ops", ID: "group-1"}},
+		{"user display substring", "userName", `displayName co "and" and active eq true`, enterprise.SCIMCollectionFilter{DisplayNameFragment: "and", DisplayNameMatch: "co", Active: &enabled}},
+		{"group display substring", "displayName", `displayName co "ops" and id eq "group-1"`, enterprise.SCIMCollectionFilter{DisplayNameFragment: "ops", DisplayNameMatch: "co", ID: "group-1"}},
+		{"user display prefix", "userName", `displayName SW "and" and active eq true`, enterprise.SCIMCollectionFilter{DisplayNameFragment: "and", DisplayNameMatch: "sw", Active: &enabled}},
+		{"group display suffix", "displayName", `id eq "group-1" and displayName Ew "ops"`, enterprise.SCIMCollectionFilter{DisplayNameFragment: "ops", DisplayNameMatch: "ew", ID: "group-1"}},
 		{"group membership", "displayName", `members.value eq "user-1" AND displayName eq "Operators"`, enterprise.SCIMCollectionFilter{MemberUserID: "user-1", Name: "Operators"}},
 		{"member valuePath", "displayName", `MeMbErS[VaLuE EQ "A] and B"] and id eq "group-1"`, enterprise.SCIMCollectionFilter{MemberUserID: "A] and B", ID: "group-1"}},
 		{"group valuePath", "userName", `groups[value eq "Group-1"] and active eq true`, enterprise.SCIMCollectionFilter{GroupResourceID: "Group-1", Active: &enabled}},
@@ -55,7 +57,11 @@ func TestSCIMConjunctiveCollectionFilters(t *testing.T) {
 		`emails[type eq "work"] and emails[value eq "a@example.test"]`,
 		`id eq "x" and`,
 		`id eq "x" and  and active eq true`,
-		`id eq "x" and displayName sw "x"`,
+		`id eq "x" and userName sw "x"`,
+		`displayName ew "a" and displayName sw "b"`,
+		`displayName ew "a" and displayName co "b"`,
+		`displayName eq "a" and displayName ew "b"`,
+		`displayName sw ""`,
 		`displayName eq "alpha" and displayName co "a"`,
 		`displayName co "a" and displayName eq "alpha"`,
 		`displayName co "a" and displayName co "b"`,
@@ -135,19 +141,24 @@ func fuzzSCIMConjunction(t *testing.T, expression, attribute string, filter ente
 	appendValue("id", filter.ID)
 	appendValue(attribute, filter.Name)
 	appendValue("displayName", filter.DisplayName)
-	if filter.DisplayNameContains != "" {
+	if filter.DisplayNameFragment != "" {
 		limit := 256
 		if attribute == "displayName" {
 			limit = 128
 		}
-		if len(filter.DisplayNameContains) > limit || !utf8.ValidString(filter.DisplayNameContains) {
+		if len(filter.DisplayNameFragment) > limit || !utf8.ValidString(filter.DisplayNameFragment) {
 			t.Fatal("display-name substring bypassed its value bound")
 		}
-		literal, err := json.Marshal(filter.DisplayNameContains)
+		literal, err := json.Marshal(filter.DisplayNameFragment)
 		if err != nil {
 			t.Fatal(err)
 		}
-		clauses = append(clauses, "displayName co "+string(literal))
+		switch filter.DisplayNameMatch {
+		case "co", "sw", "ew":
+			clauses = append(clauses, "displayName "+filter.DisplayNameMatch+" "+string(literal))
+		default:
+			t.Fatal("display-name substring accepted an unsupported operator")
+		}
 	}
 	appendValue("emails.value", filter.Email)
 	appendValue("emails.type", filter.EmailType)
@@ -188,7 +199,7 @@ func fuzzSCIMConjunction(t *testing.T, expression, attribute string, filter ente
 		clauses = append(clauses, "active eq "+strconv.FormatBool(*filter.Active))
 	}
 	hasPath := filter.EmailPathType != "" || filter.EmailPathValue != "" || filter.PhonePathType != "" || filter.PhonePathValue != ""
-	if len(clauses) == 0 || len(clauses) == 1 && !hasPath && filter.DisplayNameContains == "" {
+	if len(clauses) == 0 || len(clauses) == 1 && !hasPath && filter.DisplayNameFragment == "" {
 		return false
 	}
 	if len(expression) > 512 || attribute == "userName" && filter.MemberUserID != "" ||
@@ -230,6 +241,8 @@ func FuzzSCIMUserFilter(f *testing.F) {
 		scimUser + `:emails.value eq "Alice@Example.Test"`,
 		`displayName eq "Alice Example"`,
 		`displayName co "Example"`,
+		`displayName sw "Alice"`,
+		`displayName ew "Example" and active eq true`,
 		scimUser + `:displayName co "and" and active eq true`,
 		scimUser + `:displayName eq "Alice Example"`,
 		`userName eq "Alice\u0040Example.Test"`,

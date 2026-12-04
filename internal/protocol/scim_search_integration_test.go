@@ -104,7 +104,7 @@ func TestSCIMSearchUsesDirectoryScopedReadOnlyCollections(t *testing.T) {
 		f.request(t, http.MethodPost, "Users/.search", body, "", http.StatusBadRequest)
 	}
 	f.request(t, http.MethodPost, "Users/.search?count=0", request, "", http.StatusBadRequest)
-	invalid := f.request(t, http.MethodPost, "Groups/.search", `{"schemas":["`+scimSearchSchema+`"],"filter":"displayName sw \"engine\""}`, "", http.StatusBadRequest)
+	invalid := f.request(t, http.MethodPost, "Groups/.search", `{"schemas":["`+scimSearchSchema+`"],"filter":"displayName gt \"engine\""}`, "", http.StatusBadRequest)
 	if !strings.Contains(invalid.Body.String(), `"scimType":"invalidFilter"`) {
 		t.Fatal("unsupported group search filter did not use the SCIM error type")
 	}

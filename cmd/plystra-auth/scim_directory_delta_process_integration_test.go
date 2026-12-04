@@ -817,7 +817,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 				Resources []map[string]json.RawMessage `json:"Resources"`
 			}
 			if err := json.Unmarshal(result.body, &page); err != nil || result.replayed || page.Total != len(expected) || len(page.Resources) != len(expected) {
-				t.Fatal("running Auth returned an incorrect relationship-filtered total")
+				t.Fatalf("%s %s filter %q returned %d matching resources, want %d", method, collection, filter, page.Total, len(expected))
 			}
 			want := make(map[string]bool, len(expected))
 			for _, id := range expected {
@@ -846,6 +846,8 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupFiltered("Users", `groups[value eq "`+first.ID+`"]`, covered.ID)
 	lookupFiltered("Groups", `displayName co "ς TE"`, first.ID)
 	lookupFiltered("Users", `displayName co "ς WO"`, covered.ID)
+	lookupFiltered("Users", `displayName sw "RENAMED ς" and active eq true`, covered.ID)
+	lookupFiltered("Groups", `displayName ew "ς TEAM"`, first.ID)
 	lookupRelated("Groups", "urn:ietf:params:scim:schemas:core:2.0:Group:members.value", covered.ID, first.ID, second.ID)
 	lookupRelated("Users", "urn:ietf:params:scim:schemas:core:2.0:User:groups.value", first.ID, covered.ID)
 	lookupFiltered("Users", `groups.value eq "`+first.ID+`" and emails.value eq "NEW-HOME@EXAMPLE.TEST" and active eq true`, covered.ID)
@@ -1356,7 +1358,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		t.Fatal("database outage exposed a quoted username result")
 	}
 	unavailable = request(principalURL, http.MethodPost, scimPath+"/Users/.search", directory.Token, scimType, "", map[string]any{
-		"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:SearchRequest"}, "filter": `displayName co "ς work"`,
+		"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:SearchRequest"}, "filter": `displayName sw "RENAMED ς"`,
 	}, http.StatusServiceUnavailable, http.Header{"Idempotency-Key": {"lookup-email"}})
 	if strings.Contains(string(unavailable.body), covered.ID) || !strings.Contains(string(unavailable.body), `"status":"503"`) {
 		t.Fatal("database outage replayed an earlier display-name search response")
@@ -1441,6 +1443,8 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupFiltered("Users", `groups.value eq "`+first.ID+`" and active eq true`, covered.ID)
 	lookupFiltered("Users", `displayName co "ς WO"`, covered.ID)
 	lookupFiltered("Groups", `displayName co "ς TE"`, first.ID)
+	lookupFiltered("Users", `displayName sw "RENAMED ς"`, covered.ID)
+	lookupFiltered("Groups", `displayName ew "ς TEAM"`, first.ID)
 	lookupFiltered("Users", `id eq "`+covered.ID+`" and emails.value pr and phoneNumbers.value pr`, covered.ID)
 	lookupFiltered("Users", uncoveredPresence)
 	lookupFiltered("Users", uncoveredNumber)

@@ -96,8 +96,9 @@ inactive, without advancing an otherwise unchanged SCIM resource version.
 SCIM `phoneNumbers` are directory profile data and do not establish a verified sign-in or recovery
 factor. Migration `0089` adds an initially empty phone profile to existing directory users.
 Users can also be searched by `emails.value` within the same directory; this matches profile
-addresses and does not change or establish a login address. User `displayName` supports an
-exact, case-insensitive search as well.
+addresses without changing login addresses. Both Users and Groups support case-insensitive
+`displayName` filtering through collection GET and `.search`. Use `eq` for an exact name,
+`co` for any position, `sw` for a prefix, and `ew` for a suffix.
 Directory clients can search Users and Groups by exact SCIM resource `id` through the collection
 GET or `POST .../.search`. Search uses the current directory token and returns current results even
 when the same `Idempotency-Key` is sent again. Supported filter attributes may also be qualified

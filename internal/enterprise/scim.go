@@ -74,7 +74,8 @@ type SCIMCollectionFilter struct {
 	ID                  string
 	Name                string
 	DisplayName         string
-	DisplayNameContains string
+	DisplayNameFragment string
+	DisplayNameMatch    string
 	Email               string
 	EmailType           string
 	EmailPathType       string
@@ -196,7 +197,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 		active = pgtype.Bool{Bool: *filter.Active, Valid: true}
 	}
 	displayName, displayNameFoldFrom, displayNameFoldTo := scimCaseFold(filter.DisplayName)
-	displayNameContains, displayNameContainsFoldFrom, displayNameContainsFoldTo := scimCaseFold(filter.DisplayNameContains)
+	displayNameFragment, displayNameFragmentFoldFrom, displayNameFragmentFoldTo := scimCaseFold(filter.DisplayNameFragment)
 	phone, phoneFoldFrom, phoneFoldTo := scimCaseFold(filter.Phone)
 	emailType, emailTypeFoldFrom, emailTypeFoldTo := scimCaseFold(filter.EmailType)
 	phoneType, phoneTypeFoldFrom, phoneTypeFoldTo := scimCaseFold(filter.PhoneType)
@@ -207,7 +208,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 		rows, e := q.ListDirectoryUsers(ctx, db.ListDirectoryUsersParams{
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterUserName: filter.Name,
 			FilterUserDisplayName: displayName, FilterUserDisplayNameFoldFrom: displayNameFoldFrom, FilterUserDisplayNameFoldTo: displayNameFoldTo,
-			FilterDisplayNameContains: displayNameContains, FilterDisplayNameContainsFoldFrom: displayNameContainsFoldFrom, FilterDisplayNameContainsFoldTo: displayNameContainsFoldTo,
+			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
 			FilterEmail: filter.Email, FilterEmailType: emailType, FilterEmailTypeFoldFrom: emailTypeFoldFrom, FilterEmailTypeFoldTo: emailTypeFoldTo,
 			FilterEmailPathType: emailPathType, FilterEmailPathTypeFoldFrom: emailPathTypeFoldFrom, FilterEmailPathTypeFoldTo: emailPathTypeFoldTo, FilterEmailPathValue: filter.EmailPathValue,
 			FilterPhone: phone, FilterPhoneFoldFrom: phoneFoldFrom, FilterPhoneFoldTo: phoneFoldTo,
@@ -223,7 +224,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 		total, e = q.CountDirectoryUsers(ctx, db.CountDirectoryUsersParams{
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterUserName: filter.Name,
 			FilterUserDisplayName: displayName, FilterUserDisplayNameFoldFrom: displayNameFoldFrom, FilterUserDisplayNameFoldTo: displayNameFoldTo,
-			FilterDisplayNameContains: displayNameContains, FilterDisplayNameContainsFoldFrom: displayNameContainsFoldFrom, FilterDisplayNameContainsFoldTo: displayNameContainsFoldTo,
+			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
 			FilterEmail: filter.Email, FilterEmailType: emailType, FilterEmailTypeFoldFrom: emailTypeFoldFrom, FilterEmailTypeFoldTo: emailTypeFoldTo,
 			FilterEmailPathType: emailPathType, FilterEmailPathTypeFoldFrom: emailPathTypeFoldFrom, FilterEmailPathTypeFoldTo: emailPathTypeFoldTo, FilterEmailPathValue: filter.EmailPathValue,
 			FilterPhone: phone, FilterPhoneFoldFrom: phoneFoldFrom, FilterPhoneFoldTo: phoneFoldTo,

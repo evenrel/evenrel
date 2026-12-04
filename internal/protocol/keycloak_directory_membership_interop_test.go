@@ -183,6 +183,8 @@ func TestKeycloakDirectoryGroupControlsEmployeeSessionAccess(t *testing.T) {
 	checkConjunction("Groups", `displayName eq "AUDIT ς READERS"`, group.ID, true)
 	checkConjunction("Users", `displayName co "ς EMP"`, employee.ID, true)
 	checkConjunction("Groups", `displayName co "ς REA"`, group.ID, true)
+	checkConjunction("Users", `displayName sw "WORKFORCE ς" and active eq true`, employee.ID, true)
+	checkConjunction("Groups", `displayName ew "ς READERS"`, group.ID, true)
 	checkConjunction("Users", "emails.value pr and phoneNumbers.value pr and active eq true", employee.ID, true)
 	checkConjunction("Users", `phoneNumbers.value eq "+1 202 555 0180" and active eq true`, employee.ID, true)
 	checkConjunction("Users", `phoneNumbers.value eq "+1 202 555 0199"`, employee.ID, false)

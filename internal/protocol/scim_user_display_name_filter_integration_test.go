@@ -343,6 +343,16 @@ func TestSCIMDisplayNameContainsTracksDirectoryLifecycle(t *testing.T) {
 				lookup(t, f, method, tc.collection, filter, 1, 0, 2)
 				lookup(t, f, method, tc.collection, filter+` and id eq "`+first.ID+`"`, 1, 100, 1, first.ID)
 				lookup(t, other, method, tc.collection, filter, 1, 100, 1, foreign.ID)
+				prefix := `displayName sw "` + strings.ToUpper(tc.prefix) + `-"`
+				suffix := tc.schema + `:DISPLAYNAME EW "ς OPERATIONS"`
+				lookup(t, f, method, tc.collection, prefix, 2, 1, 2, ordered[1])
+				lookup(t, f, method, tc.collection, prefix, 1, 0, 2)
+				lookup(t, f, method, tc.collection, suffix, 1, 100, 2, first.ID, second.ID)
+				lookup(t, other, method, tc.collection, suffix, 1, 100, 1, foreign.ID)
+				lookup(t, f, method, tc.collection, `displayName sw "ς op"`, 1, 100, 0)
+				lookup(t, f, method, tc.collection, `displayName ew "ς op"`, 1, 100, 0)
+				lookup(t, f, method, tc.collection, `displayName sw "`+tc.prefix+` literal 100%_"`, 1, 100, 1, literal.ID)
+				lookup(t, f, method, tc.collection, `displayName ew "\\ and ready"`, 1, 100, 1, literal.ID)
 				lookup(t, f, method, tc.collection, `displayName co "100%_"`, 1, 100, 1, literal.ID)
 				lookup(t, f, method, tc.collection, `displayName co "\\ and"`, 1, 100, 1, literal.ID)
 				lookup(t, f, method, tc.collection, `displayName co "%' OR true --"`, 1, 100, 0)
@@ -366,6 +376,8 @@ func TestSCIMDisplayNameContainsTracksDirectoryLifecycle(t *testing.T) {
 				scimPatch(map[string]any{"op": "replace", "path": "displayName", "value": tc.prefix + " renamed"}), first.Meta.Version, http.StatusOK))
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				lookup(t, f, method, tc.collection, filter, 1, 100, 1, second.ID)
+				lookup(t, f, method, tc.collection, `displayName ew "ς Operations"`, 1, 100, 1, second.ID)
+				lookup(t, f, method, tc.collection, `displayName sw "`+tc.prefix+` ren"`, 1, 100, 1, updated.ID)
 				lookup(t, f, method, tc.collection, `displayName co "RENAM"`, 1, 100, 1, updated.ID)
 			}
 			if tc.collection == "Users" {
@@ -379,6 +391,8 @@ func TestSCIMDisplayNameContainsTracksDirectoryLifecycle(t *testing.T) {
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				lookup(t, f, method, tc.collection, filter, 1, 100, 0)
 				lookup(t, other, method, tc.collection, filter, 1, 100, 1, foreign.ID)
+				lookup(t, f, method, tc.collection, `displayName ew "ς Operations"`, 1, 100, 0)
+				lookup(t, other, method, tc.collection, `displayName ew "ς Operations"`, 1, 100, 1, foreign.ID)
 			}
 		})
 	}
