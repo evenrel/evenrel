@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 2,
+  "generator": "tooling/build-skills.ts",
+  "skill": "plystra-craft-design",
+  "craftVersion": "3.1.0",
+  "canonicalBaseUrl": "https://github.com/plystra/craft/blob/main/",
+  "sources": [
+    {
+      "path": "principles/04-visual-identity.md",
+      "sha256": "6be41954611e5a8920e7207a7f4c074d1c6fd18266d44eb4a3c2cc3d68db9d57",
+      "selection": null,
+      "output": "references/visual-identity.md"
+    },
+    {
+      "path": "principles/05-frontend-ui-design.md",
+      "sha256": "6f9df3176de2650d583564ef00050179f9258ba436cb63ee33273d92ea94b58b",
+      "selection": null,
+      "output": "references/interface-design.md"
+    },
+    {
+      "path": "principles/06-accessibility-and-interaction.md",
+      "sha256": "157cc460dea92eec5f7c4e34ad1c8c878fdaaa1b41812a0ba48be2d8f762be3a",
+      "selection": null,
+      "output": "references/accessibility.md"
+    },
+    {
+      "path": "templates/ui-review-checklist.md",
+      "sha256": "93e9f039474e83c1029ab51341ca822b4ff7dc8466a65e0fc244fcfc102aa203",
+      "selection": null,
+      "output": "assets/templates/ui-review-checklist.md"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94",
+      "selection": null,
+      "output": "references/LICENSE"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "assets/templates/ui-review-checklist.md",
+      "sha256": "361029bd5a592e35c9f81cf3fa94b1cab3381c28293280837c7054e85c716e7d"
+    },
+    {
+      "path": "references/accessibility.md",
+      "sha256": "076cbf003f98d30d28280be6a71130671d4e4d75bd36a573da7df1fa69294cd0"
+    },
+    {
+      "path": "references/index.md",
+      "sha256": "fcecf0cd444db25300cf8d8eaa423e5f0a7badcc94014f57afb053b437e07c2e"
+    },
+    {
+      "path": "references/interface-design.md",
+      "sha256": "acc938f5a4e4743af720fc60616f1d5d4ad720786a878e9cf5c3b6507785d439"
+    },
+    {
+      "path": "references/LICENSE",
+      "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+    },
+    {
+      "path": "references/visual-identity.md",
+      "sha256": "b52d97f7cdaf6ccdd726cc4c69c9f2062fdb0d777d406183c4a87c7da3b35b14"
+    }
+  ]
+}

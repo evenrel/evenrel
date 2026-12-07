@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 2,
+  "generator": "tooling/build-skills.ts",
+  "skill": "plystra-craft-code",
+  "craftVersion": "3.1.0",
+  "canonicalBaseUrl": "https://github.com/plystra/craft/blob/main/",
+  "sources": [
+    {
+      "path": "principles/12-code-project-working-standards.md",
+      "sha256": "e476c966c2b682c28d665e24bdaf97fa74932e325f8c7c79b1732998f0eaaafe",
+      "selection": null,
+      "output": "references/code-working-standards.md"
+    },
+    {
+      "path": "principles/07-engineering-standards.md",
+      "sha256": "58ae0cbf53bd447db4d39825dc1bb5882cdda37f707309a44d7177afffbaaf5b",
+      "selection": null,
+      "output": "references/engineering-standards.md"
+    },
+    {
+      "path": "principles/09-security-and-privacy.md",
+      "sha256": "f659ce1acb7d7cdc7429e2c96d748b893b45b0d94112035518630af9557242e6",
+      "selection": [
+        "1. Security posture",
+        "2. Basic security requirements",
+        "3. Secret handling",
+        "4. Authentication and sessions",
+        "5. Authorization and access control",
+        "6. Common vulnerabilities and misuse",
+        "7. Payments and financial data",
+        "8. Logging",
+        "12. Security review checklist"
+      ],
+      "output": "references/security.md"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94",
+      "selection": null,
+      "output": "references/LICENSE"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "references/code-working-standards.md",
+      "sha256": "d1d20628c4464b837502fb0095a556738f2ab5fc7e86ac0a62c4a7c682e8a278"
+    },
+    {
+      "path": "references/engineering-standards.md",
+      "sha256": "041a9f57cfc683b9414856ce4f0c6a2dc3559803fbd3b4cd80be2763045161cf"
+    },
+    {
+      "path": "references/index.md",
+      "sha256": "12ac0a599848cb8dea9301deba98bfa73ec7d751fc8156d82e3e09f1b8bbfb9d"
+    },
+    {
+      "path": "references/LICENSE",
+      "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+    },
+    {
+      "path": "references/security.md",
+      "sha256": "883c551e980d8a1db662bd0cd9b25c445a52cde4af0051638a550dda60526281"
+    }
+  ]
+}

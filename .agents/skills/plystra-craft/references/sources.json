@@ -1,0 +1,161 @@
+{
+  "schemaVersion": 2,
+  "generator": "tooling/build-skills.ts",
+  "skill": "plystra-craft",
+  "craftVersion": "3.1.0",
+  "canonicalBaseUrl": "https://github.com/plystra/craft/blob/main/",
+  "sources": [
+    {
+      "path": "ADOPTION.md",
+      "sha256": "d04b2acf2cee29d96235c604516877634f4c6dc0c0ec5fa80524ebea99efde8e",
+      "selection": null,
+      "output": "references/applying-craft.md"
+    },
+    {
+      "path": "README.md",
+      "sha256": "f272dcd13bbbdeae4a59f0a85080925dfe747678d7993dd2e936a44737135990",
+      "selection": [
+        "Scope and project relationships"
+      ],
+      "output": "references/plystra-scope.md"
+    },
+    {
+      "path": "principles/01-brand-philosophy.md",
+      "sha256": "e23752305e658f19a71ec7ccc6dc17ffecb54d17443c995d4149a901de566b56",
+      "selection": null,
+      "output": "references/brand.md"
+    },
+    {
+      "path": "principles/02-product-principles.md",
+      "sha256": "54b6781aa53f61adf2a07a8e7f6ef4f174a85039eb4d729788713c8bf936195a",
+      "selection": null,
+      "output": "references/product.md"
+    },
+    {
+      "path": "principles/03-language-and-writing.md",
+      "sha256": "a9a4824da3e0826ffc19beb61892f2a438d7baa0f3de6ad08c66161532288d63",
+      "selection": null,
+      "output": "references/writing.md"
+    },
+    {
+      "path": "principles/08-documentation-standards.md",
+      "sha256": "2855a554c5552ef7992202a29c2c5823da2a8cbbb53f25b00c1d3ee96a76d744",
+      "selection": null,
+      "output": "references/documentation.md"
+    },
+    {
+      "path": "principles/09-security-and-privacy.md",
+      "sha256": "f659ce1acb7d7cdc7429e2c96d748b893b45b0d94112035518630af9557242e6",
+      "selection": [
+        "9. Privacy notice",
+        "10. AI and private data",
+        "11. Data deletion and export"
+      ],
+      "output": "references/privacy-and-data.md"
+    },
+    {
+      "path": "principles/10-release-and-maintenance.md",
+      "sha256": "00d0e249be6790c2fd552a0c31f209856f979fd5eea413402aff783b841f2f9b",
+      "selection": null,
+      "output": "references/release-and-maintenance.md"
+    },
+    {
+      "path": "principles/11-governance-and-legal.md",
+      "sha256": "ecdc91ace6308bbefea76892e74cb1dcb37d7d81b169352c463d6fb1ee11306e",
+      "selection": null,
+      "output": "references/ownership-licensing-claims.md"
+    },
+    {
+      "path": "templates/project-principles.md",
+      "sha256": "615d9a41178e09a59b6661b48ae3d4b2c394a86a7a8c76a135809da0b3dac8bb",
+      "selection": null,
+      "output": "assets/templates/project-principles.md"
+    },
+    {
+      "path": "templates/project-readme.md",
+      "sha256": "293332c907f676e90ce2997913cbd87b5176e1e7516b7873e37957665ed67536",
+      "selection": null,
+      "output": "assets/templates/project-readme.md"
+    },
+    {
+      "path": "templates/decision-record.md",
+      "sha256": "43fec6c265b3a5e443f6ad3382088f1b6fddedb2d96df2d1e7012c67eebc8f30",
+      "selection": null,
+      "output": "assets/templates/decision-record.md"
+    },
+    {
+      "path": "templates/release-notes.md",
+      "sha256": "7ddf80f8dc7dbbc1205c3eaef4b2aa56c0075d4872a64cbc086b88b17e33b5a7",
+      "selection": null,
+      "output": "assets/templates/release-notes.md"
+    },
+    {
+      "path": "LICENSE",
+      "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94",
+      "selection": null,
+      "output": "references/LICENSE"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "assets/templates/decision-record.md",
+      "sha256": "b982c644f2c30c496b7156469be61f172f31b42458c0dffd7fc5cd4e8ebe7c17"
+    },
+    {
+      "path": "assets/templates/project-principles.md",
+      "sha256": "dd205a0443bd39519e839c81bd65f8d59bc346961810fa4eb348c16cf67eaf0c"
+    },
+    {
+      "path": "assets/templates/project-readme.md",
+      "sha256": "17e2392bbd1cba8ddf2053ab4ed6bba1f509c288ace0e0a33a87967357fefa8c"
+    },
+    {
+      "path": "assets/templates/release-notes.md",
+      "sha256": "1a316cbec4c7ab13683955620788b47d27c15cdac0728e3a7b758811beabe107"
+    },
+    {
+      "path": "references/applying-craft.md",
+      "sha256": "03e9dcfe96306d1f5c943be63e2feec269f891a6cab1f7372c5d72e09a2fd556"
+    },
+    {
+      "path": "references/brand.md",
+      "sha256": "fc9fb71518730a5deb0cbaa902266b6fa76b628e8b4d58a1788b68a08fa08171"
+    },
+    {
+      "path": "references/documentation.md",
+      "sha256": "9ed8247c454a9e26127e8041f630b59326c39145cec43f62940493e8d1a36462"
+    },
+    {
+      "path": "references/index.md",
+      "sha256": "98006a62ffe869ad45fda10727aee4d468b94250220eafa9a31f67620da9e22b"
+    },
+    {
+      "path": "references/LICENSE",
+      "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+    },
+    {
+      "path": "references/ownership-licensing-claims.md",
+      "sha256": "ea6473878fa4bf5f47aae4665cd9b3db47a936c0848b7c374122980919700ed8"
+    },
+    {
+      "path": "references/plystra-scope.md",
+      "sha256": "e2663b49e0ed8bad7cc046bf67ffeb0602098e5d7377e12ef2494fd2ae23e0c5"
+    },
+    {
+      "path": "references/privacy-and-data.md",
+      "sha256": "b14a8977053fe605d0c083bb904ab83d45c3a2089401a99e728edf7142973dbd"
+    },
+    {
+      "path": "references/product.md",
+      "sha256": "3c61e452b7b4df0370cd13114606bb7277d34b642442e27ce4cedcc540055c9b"
+    },
+    {
+      "path": "references/release-and-maintenance.md",
+      "sha256": "e122bba9278f04dd96d025979a41dfa40a8d97e99c5d4d1653b3ca65ef55ff6b"
+    },
+    {
+      "path": "references/writing.md",
+      "sha256": "37077a5cf279622e062f09c562a07421a96e5bf49bc3bd74dc2733fba34f552c"
+    }
+  ]
+}
