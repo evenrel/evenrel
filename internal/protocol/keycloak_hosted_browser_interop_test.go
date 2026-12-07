@@ -16,12 +16,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/beevik/etree"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/plystra/auth/internal/enterprise"
+	"github.com/plystra/auth/internal/route"
+	"github.com/russellhaering/gosaml2"
+	"github.com/testcontainers/testcontainers-go"
 	"golang.org/x/oauth2"
 )
 
 func TestHostedWorkforceOIDCReturnsFromKeycloak(t *testing.T) {
+	testHostedWorkforceReturnsFromKeycloak(t, "")
+}
+
+func TestHostedWorkforceSAMLReturnsFromKeycloak(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			testHostedWorkforceReturnsFromKeycloak(t, method)
+		})
+	}
+}
+
+func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string) {
+	t.Helper()
 	received := make(chan url.Values, 1)
 	relyingParty := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/callback" || r.Referer() != "" {
@@ -39,7 +57,16 @@ func TestHostedWorkforceOIDCReturnsFromKeycloak(t *testing.T) {
 	callback := strings.Replace(relyingParty.URL, "127.0.0.1", "localhost", 1) + "/callback"
 	upstreamClient := &http.Client{Timeout: 15 * time.Second}
 	rp := newHumanRPWithCallback(t, true, upstreamClient, callback)
-	issuer, transport := keycloakFixture(t, rp.host.URL+"/oidc/upstream")
+	var options []testcontainers.ContainerCustomizer
+	var adminPassword string
+	if samlMethod != "" {
+		adminPassword = oauth2.GenerateVerifier()
+		options = append(options, testcontainers.WithEnv(map[string]string{
+			"KC_BOOTSTRAP_ADMIN_USERNAME": keycloakFixtureAdmin,
+			"KC_BOOTSTRAP_ADMIN_PASSWORD": adminPassword,
+		}))
+	}
+	issuer, transport := keycloakFixture(t, rp.host.URL+"/oidc/upstream", options...)
 	upstreamClient.Transport = transport
 	t.Cleanup(transport.CloseIdleConnections)
 	idp, err := url.Parse(issuer)
@@ -50,12 +77,16 @@ func TestHostedWorkforceOIDCReturnsFromKeycloak(t *testing.T) {
 	idp.Host = net.JoinHostPort("localhost", idp.Port())
 	issuer = idp.String()
 	const email = "original@workforce.example.test"
-	provisionHostedWorkforce(t, rp, issuer, email)
+	provisionHostedWorkforce(t, rp, issuer, email, samlMethod, adminPassword)
 
 	config := rp.config
 	config.Scopes = []string{"openid", "email"}
 	state, nonce, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
-	command := exec.CommandContext(t.Context(), "bun", "run", "browser", "workforce-oidc.spec.ts")
+	spec := "workforce-oidc.spec.ts"
+	if samlMethod != "" {
+		spec = "workforce-saml.spec.ts"
+	}
+	command := exec.CommandContext(t.Context(), "bun", "run", "browser", spec, "--output", t.TempDir())
 	command.Dir = "../../web"
 	command.Env = append(os.Environ(),
 		"PLYSTRA_TEST_WORKFORCE_URL="+config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)),
@@ -63,6 +94,7 @@ func TestHostedWorkforceOIDCReturnsFromKeycloak(t *testing.T) {
 		"PLYSTRA_TEST_WORKFORCE_EMAIL="+email,
 		"PLYSTRA_TEST_WORKFORCE_USER=original",
 		"PLYSTRA_TEST_WORKFORCE_PASSWORD="+keycloakUserPassword,
+		"PLYSTRA_TEST_WORKFORCE_SAML_METHOD="+samlMethod,
 	)
 	output, err := command.CombinedOutput()
 	browserReport := strings.ReplaceAll(string(output), keycloakUserPassword, "[redacted]")
@@ -96,7 +128,7 @@ func TestHostedWorkforceOIDCReturnsFromKeycloak(t *testing.T) {
 	}
 }
 
-func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email string) {
+func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email, samlMethod, adminPassword string) {
 	t.Helper()
 	claims, err := rp.workforce.Sessions.VerifyAccess(t.Context(), rp.session.AccessToken)
 	if err != nil || claims.SpaceID == "" || claims.MemberID == "" {
@@ -109,7 +141,7 @@ func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email string) {
 		"scope": "space", "anchor_space_id": space,
 	}, nil)
 	stepAt := time.Now().UTC().Truncate(30 * time.Second).Add(30 * time.Second)
-	step := func(operation string, proof map[string]any) {
+	step := func(operation string, proof any) {
 		t.Helper()
 		timer := time.NewTimer(time.Until(stepAt))
 		defer timer.Stop()
@@ -123,18 +155,45 @@ func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email string) {
 	}
 	const name = "Workforce Keycloak"
 	redirect := rp.host.URL + "/oidc/upstream"
-	step("sso_connections.create", map[string]any{
+	proof := map[string]any{
 		"operation": "sso_connections.create", "space_id": space, "name": name, "provider": "oidc",
 		"issuer": issuer, "client_id": keycloakClientID, "redirect_uri": redirect, "groups_claim": "", "role_mappings": nil,
 		"client_secret_digest": fmt.Sprintf("%x", sha256.Sum256([]byte(keycloakClientSecret))),
 		"saml_metadata_digest": fmt.Sprintf("%x", sha256.Sum256(nil)), "covers_subtree": false,
 		"token_endpoint_auth_method": "client_secret_basic",
-	})
-	var connection struct{ Data enterprise.Connection }
-	rp.publisherPost(t, path+"/sso-connections", map[string]any{
+	}
+	input := map[string]any{
 		"name": name, "provider": "oidc", "issuer": issuer, "client_id": keycloakClientID,
 		"client_secret": keycloakClientSecret, "redirect_uri": redirect, "token_endpoint_auth_method": "client_secret_basic",
-	}, &connection)
+	}
+	claim := "sub"
+	if samlMethod != "" {
+		metadata := fetchKeycloakSAMLMetadata(t, rp.workforce.HTTPClient, issuer)
+		if samlMethod == http.MethodPost {
+			metadata = keycloakPOSTOnlyMetadata(t, metadata)
+		}
+		redirect = rp.host.URL + route.SAMLBrowserCallbackPrefix + "{connection_id}"
+		input = map[string]any{"name": name, "provider": "saml", "saml_metadata": metadata, "redirect_uri": redirect}
+		proof = map[string]any{
+			"operation": "sso_connections.create", "space_id": space, "name": name, "provider": "saml",
+			"issuer": "", "client_id": "", "redirect_uri": redirect, "groups_claim": "", "role_mappings": nil,
+			"client_secret_digest": fmt.Sprintf("%x", sha256.Sum256(nil)),
+			"saml_metadata_digest": fmt.Sprintf("%x", sha256.Sum256([]byte(metadata))), "covers_subtree": false,
+		}
+		claim = keycloakSAMLDirectoryClaim
+	}
+	step("sso_connections.create", proof)
+	var connection struct{ Data enterprise.Connection }
+	rp.publisherPost(t, path+"/sso-connections", input, &connection)
+
+	client := employeeLifecycleClient{server: rp.host}
+	if samlMethod != "" {
+		step("sso_connections.get", enterprise.ConnectionDetailRequest(space, connection.Data.ID))
+		detail := keycloakInteropData[enterprise.ConnectionDetail](t, "SP metadata export",
+			client.send(t, http.MethodGet, path+"/sso-connections/"+connection.Data.ID, rp.session.AccessToken, "", "", nil))
+		registerKeycloakSAMLClient(t, rp.workforce.HTTPClient, issuer, adminPassword, detail.SAMLSPMetadata,
+			rp.host.URL+"/saml/"+connection.Data.ID, connection.Data.RedirectURI)
+	}
 
 	const domain = "workforce.example.test"
 	step("domains.create", map[string]any{
@@ -153,14 +212,35 @@ func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email string) {
 
 	step("directories.create", map[string]any{
 		"operation": "directories.create", "space_id": space, "name": "Workforce",
-		"sso_connection_id": connection.Data.ID, "sso_identity_claim": "sub",
+		"sso_connection_id": connection.Data.ID, "sso_identity_claim": claim,
 	})
 	var directory struct{ Data enterprise.Directory }
 	rp.publisherPost(t, path+"/directories", map[string]any{
-		"name": "Workforce", "sso_connection_id": connection.Data.ID, "sso_identity_claim": "sub",
+		"name": "Workforce", "sso_connection_id": connection.Data.ID, "sso_identity_claim": claim,
 	}, &directory)
-	client := employeeLifecycleClient{server: rp.host}
 	client.send(t, http.MethodPost, "/scim/v2/"+directory.Data.ID+"/Users", directory.Data.Token.Value(), "application/scim+json", "",
 		map[string]any{"externalId": keycloakEmployeeID, "userName": email, "displayName": "Workforce Employee", "active": true},
 	).requireStatus(t, http.StatusCreated)
+}
+
+func keycloakPOSTOnlyMetadata(t *testing.T, metadata string) string {
+	t.Helper()
+	document := etree.NewDocument()
+	if err := document.ReadFromString(metadata); err != nil {
+		t.Fatal("invalid Keycloak metadata")
+	}
+	descriptor := document.FindElement(".//IDPSSODescriptor")
+	if descriptor == nil {
+		t.Fatal("missing Keycloak IdP descriptor")
+	}
+	for _, endpoint := range descriptor.SelectElements("SingleSignOnService") {
+		if endpoint.SelectAttrValue("Binding", "") == saml2.BindingHttpRedirect {
+			descriptor.RemoveChild(endpoint)
+		}
+	}
+	raw, err := document.WriteToString()
+	if err != nil {
+		t.Fatal("could not serialize Keycloak POST-binding metadata")
+	}
+	return raw
 }

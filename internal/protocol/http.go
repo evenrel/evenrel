@@ -156,7 +156,8 @@ func (h HTTP) authorize(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, apierr.New("invalid_target", "user sign-in does not accept a business resource"))
 			return
 		}
-		if client.HumanOIDCEnabled && h.HostedOrigin != "" && acceptsHostedPage(r.Header.Values("Accept")) && serveHostedPage(w) {
+		// SAML POST binding submits the AuthnRequest as a form to the configured HTTPS IdP.
+		if client.HumanOIDCEnabled && h.HostedOrigin != "" && acceptsHostedPage(r.Header.Values("Accept")) && serveHostedPage(w, "https:") {
 			return
 		}
 		request, err := h.Applications.StartOIDCLogin(r.Context(), application.OIDCLoginRequestInput{

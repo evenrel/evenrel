@@ -97,16 +97,38 @@ export async function authenticate(id: string, body: Authentication): Promise<In
 }
 
 export function startUpstream(interaction: Interaction): boolean {
-  if (interaction.next_step !== "sso" || interaction.authorization_method || !interaction.authorization_url) {
+  if (interaction.next_step !== "sso" || !interaction.authorization_url) {
     return false;
   }
   const destination = new URL(interaction.authorization_url);
-  if (destination.protocol !== "https:") {
+  if (destination.protocol !== "https:" || destination.username || destination.password) {
     throw new Error("Your organization’s sign-in address is unavailable.");
   }
   // The interaction ID locates the request. Its HttpOnly cookie proves browser ownership.
+  const method = interaction.authorization_method ?? "GET";
+  if (method === "GET") {
+    sessionStorage.setItem(upstreamInteractionKey, interaction.id);
+    window.location.assign(destination);
+    return true;
+  }
+  if (method !== "POST" || !interaction.saml_request || !interaction.relay_state) {
+    throw new Error("Your organization’s sign-in could not be started. Return to your application and try again.");
+  }
+
+  const form = document.createElement("form");
+  form.action = destination.href;
+  form.method = "post";
+  form.hidden = true;
+  for (const [name, value] of [["SAMLRequest", interaction.saml_request], ["RelayState", interaction.relay_state]]) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.append(input);
+  }
   sessionStorage.setItem(upstreamInteractionKey, interaction.id);
-  window.location.assign(destination);
+  document.body.append(form);
+  form.submit();
   return true;
 }
 
@@ -127,13 +149,22 @@ export async function continueUpstream(): Promise<Interaction> {
     window.history.replaceState(window.history.state, "", window.location.pathname);
   }
   const id = sessionStorage.getItem(upstreamInteractionKey);
-  if (!id || fragment) {
+  if (!id) {
     throw new Error("This sign-in link has expired. Return to your application and try again.");
   }
   const params = { path: { id } };
-  const response = search
-    ? await api.POST("/v1/auth/oidc-interactions/{id}/sso/complete", { params, body: upstreamAuthorization(search) })
-    : await api.GET("/v1/auth/oidc-interactions/{id}", { params });
+  let response;
+  if (fragment) {
+    const callback = new URLSearchParams(fragment.slice(1));
+    if (search || callback.size !== 1 || callback.get("interaction") !== id) {
+      throw new Error("This sign-in link does not match the original request. Return to your application and try again.");
+    }
+    response = await api.POST("/v1/auth/oidc-interactions/{id}/sso/saml/complete", { params });
+  } else if (search) {
+    response = await api.POST("/v1/auth/oidc-interactions/{id}/sso/complete", { params, body: upstreamAuthorization(search) });
+  } else {
+    response = await api.GET("/v1/auth/oidc-interactions/{id}", { params });
+  }
   if (response.data?.data.next_step !== "consent") {
     throw new Error("Your organization’s sign-in could not be completed. Return to your application and try again.");
   }
