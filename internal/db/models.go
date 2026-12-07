@@ -501,6 +501,14 @@ type OidcUserinfoToken struct {
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 }
 
+type OidcWorkspaceBootstrap struct {
+	ApplicationID  string `json:"application_id"`
+	UserID         string `json:"user_id"`
+	SpaceID        string `json:"space_id"`
+	MemberID       string `json:"member_id"`
+	InstallationID string `json:"installation_id"`
+}
+
 type Operator struct {
 	UserID       string             `json:"user_id"`
 	Capabilities []byte             `json:"capabilities"`

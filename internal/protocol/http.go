@@ -50,6 +50,7 @@ func (h HTTP) Register(mux route.HandlerMux) {
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.device_authorization", "POST", "/oauth/device_authorization", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.notImplemented))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.register", "POST", "/oauth/register", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.notImplemented))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.userinfo", "GET", "/oauth/userinfo", route.Principal, "", []route.Subject{route.HumanAgent}, route.WithNonJSON()), http.HandlerFunc(h.userinfo))
+	route.RegisterNonJSON(mux, route.NewSpec("oidc.workspaces.bootstrap", "POST", route.OIDCWorkspaceBootstrapPath, route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON(), route.WithMaxBodyBytes(8<<10)), http.HandlerFunc(h.bootstrapWorkspace))
 	h.registerSCIMDiscovery(mux)
 	route.RegisterNonJSON(mux, route.NewSpec("scim.users.create", "POST", "/scim/v2/{dir_id}/Users", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON(), route.WithMaxBodyBytes(256<<10)), http.HandlerFunc(h.scimUsers))
 	route.RegisterNonJSON(mux, route.NewSpec("scim.users", "GET", "/scim/v2/{dir_id}/Users", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.scimUsers))
@@ -82,7 +83,12 @@ func (h HTTP) metadata(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/.well-known/openid-configuration" {
 		document["subject_types_supported"] = []string{"public"}
 		document["id_token_signing_alg_values_supported"] = []string{"ES256"}
-		document["scopes_supported"] = []string{"openid", "email", "profile"}
+		scopes := []string{"openid", "email", "profile"}
+		if h.Applications != nil && h.Applications.WorkspaceBootstrap.ApplicationID != "" {
+			scopes = append(scopes, application.WorkspaceBootstrapScope)
+			document["workspace_bootstrap_endpoint"] = base + route.OIDCWorkspaceBootstrapPath
+		}
+		document["scopes_supported"] = scopes
 		document["claims_supported"] = []string{"iss", "sub", "aud", "exp", "iat", "nonce", "auth_time", "email", "email_verified", "name", "picture"}
 	}
 	writeJSON(w, http.StatusOK, document)

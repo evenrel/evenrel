@@ -60,7 +60,7 @@ func (s *Service) startOIDCLogin(ctx context.Context, in OIDCLoginRequestInput, 
 	}
 	scopes := make([]string, 0, len(in.Scope))
 	for _, scope := range in.Scope {
-		if scope != "openid" && scope != "email" && scope != "profile" {
+		if scope != "openid" && scope != "email" && scope != "profile" && scope != WorkspaceBootstrapScope {
 			return OIDCLoginRequest{}, apierr.New("invalid_scope", "scope is not available for user sign-in")
 		}
 		if !slices.Contains(scopes, scope) {
@@ -87,6 +87,10 @@ func (s *Service) startOIDCLogin(ctx context.Context, in OIDCLoginRequestInput, 
 		}
 		if !client.HumanOIDCEnabled || client.ClientID != in.ClientID || !slices.Contains(client.RedirectURIs, in.RedirectURI) {
 			return apierr.New("invalid_request", "client is not registered for this sign-in request")
+		}
+		if slices.Contains(scopes, WorkspaceBootstrapScope) &&
+			(!s.WorkspaceBootstrap.AllowsClient(client) || !slices.Contains(scopes, "email")) {
+			return apierr.New("invalid_scope", "workspace bootstrap is unavailable for this sign-in request")
 		}
 		requestID := string(ids.New[ids.ID]("lrq"))
 		expires, err := q.CreateOIDCLoginRequest(ctx, db.CreateOIDCLoginRequestParams{

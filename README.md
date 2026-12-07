@@ -407,6 +407,14 @@ through the running Auth services.
 
 Build the binary with `make build` or the Dockerfile to include the hosted bundle. Serve the
 principal listener through a TLS proxy at the exact public `PLYSTRA_AUTH_ISSUER` origin.
+
+To enable workspace bootstrap, set `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_APPLICATION_ID`
+to an approved public confidential OIDC application's `app_…` ID. Configure
+`PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS` as a comma-separated list of active,
+delegable business permissions for the human owner. The application manifest includes
+`auth.authz:check` and the user approves the `workspace_bootstrap` scope. Load the settings
+by restarting the deployment. The resulting Space belongs to the verified user, and the
+system installation grants the configured application authorization checks within it.
 The HTTP Compose default supports the authorization JSON API. API clients can request JSON
 explicitly and submit their authenticated consent to `POST /oauth/authorize` with a user access token.
 

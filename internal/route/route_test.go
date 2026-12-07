@@ -597,6 +597,10 @@ func TestProtocolCredentialsAreRoutedOnlyToTheirOwnEndpoint(t *testing.T) {
 	}{
 		{Principal, "GET", "/oauth/userinfo", false, true},
 		{Principal, "POST", "/oauth/token", true, true},
+		{Principal, "POST", OIDCWorkspaceBootstrapPath, true, true},
+		{Principal, "GET", OIDCWorkspaceBootstrapPath, true, false},
+		{Principal, "POST", OIDCWorkspaceBootstrapPath, false, false},
+		{Server, "POST", OIDCWorkspaceBootstrapPath, true, false},
 		{Principal, "POST", "/oauth/userinfo", false, false},
 		{Principal, "GET", "/oauth/userinfo/", false, false},
 		{Principal, "POST", "/oauth/token", false, false},
@@ -627,6 +631,20 @@ func TestProtocolCredentialsAreRoutedOnlyToTheirOwnEndpoint(t *testing.T) {
 				t.Fatalf("status=%d, want %d", w.Code, want)
 			}
 		})
+	}
+}
+
+func TestWorkspaceBootstrapRejectsTransportIdempotency(t *testing.T) {
+	manager := &fakeIdempotencyManager{}
+	calls := 0
+	handler := MiddlewareWithIdempotency(Principal, managerHandler(&calls), manager, nil)
+	request := httptest.NewRequest(http.MethodPost, OIDCWorkspaceBootstrapPath, nil)
+	request.SetBasicAuth("test-client", "test-secret")
+	request.Header.Set("Idempotency-Key", "bootstrap")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusBadRequest || calls != 0 || !strings.Contains(response.Body.String(), "VALIDATION_FAILED") {
+		t.Fatalf("workspace bootstrap with a transport idempotency key returned %d and invoked the handler %d times", response.Code, calls)
 	}
 }
 

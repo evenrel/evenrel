@@ -550,82 +550,124 @@ func (s *Service) createSpace(ctx context.Context, userID, grantedBy, actorType,
 				}
 			}
 		}
-		spaceRow, err := q.CreateSpace(ctx, db.CreateSpaceParams{ID: string(ids.New[ids.SpaceID]("spc")), Name: name, Slug: slug})
-		if err != nil {
-			return normalizeDBError(err)
-		}
-		memberRow, err := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{
-			ID: string(ids.New[ids.MemberID]("mem")), SpaceID: spaceRow.ID, Name: name, Type: "human", BindingPolicy: "single",
+		outSpace, outMember, err = createTopLevelSpaceTx(ctx, q, topLevelSpaceCreation{
+			userID: userID, grantedBy: grantedBy, actorType: actorType, actorID: actorID,
+			name: name, slug: slug, permissions: administratorPermissions,
 		})
-		if err != nil {
-			return err
-		}
-		if operators, err := q.CountOperatorsForUser(ctx, db.CountOperatorsForUserParams{UserID: userID}); err != nil {
-			return err
-		} else if operators != 0 {
-			return apierr.New("CONFLICT", "an operator identity cannot become a member")
-		}
-		if err := q.LinkUserMember(ctx, db.LinkUserMemberParams{UserID: userID, MemberID: memberRow.ID}); err != nil {
-			return err
-		}
-		role, err := q.CreateRole(ctx, db.CreateRoleParams{ID: string(ids.New[ids.RoleID]("rol")), SpaceID: spaceRow.ID, Name: "administrator", Description: "Space administrator", Managed: true})
-		if err != nil {
-			return err
-		}
-		if err := addRolePermissions(ctx, q, role.ID, administratorPermissions); err != nil {
-			return err
-		}
-		memberRole, err := q.CreateRole(ctx, db.CreateRoleParams{ID: string(ids.New[ids.RoleID]("rol")), SpaceID: spaceRow.ID, Name: "member", Description: "Default member role", Managed: true})
-		if err != nil {
-			return err
-		}
-		if err := addRolePermissions(ctx, q, memberRole.ID, []string{"self:read"}); err != nil {
-			return err
-		}
-		grant, err := q.CreateGrant(ctx, db.CreateGrantParams{
-			ID: string(ids.New[ids.GrantID]("grt")), SpaceID: spaceRow.ID, RoleID: pgtype.Text{String: role.ID, Valid: true},
-			GranteeMemberID: pgtype.Text{String: memberRow.ID, Valid: true}, Scope: "space",
-			AnchorGroupID: pgtype.Text{},
-			AnchorSpaceID: pgtype.Text{String: spaceRow.ID, Valid: true}, GrantedBy: grantedBy,
-		})
-		if err != nil {
-			return err
-		}
-		rightID, err := createTopLevelCreatorRightTx(ctx, q, memberRow.ID, spaceRow.ID)
-		if err != nil {
-			return err
-		}
-		spaceRow, err = q.GetSpace(ctx, db.GetSpaceParams{ID: spaceRow.ID})
-		if err != nil {
-			return err
-		}
-		auditMemberID, permission := memberRow.ID, ""
-		if actorType == "member" {
-			auditMemberID, permission = actorID, "self:read"
-		}
-		if rightID != "" {
-			if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{
-				ActorType: actorType, ActorID: actorID, MemberID: auditMemberID,
-				Action: "assign_right.system_create", Outcome: "success", Permission: permission, PolicyVersion: spaceRow.PolicyVersion,
-				Resource: audit.Resource{Type: "assign_right", ID: rightID, SpaceID: spaceRow.ID},
-				Metadata: map[string]string{"holder_member_id": memberRow.ID, "source": "system"},
-			}); err != nil {
-				return err
-			}
-		}
-		if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{
-			ActorType: actorType, ActorID: actorID, MemberID: auditMemberID,
-			Action: "space.create", Outcome: "success", Permission: permission, PolicyVersion: spaceRow.PolicyVersion,
-			Resource: audit.Resource{Type: "space", ID: spaceRow.ID, SpaceID: spaceRow.ID},
-			Metadata: map[string]string{"administrator_member_id": memberRow.ID, "binding_user_id": userID, "role_id": role.ID, "grant_id": grant.ID},
-		}); err != nil {
-			return err
-		}
-		outSpace = toSpace(spaceRow)
-		outMember = Member{ID: memberRow.ID, SpaceID: memberRow.SpaceID, Name: memberRow.Name, Kind: memberRow.Type, BindingPolicy: memberRow.BindingPolicy, Status: memberRow.Status}
-		return nil
+		return err
 	})
 	return outSpace, outMember, err
+}
+
+type topLevelSpaceCreation struct {
+	userID, grantedBy, actorType, actorID, applicationID string
+	name, slug                                           string
+	permissions                                          []string
+}
+
+// CreateBootstrapSpaceTx creates an independent Space for the user whose live
+// session has already authorized workspace bootstrap in this transaction.
+func (s *Service) CreateBootstrapSpaceTx(ctx context.Context, q *db.Queries, userID, applicationID string, ownerPermissions []string) (Space, Member, error) {
+	permissions := slices.Clone(administratorPermissions)
+	for _, key := range ownerPermissions {
+		permission, err := q.GetPermissionByKey(ctx, db.GetPermissionByKeyParams{Key: key})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Space{}, Member{}, apierr.New("temporarily_unavailable", "workspace owner permissions are unavailable")
+		}
+		if err != nil {
+			return Space{}, Member{}, err
+		}
+		var kinds []string
+		if err := json.Unmarshal(permission.PrincipalKinds, &kinds); err != nil {
+			return Space{}, Member{}, err
+		}
+		if permission.Status != "active" || !permission.Delegable || !slices.Contains(kinds, "human") {
+			return Space{}, Member{}, apierr.New("temporarily_unavailable", "workspace owner permissions are unavailable")
+		}
+		if !slices.Contains(permissions, key) {
+			permissions = append(permissions, key)
+		}
+	}
+	return createTopLevelSpaceTx(ctx, q, topLevelSpaceCreation{
+		userID: userID, grantedBy: "system", actorType: "human", actorID: userID, applicationID: applicationID,
+		name: "Personal", slug: "workspace-" + strings.ToLower(strings.TrimPrefix(string(ids.New[ids.ID]("ws")), "ws_")),
+		permissions: permissions,
+	})
+}
+
+func createTopLevelSpaceTx(ctx context.Context, q *db.Queries, in topLevelSpaceCreation) (Space, Member, error) {
+	spaceRow, err := q.CreateSpace(ctx, db.CreateSpaceParams{ID: string(ids.New[ids.SpaceID]("spc")), Name: in.name, Slug: in.slug})
+	if err != nil {
+		return Space{}, Member{}, normalizeDBError(err)
+	}
+	memberRow, err := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{
+		ID: string(ids.New[ids.MemberID]("mem")), SpaceID: spaceRow.ID, Name: in.name, Type: "human", BindingPolicy: "single",
+	})
+	if err != nil {
+		return Space{}, Member{}, err
+	}
+	if operators, err := q.CountOperatorsForUser(ctx, db.CountOperatorsForUserParams{UserID: in.userID}); err != nil {
+		return Space{}, Member{}, err
+	} else if operators != 0 {
+		return Space{}, Member{}, apierr.New("CONFLICT", "an operator identity cannot become a member")
+	}
+	if err := q.LinkUserMember(ctx, db.LinkUserMemberParams{UserID: in.userID, MemberID: memberRow.ID}); err != nil {
+		return Space{}, Member{}, err
+	}
+	role, err := q.CreateRole(ctx, db.CreateRoleParams{ID: string(ids.New[ids.RoleID]("rol")), SpaceID: spaceRow.ID, Name: "administrator", Description: "Space administrator", Managed: true})
+	if err != nil {
+		return Space{}, Member{}, err
+	}
+	if err := addRolePermissions(ctx, q, role.ID, in.permissions); err != nil {
+		return Space{}, Member{}, err
+	}
+	memberRole, err := q.CreateRole(ctx, db.CreateRoleParams{ID: string(ids.New[ids.RoleID]("rol")), SpaceID: spaceRow.ID, Name: "member", Description: "Default member role", Managed: true})
+	if err != nil {
+		return Space{}, Member{}, err
+	}
+	if err := addRolePermissions(ctx, q, memberRole.ID, []string{"self:read"}); err != nil {
+		return Space{}, Member{}, err
+	}
+	grant, err := q.CreateGrant(ctx, db.CreateGrantParams{
+		ID: string(ids.New[ids.GrantID]("grt")), SpaceID: spaceRow.ID, RoleID: pgtype.Text{String: role.ID, Valid: true},
+		GranteeMemberID: pgtype.Text{String: memberRow.ID, Valid: true}, Scope: "space",
+		AnchorGroupID: pgtype.Text{},
+		AnchorSpaceID: pgtype.Text{String: spaceRow.ID, Valid: true}, GrantedBy: in.grantedBy,
+	})
+	if err != nil {
+		return Space{}, Member{}, err
+	}
+	rightID, err := createTopLevelCreatorRightTx(ctx, q, memberRow.ID, spaceRow.ID)
+	if err != nil {
+		return Space{}, Member{}, err
+	}
+	spaceRow, err = q.GetSpace(ctx, db.GetSpaceParams{ID: spaceRow.ID})
+	if err != nil {
+		return Space{}, Member{}, err
+	}
+	auditMemberID, permission := memberRow.ID, ""
+	if in.actorType == "member" {
+		auditMemberID, permission = in.actorID, "self:read"
+	}
+	if rightID != "" {
+		if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{
+			ActorType: in.actorType, ActorID: in.actorID, MemberID: auditMemberID, ApplicationID: in.applicationID,
+			Action: "assign_right.system_create", Outcome: "success", Permission: permission, PolicyVersion: spaceRow.PolicyVersion,
+			Resource: audit.Resource{Type: "assign_right", ID: rightID, SpaceID: spaceRow.ID},
+			Metadata: map[string]string{"holder_member_id": memberRow.ID, "source": "system"},
+		}); err != nil {
+			return Space{}, Member{}, err
+		}
+	}
+	if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{
+		ActorType: in.actorType, ActorID: in.actorID, MemberID: auditMemberID, ApplicationID: in.applicationID,
+		Action: "space.create", Outcome: "success", Permission: permission, PolicyVersion: spaceRow.PolicyVersion,
+		Resource: audit.Resource{Type: "space", ID: spaceRow.ID, SpaceID: spaceRow.ID},
+		Metadata: map[string]string{"administrator_member_id": memberRow.ID, "binding_user_id": in.userID, "role_id": role.ID, "grant_id": grant.ID},
+	}); err != nil {
+		return Space{}, Member{}, err
+	}
+	return toSpace(spaceRow), Member{ID: memberRow.ID, SpaceID: memberRow.SpaceID, Name: memberRow.Name, Kind: memberRow.Type, BindingPolicy: memberRow.BindingPolicy, Status: memberRow.Status}, nil
 }
 
 func (s *Service) GetSpace(ctx context.Context, id string) (Space, error) {

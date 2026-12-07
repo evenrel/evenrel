@@ -33,6 +33,39 @@ export async function startInteraction(search: URLSearchParams): Promise<Interac
   return data.data;
 }
 
+export async function register(email: string, password: string): Promise<void> {
+  const { data, response } = await api.POST("/v1/auth/sign-up", {
+    body: { email, password, require_email_verification: true },
+  });
+  if (data?.data.user.status === "pending" && !data.data.tokens) return;
+  switch (response.status) {
+    case 400:
+    case 422:
+      throw new Error("Check your email address and try a longer password.");
+    case 403:
+    case 503:
+      throw new Error("Account registration with email verification is currently unavailable.");
+    case 409:
+      throw new Error("We could not create an account. If you already registered, verify your email or sign in.");
+    case 429:
+      throw new Error("Too many attempts. Wait a moment and try again.");
+    default:
+      throw new Error("We could not create your account. Try again.");
+  }
+}
+
+export async function verifyEmail(token: string): Promise<void> {
+  const { data, response } = await api.POST("/v1/auth/email/verify", { body: { token } });
+  if (data?.data.accepted) return;
+  if (response.status === 429) {
+    throw new Error("Too many attempts. Wait a moment and try again.");
+  }
+  if (response.status === 400) {
+    throw new Error("This verification code is invalid, expired, or already used. Check your email and try again.");
+  }
+  throw new Error("We could not verify your email. Try again.");
+}
+
 export async function identify(id: string, email: string): Promise<Interaction> {
   const { data, response } = await api.POST("/v1/auth/oidc-interactions/{id}/identify", {
     params: { path: { id } },

@@ -489,7 +489,7 @@ func usesProtocolCredential(p Plane, r *http.Request) bool {
 	case isUserInfoRead(r):
 		parts := strings.Fields(r.Header.Get("Authorization"))
 		return len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") && strings.HasPrefix(parts[1], "oui_")
-	case r.Method == http.MethodPost && (r.URL.Path == "/oauth/token" || r.URL.Path == "/oauth/revoke"):
+	case r.Method == http.MethodPost && (r.URL.Path == "/oauth/token" || r.URL.Path == "/oauth/revoke" || r.URL.Path == OIDCWorkspaceBootstrapPath):
 		scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		return strings.EqualFold(scheme, "Basic")
 	default:

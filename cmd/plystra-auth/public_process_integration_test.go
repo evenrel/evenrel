@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -98,6 +99,7 @@ type publicAuthProcess struct {
 	primary                       testcontainers.Container
 	binary                        string
 	startProcess                  func(string, testdb.Database) testcontainers.Container
+	startConfiguredProcess        func(string, testdb.Database, func(*testcontainers.ContainerRequest)) testcontainers.Container
 }
 
 // startPublicAuthProcess boots two independent serve processes on one isolated
@@ -165,30 +167,35 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 		"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(wrappingKey),
 		"PLYSTRA_AUTH_SIGNING_KEY_FILE":           "/run/issuer.pem",
 	}
-	startProcess := func(processBinary string, db testdb.Database) testcontainers.Container {
+	startConfiguredProcess := func(processBinary string, db testdb.Database, configure func(*testcontainers.ContainerRequest)) testcontainers.Container {
 		t.Helper()
-		env["PLYSTRA_AUTH_DATABASE_URL"], env["PLYSTRA_AUTH_MIGRATION_DATABASE_URL"] = publicProcessDatabaseURLs(t, db)
+		processEnv := maps.Clone(env)
+		processEnv["PLYSTRA_AUTH_DATABASE_URL"], processEnv["PLYSTRA_AUTH_MIGRATION_DATABASE_URL"] = publicProcessDatabaseURLs(t, db)
+		request := testcontainers.ContainerRequest{
+			Image: "alpine:3.22", ImagePlatform: "linux/" + runtime.GOARCH,
+			Cmd: []string{"/usr/local/bin/plystra-auth", "serve"},
+			Files: []testcontainers.ContainerFile{
+				{HostFilePath: processBinary, ContainerFilePath: "/usr/local/bin/plystra-auth", FileMode: 0555},
+				{HostFilePath: passwordFile, ContainerFilePath: "/run/operator-password", FileMode: 0400},
+				{HostFilePath: signingFile, ContainerFilePath: "/run/issuer.pem", FileMode: 0400},
+			},
+			Env:          processEnv,
+			ExposedPorts: []string{"8080/tcp", "8081/tcp", "8082/tcp", "8090/tcp"},
+			HostConfigModifier: func(config *container.HostConfig) {
+				config.PortBindings = network.PortMap{
+					network.MustParsePort("8080/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
+					network.MustParsePort("8081/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
+					network.MustParsePort("8082/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
+					network.MustParsePort("8090/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
+				}
+			},
+			WaitingFor: wait.ForHTTP("/readyz").WithPort("8090/tcp"),
+		}
+		if configure != nil {
+			configure(&request)
+		}
 		process, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-			ContainerRequest: testcontainers.ContainerRequest{
-				Image: "alpine:3.22", ImagePlatform: "linux/" + runtime.GOARCH,
-				Cmd: []string{"/usr/local/bin/plystra-auth", "serve"},
-				Files: []testcontainers.ContainerFile{
-					{HostFilePath: processBinary, ContainerFilePath: "/usr/local/bin/plystra-auth", FileMode: 0555},
-					{HostFilePath: passwordFile, ContainerFilePath: "/run/operator-password", FileMode: 0400},
-					{HostFilePath: signingFile, ContainerFilePath: "/run/issuer.pem", FileMode: 0400},
-				},
-				Env:          env,
-				ExposedPorts: []string{"8080/tcp", "8081/tcp", "8082/tcp", "8090/tcp"},
-				HostConfigModifier: func(config *container.HostConfig) {
-					config.PortBindings = network.PortMap{
-						network.MustParsePort("8080/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
-						network.MustParsePort("8081/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
-						network.MustParsePort("8082/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
-						network.MustParsePort("8090/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}},
-					}
-				},
-				WaitingFor: wait.ForHTTP("/readyz").WithPort("8090/tcp"),
-			}, Started: true,
+			ContainerRequest: request, Started: true,
 		})
 		if process != nil {
 			t.Cleanup(func() { _ = process.Terminate(context.Background()) })
@@ -197,6 +204,10 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 			t.Fatal("start disposable Auth process", err)
 		}
 		return process
+	}
+	startProcess := func(processBinary string, db testdb.Database) testcontainers.Container {
+		t.Helper()
+		return startConfiguredProcess(processBinary, db, nil)
 	}
 	process := startProcess(binary, database)
 	cli := func(command ...string) string {
@@ -357,7 +368,8 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 	return &publicAuthProcess{
 		principalURL: principalURL, peerURL: peerURL, serverURL: serverURL, peerServerURL: peerServerURL, opsURL: opsURL, peerOpsURL: peerOpsURL,
 		operatorToken: operatorToken, operatorSecret: operatorSecret, signInOperator: signInOperator, request: request, step: step, nextTOTP: nextTOTP, random: random,
-		client: client, harness: harness, database: database, primary: process, binary: binary, startProcess: startProcess,
+		client: client, harness: harness, database: database, primary: process, binary: binary,
+		startProcess: startProcess, startConfiguredProcess: startConfiguredProcess,
 	}
 }
 

@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	maxIdempotencyBody        = 1 << 20
-	OIDCInteractionsPath      = "/v1/auth/oidc-interactions"
-	SAMLBrowserCallbackPrefix = "/oidc/upstream/saml/"
+	maxIdempotencyBody         = 1 << 20
+	OIDCInteractionsPath       = "/v1/auth/oidc-interactions"
+	OIDCWorkspaceBootstrapPath = "/oauth/workspaces/bootstrap"
+	SAMLBrowserCallbackPrefix  = "/oidc/upstream/saml/"
 )
 
 // One-time publisher credentials must never enter the replay store, including
@@ -37,6 +38,9 @@ func checkOAuthSecretIdempotency(r *http.Request, plane Plane) error {
 	}
 	if path == OIDCInteractionsPath || strings.HasPrefix(path, OIDCInteractionsPath+"/") {
 		return apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for hosted sign-in interactions")
+	}
+	if path == OIDCWorkspaceBootstrapPath {
+		return apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for workspace bootstrap")
 	}
 	denied := apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for one-time OAuth client secrets")
 	if strings.HasPrefix(path, "/v1/applications/") && strings.HasSuffix(path, "/oauth-client-secret/rotate") {

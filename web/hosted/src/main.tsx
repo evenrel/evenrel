@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { authenticate, continueUpstream, decide, identify, startInteraction, startUpstream, type Decision, type Interaction } from "./authorization";
+import { authenticate, continueUpstream, decide, identify, register, startInteraction, startUpstream, verifyEmail, type Decision, type Interaction } from "./authorization";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -46,8 +46,11 @@ function SignInFailure({ message }: { message: string }) {
 function SignIn({ initial }: { initial: Interaction }) {
   const [interaction, setInteraction] = useState(initial);
   const { id, client_name: clientName, next_step: step } = interaction;
+  const [registrationStep, setRegistrationStep] = useState<"register" | "verify">();
+  const [registrationEmail, setRegistrationEmail] = useState("");
+  const [emailVerified, setEmailVerified] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), [step]);
+  useEffect(() => heading.current?.focus(), [step, registrationStep]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -64,24 +67,106 @@ function SignIn({ initial }: { initial: Interaction }) {
     }
   }
 
+  function showRegistration(next?: "register" | "verify") {
+    setError(undefined);
+    setEmailVerified(false);
+    setRegistrationStep(next);
+  }
+
+  if (registrationStep) {
+    const creating = registrationStep === "register";
+    const submitLabel = creating ? "Create account" : "Verify email";
+    const pendingLabel = creating ? "Creating account…" : "Verifying…";
+
+    function onSubmitRegistration(event: SubmitEvent<HTMLFormElement>) {
+      event.preventDefault();
+      if (pending) return;
+      const form = event.currentTarget;
+      const fields = new FormData(form);
+      if (creating) {
+        const email = String(fields.get("email") ?? "").trim();
+        const password = String(fields.get("password") ?? "");
+        setRegistrationEmail(email);
+        (form.elements.namedItem("password") as HTMLInputElement).value = "";
+        void run(async () => {
+          await register(email, password);
+          setRegistrationStep("verify");
+        });
+        return;
+      }
+      const token = String(fields.get("token") ?? "").trim();
+      form.reset();
+      void run(async () => {
+        await verifyEmail(token);
+        setRegistrationStep(undefined);
+        setEmailVerified(true);
+      });
+    }
+
+    return (
+      <>
+        <h1 tabIndex={-1} ref={heading}>{creating ? "Create an account" : "Verify your email"}</h1>
+        {creating ? (
+          <p>Create a Plystra Auth account to continue to <strong>{clientName}</strong>.</p>
+        ) : registrationEmail ? (
+          <p>Enter the code sent to <strong>{registrationEmail}</strong>.</p>
+        ) : (
+          <p>Enter the code from your Plystra Auth verification email.</p>
+        )}
+        <form key={registrationStep} method="post" onSubmit={onSubmitRegistration}>
+          {creating ? (
+            <>
+              <label htmlFor="registration-email">Email address</label>
+              <input id="registration-email" type="email" name="email" autoComplete="username" maxLength={320}
+                defaultValue={registrationEmail} required disabled={pending} />
+              <label htmlFor="registration-password">Password</label>
+              <input id="registration-password" type="password" name="password" autoComplete="new-password"
+                required disabled={pending} />
+            </>
+          ) : (
+            <>
+              <label htmlFor="email-verification-code">Email verification code</label>
+              <input id="email-verification-code" name="token" autoCapitalize="none" spellCheck={false}
+                autoComplete="one-time-code" required disabled={pending} />
+            </>
+          )}
+          {error && <p className="error" role="alert">{error}</p>}
+          <Button type="submit" className="button" disabled={pending}>
+            {pending ? pendingLabel : submitLabel}
+          </Button>
+          {creating && (
+            <Button type="button" className="change-email" disabled={pending} onClick={() => showRegistration("verify")}>
+              I have a verification code
+            </Button>
+          )}
+          <Button type="button" className="change-email" disabled={pending} onClick={() => showRegistration()}>
+            Back to sign in
+          </Button>
+        </form>
+      </>
+    );
+  }
+
   const giveConsent = (decision: Decision) => void run(() => decide(id, decision), true);
 
   if (step === "consent") {
+    const createsWorkspace = interaction.scopes?.includes("workspace_bootstrap");
     return (
       <>
         <h1 tabIndex={-1} ref={heading}>Allow sign-in?</h1>
-        <p><strong>{clientName}</strong> is requesting access to your account information.</p>
+        <p><strong>{clientName}</strong> is requesting these permissions.</p>
         {interaction.signed_in_email && <p className="account">Signed in as <strong>{interaction.signed_in_email}</strong></p>}
         <ul className="scope-list">
           <li>Your account identifier</li>
           {interaction.scopes?.includes("email") && <li>Your email address and verification status</li>}
           {interaction.scopes?.includes("profile") && <li>Your name and profile picture</li>}
+          {createsWorkspace && <li>Create a separate workspace for you</li>}
         </ul>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="actions">
           <Button type="button" className="button button--secondary" disabled={pending} onClick={() => giveConsent("deny")}>Deny</Button>
           <Button type="button" className="button" disabled={pending} onClick={() => giveConsent("approve")}>
-            {pending ? "Returning to application…" : "Allow sign-in"}
+            {pending ? "Returning to application…" : createsWorkspace ? "Allow sign-in and workspace creation" : "Allow sign-in"}
           </Button>
         </div>
       </>
@@ -124,12 +209,19 @@ function SignIn({ initial }: { initial: Interaction }) {
       <h1 tabIndex={-1} ref={heading}>{step === "totp" ? "Verify it’s you" : "Sign in"}</h1>
       <p>{step === "totp" ? "Enter the six-digit code from your authenticator app." : <>Continue to <strong>{clientName}</strong>.</>}</p>
       <form key={step} onSubmit={onSubmit}>
+        {step === "identify" && emailVerified && <p role="status">Email verified. Sign in to continue.</p>}
         <label htmlFor={step}>{label}</label>
-        <input id={step} name="value" required disabled={pending} {...field} />
+        <input id={step} name="value" defaultValue={step === "identify" ? registrationEmail : undefined}
+          required disabled={pending} {...field} />
         {error && <p className="error" role="alert">{error}</p>}
         <Button type="submit" className="button" disabled={pending}>
           {pending ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
         </Button>
+        {step === "identify" && interaction.registration_available && !emailVerified && (
+          <Button type="button" className="change-email" disabled={pending} onClick={() => showRegistration("register")}>
+            Create an account
+          </Button>
+        )}
         {step !== "identify" && (
           <Button type="button" className="change-email" disabled={pending} onClick={() => window.location.reload()}>
             Use a different email

@@ -111,43 +111,19 @@ func (s *Service) Install(ctx context.Context, actorMemberID, applicationID, spa
 			}
 		}
 		memberID := string(ids.New[ids.MemberID]("mem"))
-		roleID := string(ids.New[ids.RoleID]("rol"))
-		installationID := string(ids.New[ids.InstallationID]("ins"))
-		if _, err := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{
-			ID: memberID, SpaceID: spaceID, Name: app.Name, Type: "application", BindingPolicy: "single",
-		}); err != nil {
-			return err
+		params := db.CreateApplicationInstallationParams{
+			ID: string(ids.New[ids.InstallationID]("ins")), ApplicationID: applicationID, SpaceID: spaceID,
+			MemberID: memberID, RoleID: string(ids.New[ids.RoleID]("rol")), Scope: scope,
+			AnchorGroupID:       pgtype.Text{String: anchorGroupID, Valid: anchorGroupID != ""},
+			ApprovedPermissions: app.ManifestPermissions, InstalledBy: pgtype.Text{String: actorMemberID, Valid: true},
 		}
-		if _, err := q.CreateRole(ctx, db.CreateRoleParams{
-			ID: roleID, SpaceID: spaceID, Name: "application:" + installationID,
-			Description: "System-managed installation manifest", Managed: true,
-		}); err != nil {
-			return err
-		}
-		for _, permissionID := range catalogIDs {
-			if err := q.GrantRolePermission(ctx, db.GrantRolePermissionParams{RoleID: roleID, PermissionID: permissionID}); err != nil {
-				return err
-			}
-		}
-		if _, err := q.CreateGrant(ctx, db.CreateGrantParams{
-			ID: string(ids.New[ids.GrantID]("grt")), SpaceID: spaceID,
-			RoleID:          pgtype.Text{String: roleID, Valid: true},
-			GranteeMemberID: pgtype.Text{String: memberID, Valid: true},
-			Scope:           scope, AnchorSpaceID: pgtype.Text{String: spaceID, Valid: anchorGroupID == ""},
-			AnchorGroupID: pgtype.Text{String: anchorGroupID, Valid: anchorGroupID != ""},
-			GrantedBy:     actorMemberID,
-		}); err != nil {
+		if err := createInstallationAuthorityTx(ctx, q, params, app.Name, actorMemberID, catalogIDs); err != nil {
 			return err
 		}
 		if err := s.Authorization.CoverApplicationManifestTx(ctx, q, actorMemberID, memberID, spaceID, scope, anchorGroupID, manifest); err != nil {
 			return err
 		}
-		row, err := q.CreateApplicationInstallation(ctx, db.CreateApplicationInstallationParams{
-			ID: installationID, ApplicationID: applicationID, SpaceID: spaceID,
-			MemberID: memberID, RoleID: roleID, Scope: scope,
-			AnchorGroupID:       pgtype.Text{String: anchorGroupID, Valid: anchorGroupID != ""},
-			ApprovedPermissions: app.ManifestPermissions, InstalledBy: pgtype.Text{String: actorMemberID, Valid: true},
-		})
+		row, err := q.CreateApplicationInstallation(ctx, params)
 		if err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -164,6 +140,35 @@ func (s *Service) Install(ctx context.Context, actorMemberID, applicationID, spa
 		return nil
 	})
 	return out, err
+}
+
+// createInstallationAuthorityTx materializes an installation's already
+// approved permissions. Callers establish authority before committing it.
+func createInstallationAuthorityTx(ctx context.Context, q *db.Queries, params db.CreateApplicationInstallationParams, title, grantedBy string, catalogIDs []string) error {
+	if _, err := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{
+		ID: params.MemberID, SpaceID: params.SpaceID, Name: title, Type: "application", BindingPolicy: "single",
+	}); err != nil {
+		return err
+	}
+	if _, err := q.CreateRole(ctx, db.CreateRoleParams{
+		ID: params.RoleID, SpaceID: params.SpaceID, Name: "application:" + params.ID,
+		Description: "System-managed installation manifest", Managed: true,
+	}); err != nil {
+		return err
+	}
+	for _, permissionID := range catalogIDs {
+		if err := q.GrantRolePermission(ctx, db.GrantRolePermissionParams{RoleID: params.RoleID, PermissionID: permissionID}); err != nil {
+			return err
+		}
+	}
+	_, err := q.CreateGrant(ctx, db.CreateGrantParams{
+		ID: string(ids.New[ids.GrantID]("grt")), SpaceID: params.SpaceID,
+		RoleID:          pgtype.Text{String: params.RoleID, Valid: true},
+		GranteeMemberID: pgtype.Text{String: params.MemberID, Valid: true},
+		Scope:           params.Scope, AnchorSpaceID: pgtype.Text{String: params.SpaceID, Valid: !params.AnchorGroupID.Valid},
+		AnchorGroupID: params.AnchorGroupID, GrantedBy: grantedBy,
+	})
+	return err
 }
 
 func (s *Service) ListInstallations(ctx context.Context, actorMemberID, spaceID string) ([]Installation, error) {

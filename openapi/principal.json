@@ -364,6 +364,10 @@
           },
           "password": {
             "type": "string"
+          },
+          "require_email_verification": {
+            "description": "If true, reject registration unless the deployment requires and can deliver email verification.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2817,6 +2821,10 @@
           },
           "passkey_options": {
             "$ref": "#/components/schemas/CredentialAssertion"
+          },
+          "registration_available": {
+            "description": "Available during identification when open registration requires email verification and mail delivery is configured.",
+            "type": "boolean"
           },
           "relay_state": {
             "type": "string"

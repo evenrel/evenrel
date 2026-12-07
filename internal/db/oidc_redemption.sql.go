@@ -72,6 +72,30 @@ func (q *Queries) CreateOIDCUserInfoToken(ctx context.Context, arg CreateOIDCUse
 	return err
 }
 
+const createWorkspaceBootstrap = `-- name: CreateWorkspaceBootstrap :exec
+INSERT INTO oidc_workspace_bootstraps (application_id, user_id, space_id, member_id, installation_id)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type CreateWorkspaceBootstrapParams struct {
+	ApplicationID  string `json:"application_id"`
+	UserID         string `json:"user_id"`
+	SpaceID        string `json:"space_id"`
+	MemberID       string `json:"member_id"`
+	InstallationID string `json:"installation_id"`
+}
+
+func (q *Queries) CreateWorkspaceBootstrap(ctx context.Context, arg CreateWorkspaceBootstrapParams) error {
+	_, err := q.db.Exec(ctx, createWorkspaceBootstrap,
+		arg.ApplicationID,
+		arg.UserID,
+		arg.SpaceID,
+		arg.MemberID,
+		arg.InstallationID,
+	)
+	return err
+}
+
 const getOIDCCodeSession = `-- name: GetOIDCCodeSession :one
 SELECT c.id, c.user_id, c.session_id, s.member_id
 FROM oidc_login_codes c
@@ -158,6 +182,95 @@ func (q *Queries) GetOIDCUserInfoApplication(ctx context.Context, arg GetOIDCUse
 	var application_id string
 	err := row.Scan(&application_id)
 	return application_id, err
+}
+
+const getWorkspaceBootstrap = `-- name: GetWorkspaceBootstrap :one
+SELECT b.space_id, b.member_id, EXISTS (
+    SELECT 1 FROM spaces s
+    JOIN members m ON m.space_id = s.id AND m.id = b.member_id AND m.status = 'active' AND m.type = 'human'
+    JOIN user_members um ON um.member_id = m.id AND um.user_id = b.user_id
+    JOIN application_installations i ON i.space_id = s.id AND i.id = b.installation_id
+      AND i.application_id = b.application_id AND i.status = 'active'
+    WHERE s.id = b.space_id AND s.status = 'active'
+      AND um.status = 'active' AND um.revoked_at IS NULL
+      AND (um.expires_at IS NULL OR um.expires_at > statement_timestamp())
+) AS active
+FROM oidc_workspace_bootstraps b
+WHERE b.application_id = $1 AND b.user_id = $2
+`
+
+type GetWorkspaceBootstrapParams struct {
+	ApplicationID string `json:"application_id"`
+	UserID        string `json:"user_id"`
+}
+
+type GetWorkspaceBootstrapRow struct {
+	SpaceID  string `json:"space_id"`
+	MemberID string `json:"member_id"`
+	Active   bool   `json:"active"`
+}
+
+func (q *Queries) GetWorkspaceBootstrap(ctx context.Context, arg GetWorkspaceBootstrapParams) (GetWorkspaceBootstrapRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceBootstrap, arg.ApplicationID, arg.UserID)
+	var i GetWorkspaceBootstrapRow
+	err := row.Scan(&i.SpaceID, &i.MemberID, &i.Active)
+	return i, err
+}
+
+const getWorkspaceBootstrapSession = `-- name: GetWorkspaceBootstrapSession :one
+SELECT c.user_id, c.session_id, s.member_id
+FROM oidc_userinfo_tokens t
+JOIN oidc_login_codes c ON c.id = t.code_id
+JOIN sessions s ON s.id = c.session_id AND s.user_id = c.user_id
+WHERE t.token_hash = $1 AND c.application_id = $2
+`
+
+type GetWorkspaceBootstrapSessionParams struct {
+	TokenHash     []byte `json:"token_hash"`
+	ApplicationID string `json:"application_id"`
+}
+
+type GetWorkspaceBootstrapSessionRow struct {
+	UserID    string      `json:"user_id"`
+	SessionID string      `json:"session_id"`
+	MemberID  pgtype.Text `json:"member_id"`
+}
+
+func (q *Queries) GetWorkspaceBootstrapSession(ctx context.Context, arg GetWorkspaceBootstrapSessionParams) (GetWorkspaceBootstrapSessionRow, error) {
+	row := q.db.QueryRow(ctx, getWorkspaceBootstrapSession, arg.TokenHash, arg.ApplicationID)
+	var i GetWorkspaceBootstrapSessionRow
+	err := row.Scan(&i.UserID, &i.SessionID, &i.MemberID)
+	return i, err
+}
+
+const lockWorkspaceBootstrapToken = `-- name: LockWorkspaceBootstrapToken :one
+SELECT c.user_id, c.scope, s.email_verified_at
+FROM oidc_userinfo_tokens t
+JOIN oidc_login_codes c ON c.id = t.code_id
+JOIN applications a ON a.id = c.application_id AND a.human_oidc_generation = c.application_generation
+JOIN oidc_active_login_sessions s ON s.session_id = c.session_id AND s.user_id = c.user_id
+WHERE t.token_hash = $1 AND c.application_id = $2
+  AND t.expires_at > statement_timestamp() AND a.human_oidc_enabled AND a.status = 'active'
+  AND a.visibility = 'public' AND a.review_status = 'approved'
+FOR SHARE OF t
+`
+
+type LockWorkspaceBootstrapTokenParams struct {
+	TokenHash     []byte `json:"token_hash"`
+	ApplicationID string `json:"application_id"`
+}
+
+type LockWorkspaceBootstrapTokenRow struct {
+	UserID          string             `json:"user_id"`
+	Scope           string             `json:"scope"`
+	EmailVerifiedAt pgtype.Timestamptz `json:"email_verified_at"`
+}
+
+func (q *Queries) LockWorkspaceBootstrapToken(ctx context.Context, arg LockWorkspaceBootstrapTokenParams) (LockWorkspaceBootstrapTokenRow, error) {
+	row := q.db.QueryRow(ctx, lockWorkspaceBootstrapToken, arg.TokenHash, arg.ApplicationID)
+	var i LockWorkspaceBootstrapTokenRow
+	err := row.Scan(&i.UserID, &i.Scope, &i.EmailVerifiedAt)
+	return i, err
 }
 
 const revokeOIDCUserInfoForApplication = `-- name: RevokeOIDCUserInfoForApplication :exec

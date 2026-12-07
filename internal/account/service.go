@@ -55,8 +55,9 @@ type LocalSignInPolicy interface {
 	CheckLocalSignInTx(context.Context, *db.Queries, string, string) error
 }
 type RegisterInput struct {
-	Email    string
-	Password string
+	Email                    string
+	Password                 string
+	RequireEmailVerification bool
 }
 
 type ProfileUpdate struct {
@@ -81,6 +82,27 @@ type AuthResult struct {
 
 const DefaultSpaceID = "spc_01h00000000000000000000000"
 
+func (s *Service) VerifiedRegistrationAvailable(ctx context.Context) bool {
+	if s == nil || s.Settings == nil || s.Mailer == nil {
+		return false
+	}
+	settings, err := s.Settings.Get(ctx)
+	return err == nil && settings.RegistrationMode == "open" && settings.RequireEmailVerification
+}
+
+func (s *Service) checkRegistrationPolicy(settings space.InstanceSettings, requireEmailVerification bool) error {
+	if settings.RegistrationMode != "open" {
+		return apierr.New("forbidden", "registration is not open")
+	}
+	if requireEmailVerification && !settings.RequireEmailVerification {
+		return apierr.New("forbidden", "registration with email verification is not available")
+	}
+	if settings.RequireEmailVerification && s.Mailer == nil {
+		return apierr.New("UNAVAILABLE", "email verification delivery is unavailable")
+	}
+	return nil
+}
+
 func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua string) (AuthResult, error) {
 	email := strings.TrimSpace(strings.ToLower(in.Email))
 	if !validEmail(email) {
@@ -99,11 +121,8 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 	if e != nil {
 		return AuthResult{}, e
 	}
-	if settings.RegistrationMode != "open" {
-		return AuthResult{}, apierr.New("forbidden", "registration is not open")
-	}
-	if settings.RequireEmailVerification && s.Mailer == nil {
-		return AuthResult{}, apierr.New("UNAVAILABLE", "email verification delivery is unavailable")
+	if err := s.checkRegistrationPolicy(settings, in.RequireEmailVerification); err != nil {
+		return AuthResult{}, err
 	}
 	if len(in.Password) < settings.PasswordMinLength {
 		return AuthResult{}, apierr.New("invalid_request", "password does not meet the configured minimum length")
@@ -123,8 +142,8 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 		if err != nil {
 			return err
 		}
-		if current.RegistrationMode != "open" {
-			return apierr.New("forbidden", "registration is not open")
+		if err := s.checkRegistrationPolicy(current, in.RequireEmailVerification); err != nil {
+			return err
 		}
 		if len(in.Password) < current.PasswordMinLength {
 			return apierr.New("invalid_request", "password does not meet the configured minimum length")
@@ -145,9 +164,6 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 			}
 		}
 		if requireEmailVerification {
-			if s.Mailer == nil {
-				return apierr.New("UNAVAILABLE", "email verification delivery is unavailable")
-			}
 			verification, verificationHash, err := opaqueToken("ev_")
 			if err != nil {
 				return err

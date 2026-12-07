@@ -19,6 +19,7 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   expect(headers?.["content-security-policy"]).not.toContain("unsafe-inline");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.getByText("Example Relying Party")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create an account" })).toHaveCount(0);
   const script = await page.locator("script[src]").getAttribute("src");
   expect(script).toMatch(/^\/oidc\/assets\//);
   for (const plane of ["SERVER_URL", "OPS_URL"]) {

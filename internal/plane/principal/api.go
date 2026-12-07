@@ -38,8 +38,9 @@ type API struct {
 	Enterprise    *enterprise.Service
 }
 type AuthBody struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email                    string        `json:"email"`
+	Password                 secret.String `json:"password"`
+	RequireEmailVerification bool          `json:"require_email_verification,omitempty" doc:"If true, reject registration unless the deployment requires and can deliver email verification."`
 }
 type AuthInput struct{ Body AuthBody }
 type AuthOutput struct {
@@ -265,7 +266,9 @@ func (a *API) Register(api huma.API) {
 }
 func (a *API) register(ctx context.Context, in *AuthInput) (*AuthOutput, error) {
 	r := in.Body
-	result, e := a.Accounts.Register(ctx, account.RegisterInput{Email: r.Email, Password: r.Password}, nil, "")
+	result, e := a.Accounts.Register(ctx, account.RegisterInput{
+		Email: r.Email, Password: r.Password.Value(), RequireEmailVerification: r.RequireEmailVerification,
+	}, nil, "")
 	if e != nil {
 		return nil, e
 	}

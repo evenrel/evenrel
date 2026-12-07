@@ -13,24 +13,26 @@ import (
 )
 
 type Config struct {
-	HTTPAddr                string        `env:"PLYSTRA_AUTH_HTTP_ADDR" envDefault:":8080"`
-	ServerAddr              string        `env:"PLYSTRA_AUTH_SERVER_ADDR" envDefault:":8081"`
-	OpsAddr                 string        `env:"PLYSTRA_AUTH_OPS_ADDR" envDefault:"127.0.0.1:8082"`
-	DatabaseURL             string        `env:"PLYSTRA_AUTH_DATABASE_URL,required"`
-	MigrationDatabaseURL    string        `env:"PLYSTRA_AUTH_MIGRATION_DATABASE_URL"`
-	Issuer                  string        `env:"PLYSTRA_AUTH_ISSUER,required"`
-	SessionHMACKeys         string        `env:"PLYSTRA_AUTH_SESSION_HMAC_KEYS,required"`
-	DataKey                 string        `env:"PLYSTRA_AUTH_DATA_KEY,required"`
-	SigningKeyFile          string        `env:"PLYSTRA_AUTH_SIGNING_KEY_FILE"`
-	SigningKeyEncryptionKey string        `env:"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY,required"`
-	SMTPHost                string        `env:"PLYSTRA_AUTH_SMTP_HOST"`
-	SMTPPort                int           `env:"PLYSTRA_AUTH_SMTP_PORT" envDefault:"587"`
-	SMTPFrom                string        `env:"PLYSTRA_AUTH_SMTP_FROM"`
-	SMTPUsername            string        `env:"PLYSTRA_AUTH_SMTP_USERNAME"`
-	SMTPPassword            string        `env:"PLYSTRA_AUTH_SMTP_PASSWORD"`
-	AgentDelegationMaxDepth int           `env:"PLYSTRA_AUTH_AGENT_DELEGATION_MAX_DEPTH" envDefault:"8"`
-	ShutdownTimeout         time.Duration `env:"PLYSTRA_AUTH_SHUTDOWN_TIMEOUT" envDefault:"10s"`
-	Environment             string        `env:"PLYSTRA_AUTH_ENVIRONMENT" envDefault:"development"`
+	HTTPAddr                 string        `env:"PLYSTRA_AUTH_HTTP_ADDR" envDefault:":8080"`
+	ServerAddr               string        `env:"PLYSTRA_AUTH_SERVER_ADDR" envDefault:":8081"`
+	OpsAddr                  string        `env:"PLYSTRA_AUTH_OPS_ADDR" envDefault:"127.0.0.1:8082"`
+	DatabaseURL              string        `env:"PLYSTRA_AUTH_DATABASE_URL,required"`
+	MigrationDatabaseURL     string        `env:"PLYSTRA_AUTH_MIGRATION_DATABASE_URL"`
+	Issuer                   string        `env:"PLYSTRA_AUTH_ISSUER,required"`
+	SessionHMACKeys          string        `env:"PLYSTRA_AUTH_SESSION_HMAC_KEYS,required"`
+	DataKey                  string        `env:"PLYSTRA_AUTH_DATA_KEY,required"`
+	SigningKeyFile           string        `env:"PLYSTRA_AUTH_SIGNING_KEY_FILE"`
+	SigningKeyEncryptionKey  string        `env:"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY,required"`
+	SMTPHost                 string        `env:"PLYSTRA_AUTH_SMTP_HOST"`
+	SMTPPort                 int           `env:"PLYSTRA_AUTH_SMTP_PORT" envDefault:"587"`
+	SMTPFrom                 string        `env:"PLYSTRA_AUTH_SMTP_FROM"`
+	SMTPUsername             string        `env:"PLYSTRA_AUTH_SMTP_USERNAME"`
+	SMTPPassword             string        `env:"PLYSTRA_AUTH_SMTP_PASSWORD"`
+	AgentDelegationMaxDepth  int           `env:"PLYSTRA_AUTH_AGENT_DELEGATION_MAX_DEPTH" envDefault:"8"`
+	WorkspaceBootstrapApp    string        `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_APPLICATION_ID"`
+	WorkspaceBootstrapGrants []string      `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS"`
+	ShutdownTimeout          time.Duration `env:"PLYSTRA_AUTH_SHUTDOWN_TIMEOUT" envDefault:"10s"`
+	Environment              string        `env:"PLYSTRA_AUTH_ENVIRONMENT" envDefault:"development"`
 }
 
 func Load() (Config, error) {
@@ -79,6 +81,22 @@ func (c Config) Validate() error {
 	}
 	if c.AgentDelegationMaxDepth < 1 || c.AgentDelegationMaxDepth > 64 {
 		return errors.New("agent delegation max depth must be between 1 and 64")
+	}
+	if (c.WorkspaceBootstrapApp == "") != (len(c.WorkspaceBootstrapGrants) == 0) {
+		return errors.New("workspace bootstrap application and owner permissions must be configured together")
+	}
+	if c.WorkspaceBootstrapApp != "" {
+		if !strings.HasPrefix(c.WorkspaceBootstrapApp, "app_") || len(c.WorkspaceBootstrapApp) != 30 || len(c.WorkspaceBootstrapGrants) > 16 {
+			return errors.New("workspace bootstrap requires an application ID and at most 16 owner permissions")
+		}
+		permissions := make(map[string]bool, len(c.WorkspaceBootstrapGrants))
+		for _, permission := range c.WorkspaceBootstrapGrants {
+			if permission == "" || strings.HasPrefix(permission, "auth.") || len(permission) > 128 ||
+				strings.Count(permission, ":") != 1 || strings.TrimSpace(permission) != permission || permissions[permission] {
+				return errors.New("workspace bootstrap owner permissions must be distinct business permissions")
+			}
+			permissions[permission] = true
+		}
 	}
 	if c.SMTPPort < 1 || c.SMTPPort > 65535 {
 		return errors.New("PLYSTRA_AUTH_SMTP_PORT must be between 1 and 65535")

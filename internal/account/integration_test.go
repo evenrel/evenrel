@@ -308,6 +308,40 @@ func TestRegistrationRejectsUndeliverableVerificationWithoutCreatingAccount(t *t
 	}
 }
 
+func TestRegistrationCanRequireEmailVerification(t *testing.T) {
+	ctx := t.Context()
+	st := newAccountStore(t)
+	accounts := &Service{Store: st, Passwords: security.DefaultPasswordHasher(), Settings: &space.Service{Store: st}, Mailer: newTestMailer(t, st)}
+	input := RegisterInput{Email: "require-verification@example.test", Password: "a sufficiently long password", RequireEmailVerification: true}
+
+	if accounts.VerifiedRegistrationAvailable(ctx) {
+		t.Fatal("closed registration was offered")
+	}
+	if _, err := st.Pool.Exec(ctx, `UPDATE instance_settings SET registration_mode = 'open', require_email_verification = false`); err != nil {
+		t.Fatal(err)
+	}
+	if accounts.VerifiedRegistrationAvailable(ctx) {
+		t.Fatal("registration was offered after email verification was disabled")
+	}
+	if _, err := accounts.Register(ctx, input, nil, ""); !hasAccountCode(err, "forbidden") {
+		t.Fatalf("registration requiring disabled verification = %v, want forbidden", err)
+	}
+
+	if _, err := st.Pool.Exec(ctx, `UPDATE instance_settings SET require_email_verification = true`); err != nil {
+		t.Fatal(err)
+	}
+	if !accounts.VerifiedRegistrationAvailable(ctx) {
+		t.Fatal("open registration with deliverable verification was not offered")
+	}
+	result, err := accounts.Register(ctx, input, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.User.Status != "pending" || result.Tokens != nil {
+		t.Fatal("registration requiring verification issued a session or skipped the pending state")
+	}
+}
+
 func TestPasswordResetQueuesEncryptedDeliveryForExistingAccountOnly(t *testing.T) {
 	ctx := context.Background()
 	st := newAccountStore(t)

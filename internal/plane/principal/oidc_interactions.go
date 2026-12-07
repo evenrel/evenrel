@@ -86,18 +86,19 @@ type oidcBrowserSSOInput struct {
 }
 
 type oidcBrowserState struct {
-	ID                  string                        `json:"id"`
-	ClientName          string                        `json:"client_name"`
-	Scopes              []string                      `json:"scopes"`
-	ExpiresAt           time.Time                     `json:"expires_at"`
-	NextStep            string                        `json:"next_step"`
-	SignedInEmail       string                        `json:"signed_in_email,omitempty"`
-	SSOConnectionID     string                        `json:"sso_connection_id,omitempty"`
-	AuthorizationURL    string                        `json:"authorization_url,omitempty"`
-	AuthorizationMethod string                        `json:"authorization_method,omitempty"`
-	SAMLRequest         string                        `json:"saml_request,omitempty"`
-	RelayState          string                        `json:"relay_state,omitempty"`
-	PasskeyOptions      *protocol.CredentialAssertion `json:"passkey_options,omitempty"`
+	ID                    string                        `json:"id"`
+	ClientName            string                        `json:"client_name"`
+	Scopes                []string                      `json:"scopes"`
+	ExpiresAt             time.Time                     `json:"expires_at"`
+	NextStep              string                        `json:"next_step"`
+	RegistrationAvailable bool                          `json:"registration_available,omitempty" doc:"Available during identification when open registration requires email verification and mail delivery is configured."`
+	SignedInEmail         string                        `json:"signed_in_email,omitempty"`
+	SSOConnectionID       string                        `json:"sso_connection_id,omitempty"`
+	AuthorizationURL      string                        `json:"authorization_url,omitempty"`
+	AuthorizationMethod   string                        `json:"authorization_method,omitempty"`
+	SAMLRequest           string                        `json:"saml_request,omitempty"`
+	RelayState            string                        `json:"relay_state,omitempty"`
+	PasskeyOptions        *protocol.CredentialAssertion `json:"passkey_options,omitempty"`
 }
 
 type oidcBrowserCookieOutput[T any] struct {
@@ -150,7 +151,7 @@ func (a *API) startOIDCBrowserInteraction(ctx context.Context, in *oidcBrowserSt
 	if err != nil {
 		return nil, err
 	}
-	return oidcBrowserStartOutput(interaction), nil
+	return a.oidcBrowserStartOutput(ctx, interaction), nil
 }
 
 func (a *API) exchangeOIDCBrowserAuthorization(ctx context.Context, in *oidcBrowserHandoffInput) (*oidcBrowserCookieOutput[oidcBrowserState], error) {
@@ -161,16 +162,17 @@ func (a *API) exchangeOIDCBrowserAuthorization(ctx context.Context, in *oidcBrow
 	if err != nil {
 		return nil, err
 	}
-	return oidcBrowserStartOutput(interaction), nil
+	return a.oidcBrowserStartOutput(ctx, interaction), nil
 }
 
-func oidcBrowserStartOutput(interaction application.OIDCLoginRequest) *oidcBrowserCookieOutput[oidcBrowserState] {
+func (a *API) oidcBrowserStartOutput(ctx context.Context, interaction application.OIDCLoginRequest) *oidcBrowserCookieOutput[oidcBrowserState] {
 	out := &oidcBrowserCookieOutput[oidcBrowserState]{
 		Cookie: oidcCookie(interaction.RequestID.Value(), interaction.ExpiresAt, 0),
 	}
 	out.Body.Data = oidcBrowserState{
 		ID: interaction.ID, ClientName: interaction.ClientName, Scopes: interaction.Scopes,
 		ExpiresAt: interaction.ExpiresAt, NextStep: "identify",
+		RegistrationAvailable: a.Accounts.VerifiedRegistrationAvailable(ctx),
 	}
 	return out
 }
@@ -181,6 +183,9 @@ func (a *API) readOIDCBrowserInteraction(ctx context.Context, in *OIDCBrowserInp
 		return nil, err
 	}
 	state := oidcInteractionState(interaction)
+	if state.NextStep == "identify" {
+		state.RegistrationAvailable = a.Accounts.VerifiedRegistrationAvailable(ctx)
+	}
 	if interaction.BrowserSessionID.Valid {
 		claims, active, err := a.Sessions.CheckOIDCBrowserSessionTx(ctx, a.Applications.Store.Queries(), interaction.BrowserSessionID.String)
 		if err != nil {
