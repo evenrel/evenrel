@@ -97,6 +97,7 @@ type publicAuthProcess struct {
 	harness                       *testdb.Harness
 	database                      testdb.Database
 	primary                       testcontainers.Container
+	peer                          testcontainers.Container
 	binary                        string
 	startProcess                  func(string, testdb.Database) testcontainers.Container
 	startConfiguredProcess        func(string, testdb.Database, func(*testcontainers.ContainerRequest)) testcontainers.Container
@@ -368,7 +369,7 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 	return &publicAuthProcess{
 		principalURL: principalURL, peerURL: peerURL, serverURL: serverURL, peerServerURL: peerServerURL, opsURL: opsURL, peerOpsURL: peerOpsURL,
 		operatorToken: operatorToken, operatorSecret: operatorSecret, signInOperator: signInOperator, request: request, step: step, nextTOTP: nextTOTP, random: random,
-		client: client, harness: harness, database: database, primary: process, binary: binary,
+		client: client, harness: harness, database: database, primary: process, peer: peer, binary: binary,
 		startProcess: startProcess, startConfiguredProcess: startConfiguredProcess,
 	}
 }
