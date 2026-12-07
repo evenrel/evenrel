@@ -23,7 +23,7 @@ confirmed incident.
 
 ## Scope
 
-The service, its Go packages, SQL migrations, and the supported command-line
-interface are in scope. Third-party dependencies, customer deployments,
+The Auth service, bundled authentication pages, Go packages, SQL migrations, and
+the supported command-line interface are in scope. Third-party dependencies, customer deployments,
 business applications, and infrastructure outside this repository are out of
 scope; reports about them should be sent to their respective maintainers.

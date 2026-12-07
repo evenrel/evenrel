@@ -1,9 +1,22 @@
 # Plystra Auth
 
-Plystra Auth is an identity and authorization backend for applications that serve people
+Plystra Auth is a self-hostable identity and authorization service for applications that serve people
 and AI agents. It handles sign-in, membership in Spaces, resource-scoped grants, delegation,
 approval and audit. Applications use the server API to check authority before acting on
 their own resources. Enterprise connections support workforce sign-in and directory provisioning.
+
+## Integrate an app or build a management console
+
+| Task | Entry point |
+| --- | --- |
+| Integrate a business application | Use the application integration Skill for sign-in, session handling and online authorization from the application backend. [Application integration Skill](skills/plystra-auth-app/SKILL.md) |
+| Build a self-hosted Auth management console | Use the management console Skill to connect deployment operations and Space governance to their respective APIs. [Management console Skill](skills/plystra-auth-admin/SKILL.md) |
+
+The Auth runtime provides public HTTP APIs, the CLI, and the hosted sign-in and consent
+interaction on the principal listener. Self-hosted teams can build their management UI
+with the Skill. The official managed Auth administration UI is delivered by Plystra Cloud
+through `plystra/cloud-web`. Deployment operations use the target Auth instance's Operator
+session, while Space governance uses its current Member session.
 
 ## Run locally
 

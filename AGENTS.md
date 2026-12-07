@@ -1,6 +1,6 @@
 # Plystra Auth implementation rules
 
-This repository is the Go backend for Plystra Auth. Read `../auth-docs/tech-stack.md` before changing architecture.
+This repository implements Plystra Auth, including the Go service, CLI, and same-origin hosted authentication in `web/hosted/`. Read `../auth-docs/tech-stack.md` before changing architecture. The public management contracts are the principal and operations APIs. The source for self-hosted console guidance is `skills/plystra-auth-admin/`. The managed Auth administration frontend belongs to `plystra/cloud-web`. See the delivery decision in `../auth-docs/decisions.md`.
 
 - Go 1.26+, PostgreSQL 17+, pgx v5, Huma v2, sqlc, goose v3, River, jwx v3, and `caarlos0/env/v11` are the fixed stack.
 - SQL migrations are the schema source of truth. Queries live in `internal/<domain>/queries/*.sql` and generated sqlc output is never edited.
@@ -21,7 +21,7 @@ The fixed architecture and its rationale are defined in [`../auth-docs/tech-stac
 | SQL query | `internal/<domain>/queries/` | `make gen` |
 | JSON route or API type | Go input/output types and `route.Register` | `make gen` |
 | Authorization policy | `internal/authz/engine` and `internal/authorization` | focused tests, then `make check` |
-| Frontend | `web/` | `make web-check` |
+| Hosted authentication frontend | `web/hosted/` and the generated principal contract | `make web-check` |
 | Any backend change | the owning package and its tests | `make check` |
 
 Do not edit generated sqlc, schema, or OpenAPI files by hand. A completed change must leave generated output clean and must include an automated test for changed behavior.

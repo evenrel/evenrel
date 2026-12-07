@@ -1,2 +1,3 @@
-The hosted bundle is generated into the hosted subdirectory by `make web-build`.
-The Go API can also be built without hosted assets.
+The hosted authentication bundle is generated into `hosted/` by `make web-build`.
+The standard binary and image embed these assets for the HTTPS principal listener.
+A Go-only build can serve the API without the hosted interaction.

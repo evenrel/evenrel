@@ -1,0 +1,41 @@
+---
+name: plystra-auth-app
+description: Integrate a business application with Plystra Auth sign-in, session handling, and online authorization in its backend. Use for app integrations, including SaaS and MCP tools.
+---
+
+# Integrate a business application with Plystra Auth
+
+Use the README and the generated principal and server OpenAPI files from the deployed
+Auth revision. If the Skill was installed separately, open these paths in the matching
+tag or commit of the [public Auth repository](https://github.com/plystra/auth).
+The sample Invoice SaaS uses a
+separate database and calls Auth through its public APIs.
+[Checkout and setup](../../README.md) · [Principal](../../openapi/principal.json) ·
+[Server](../../openapi/server.json) · [Invoice SaaS](../../examples/invoice-saas/README.md)
+
+Choose the protocol for the requested task. For human sign-in, use discovery and the
+registered application callback, validate state, exchange the authorization code with
+PKCE, and validate the ID Token's issuer, audience, nonce, and lifetime against the
+expected signing keys. Pin the allowed signature algorithm, token type and application
+audience during access-token verification.
+An Agent token or a human login result has the context defined by its own protocol.
+Use the principal self and member endpoints only where that protocol provides an
+Auth principal session.
+
+Keep application API keys and OAuth client secrets in the server environment. Before a
+protected operation, load authoritative resource facts from the application database
+and call `POST /server/v1/authz/check` with the current subject and action. Apply an
+explicit allow to that operation only. On a denial, timeout, malformed response, or
+unavailable Auth, leave the protected action unexecuted. UI visibility and token
+validation are additional checks. Recheck authority online when executing the operation.
+
+Use a disposable development instance for checks. Verify a complete sign-in and a
+protected operation, including denied requests, revoked authority, unavailable Auth,
+and absent or invalid tokens. Check that application credentials stay out of browser
+assets, logs, and source control. If the integration uses MCP, check before dispatching
+tools. For approval flows, verify that the approved request is the request executed.
+Collect the request and decision identifiers and relevant audit evidence.
+
+For a production change, prepare a reviewable proposal and use the deployment's
+authorized change process. Auth CLI commands and supported options come from the
+matching runtime. Integration-wide verification tooling has its own acceptance.
