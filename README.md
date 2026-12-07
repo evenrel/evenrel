@@ -45,10 +45,21 @@ curl --fail http://127.0.0.1:8080/.well-known/jwks.json
 ### Separate production database credentials
 
 Run `plystra-auth migrate` in a migration job with the owner-role connection in
-`PLYSTRA_AUTH_MIGRATION_DATABASE_URL`. Start `plystra-auth serve` with only the
-`plystra_auth_app` connection in `PLYSTRA_AUTH_DATABASE_URL`. Keep the owner URL
-in the migration job's secrets. Auth continues to validate distinct roles when both
-URLs are configured, as in the local Compose workflow.
+`PLYSTRA_AUTH_MIGRATION_DATABASE_URL`. Keep the owner URL in the migration job's
+secrets. Start `plystra-auth serve` with the runtime URL in `PLYSTRA_AUTH_DATABASE_URL`.
+Auth supports both a direct `plystra_auth_app` login and a dedicated login with
+`role=plystra_auth_app` in that URL.
+
+On a shared cluster, provision a separate database and login per instance. Revoke
+`PUBLIC` access to each database, give its dedicated login `CONNECT`, and leave
+the shared application role without `CONNECT`. Grant the dedicated login
+membership in `plystra_auth_app` with `SET TRUE`, `INHERIT FALSE` and `ADMIN FALSE`.
+The dedicated login and shared application role must hold no other role
+memberships and cannot own a database.
+Auth verifies the actual login, effective role and role privileges on every
+new runtime pool connection when only the runtime URL is configured. Auth
+continues to validate distinct roles when both URLs are configured, as in the
+local Compose workflow.
 
 ### Create the first operator
 

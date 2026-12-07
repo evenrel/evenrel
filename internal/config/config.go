@@ -12,6 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const (
+	ApplicationDatabaseRole = "plystra_auth_app"
+	MigrationDatabaseRole   = "plystra_auth_owner"
+)
+
 type Config struct {
 	HTTPAddr                 string        `env:"PLYSTRA_AUTH_HTTP_ADDR" envDefault:":8080"`
 	ServerAddr               string        `env:"PLYSTRA_AUTH_SERVER_ADDR" envDefault:":8081"`
@@ -118,22 +123,28 @@ func (c Config) Validate() error {
 	return nil
 }
 
+func (c Config) RequiresApplicationDatabaseRole() bool {
+	return strings.EqualFold(c.Environment, "production") && strings.TrimSpace(c.MigrationDatabaseURL) == ""
+}
+
 func (c Config) validateProductionDatabaseRoles() error {
 	applicationURL, err := url.Parse(c.DatabaseURL)
 	if err != nil || applicationURL.User == nil || applicationURL.User.Username() == "" {
 		return errors.New("PLYSTRA_AUTH_DATABASE_URL must identify the application role in production")
 	}
 	applicationRole := applicationURL.User.Username()
-	if strings.TrimSpace(c.MigrationDatabaseURL) == "" {
-		// Without the owner URL to compare, use the role granted runtime
-		// privileges by the database migrations. Check pgx's effective user
-		// as connection options can override the user in the URL.
-		const runtimeRole = "plystra_auth_app"
+	if c.RequiresApplicationDatabaseRole() {
 		connection, err := pgx.ParseConfig(c.DatabaseURL)
-		if err != nil || applicationRole != runtimeRole || connection.User != runtimeRole {
-			return fmt.Errorf("PLYSTRA_AUTH_DATABASE_URL must use %s in production when the migration URL is omitted", runtimeRole)
+		if err == nil && connection.User == applicationRole {
+			if applicationRole == ApplicationDatabaseRole ||
+				(applicationRole != MigrationDatabaseRole &&
+					applicationURL.Query().Get("role") == ApplicationDatabaseRole &&
+					connection.RuntimeParams["role"] == ApplicationDatabaseRole) {
+				return nil
+			}
 		}
-		return nil
+		return fmt.Errorf("PLYSTRA_AUTH_DATABASE_URL must log in as %s or request role=%s from a dedicated login in production when the migration URL is omitted",
+			ApplicationDatabaseRole, ApplicationDatabaseRole)
 	}
 	migrationURL, err := url.Parse(c.MigrationDatabaseURL)
 	if err != nil || migrationURL.User == nil || migrationURL.User.Username() == "" {

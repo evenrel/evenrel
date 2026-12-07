@@ -84,7 +84,7 @@ func initCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		st, e := store.Open(cmd.Context(), c.DatabaseURL)
+		st, e := store.OpenApplication(cmd.Context(), c)
 		if e != nil {
 			return e
 		}
@@ -103,7 +103,7 @@ func doctorCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		s, e := store.Open(cmd.Context(), c.DatabaseURL)
+		s, e := store.OpenApplication(cmd.Context(), c)
 		if e != nil {
 			return e
 		}
@@ -145,7 +145,7 @@ func operatorCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		st, e := store.Open(cmd.Context(), c.DatabaseURL)
+		st, e := store.OpenApplication(cmd.Context(), c)
 		if e != nil {
 			return e
 		}
@@ -209,7 +209,7 @@ func serve(ctx context.Context) error {
 		return fmt.Errorf("initialize observability: %w", e)
 	}
 	defer func() { _ = telemetry.Shutdown(context.Background()) }()
-	st, e := store.Open(ctx, c.DatabaseURL)
+	st, e := store.OpenApplication(ctx, c)
 	if e != nil {
 		return e
 	}

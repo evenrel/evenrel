@@ -52,8 +52,13 @@ func TestLoadProductionWithoutMigrationDatabaseURL(t *testing.T) {
 		want string
 	}{
 		{name: "application role", dsn: "postgres://plystra_auth_app@localhost/auth?sslmode=disable"},
+		{name: "dedicated login", dsn: "postgres://instance_login@localhost/auth?role=plystra_auth_app"},
+		{name: "dedicated login without role", dsn: "postgres://instance_login@localhost/auth", want: "role=plystra_auth_app"},
+		{name: "dedicated login with another role", dsn: "postgres://instance_login@localhost/auth?role=unrelated", want: "role=plystra_auth_app"},
 		{name: "migration role", dsn: "postgres://plystra_auth_owner@localhost/auth?sslmode=disable", want: "plystra_auth_app"},
+		{name: "migration login with application role", dsn: "postgres://plystra_auth_owner@localhost/auth?role=plystra_auth_app", want: "dedicated login"},
 		{name: "connection role override", dsn: "postgres://plystra_auth_app@localhost/auth?sslmode=disable&user=plystra_auth_owner", want: "plystra_auth_app"},
+		{name: "dedicated connection login override", dsn: "postgres://instance_login@localhost/auth?role=plystra_auth_app&user=another_login", want: "dedicated login"},
 		{name: "unspecified role", dsn: "postgres://localhost/auth?sslmode=disable", want: "application role"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/plystra/auth/internal/config"
 	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/jobs"
 	"github.com/plystra/auth/internal/observability"
@@ -32,6 +33,14 @@ type Store struct {
 }
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
+	return open(ctx, databaseURL, false)
+}
+
+func OpenApplication(ctx context.Context, deployment config.Config) (*Store, error) {
+	return open(ctx, deployment.DatabaseURL, deployment.RequiresApplicationDatabaseRole())
+}
+
+func open(ctx context.Context, databaseURL string, verifyApplicationRole bool) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("database config: %w", err)
@@ -41,6 +50,9 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		otelpgx.WithTracerProvider(otel.GetTracerProvider()),
 		otelpgx.WithMeterProvider(observability.PlaneMeterProvider(otel.GetMeterProvider())),
 	)
+	if verifyApplicationRole {
+		cfg.AfterConnect = checkApplicationDatabaseRole
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
