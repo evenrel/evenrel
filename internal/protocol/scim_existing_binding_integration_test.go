@@ -13,6 +13,7 @@ import (
 
 	"github.com/plystra/auth/internal/account"
 	"github.com/plystra/auth/internal/agent"
+	"github.com/plystra/auth/internal/audit"
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/mail"
 	"github.com/plystra/auth/internal/secret"
@@ -134,6 +135,15 @@ func (m scimTestMailbox) Send(ctx context.Context, _, _, body string) error {
 }
 
 func TestSCIMRepeatedDeactivationRevokesNewSessionAndAgents(t *testing.T) {
+	testSCIMRestoredBindingRevocation(t, http.MethodPatch)
+}
+
+func TestSCIMDeleteRevokesRestoredBinding(t *testing.T) {
+	testSCIMRestoredBindingRevocation(t, http.MethodDelete)
+}
+
+func testSCIMRestoredBindingRevocation(t *testing.T, method string) {
+	t.Helper()
 	f := newSCIMRightsFixture(t)
 	ctx := t.Context()
 	st := f.sessions.Store
@@ -187,9 +197,10 @@ func TestSCIMRepeatedDeactivationRevokesNewSessionAndAgents(t *testing.T) {
 	}
 	password := base64.RawURLEncoding.EncodeToString(passwordBytes)
 	client.send(t, http.MethodPost, "/v1/auth/password/reset", "", "application/json", "", map[string]string{"token": reset, "password": password}).requireStatus(t, http.StatusOK)
+	userPath := f.scimPath() + "/Users/" + user.ID
 	patch := func(version string) employeeLifecycleResponse {
 		t.Helper()
-		return f.client.send(t, http.MethodPatch, f.scimPath()+"/Users/"+user.ID, f.directory.Token.Value(), "application/scim+json", version, map[string]any{
+		return f.client.send(t, http.MethodPatch, userPath, f.directory.Token.Value(), "application/scim+json", version, map[string]any{
 			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
 			"Operations": []map[string]any{{"op": "replace", "path": "active", "value": false}},
 		})
@@ -236,28 +247,63 @@ func TestSCIMRepeatedDeactivationRevokesNewSessionAndAgents(t *testing.T) {
 		"actor_token": {child.Key}, "scope": {"auth.members:read"}, "resource": {security.DefaultApplicationAudience}}
 	exchangeEmployeeAgent(t, client, childGrant)
 	employeeLifecycleData[authorization.Grant](t, f.client.send(t, http.MethodPost, f.spacePath()+"/grants", f.admin.AccessToken, "application/json", "", map[string]any{
-		"grantee": map[string]string{"member_id": f.ownerID}, "permissions": []string{"auth.agents:create"}, "scope": "space",
+		"grantee": map[string]string{"member_id": f.ownerID}, "permissions": []string{"auth.agents:create", "auth.audit:read"}, "scope": "space",
 	}))
 	siblingRequest := map[string]any{"name": "Independent admin agent", "expires_at": expires, "source": "manual"}
 	f.stepUp(t, "me.agents.create", siblingRequest)
 	sibling := employeeLifecycleData[createdAgent](t, client.send(t, http.MethodPost, "/v1/me/agents", f.admin.AccessToken, "application/json", "", siblingRequest))
 	exchangeEmployeeAgent(t, client, employeeAgentKeyGrant(sibling.Key, security.DefaultApplicationAudience))
+	mutate := func() employeeLifecycleResponse {
+		t.Helper()
+		if method == http.MethodDelete {
+			return f.client.send(t, http.MethodDelete, userPath, f.directory.Token.Value(), "", user.Meta.Version, nil)
+		}
+		return patch(user.Meta.Version)
+	}
+	events := func(action string) []audit.Event {
+		t.Helper()
+		return employeeLifecycleData[[]audit.Event](t, f.client.send(t, http.MethodGet, f.spacePath()+"/audit-logs?action="+action,
+			f.admin.AccessToken, "", "", nil))
+	}
 	if _, err := st.Pool.Exec(ctx, `CREATE FUNCTION reject_repeat_agent_audit() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN IF NEW.action='scim.user.update' THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $$;
+		BEGIN IF NEW.action IN ('scim.user.update', 'scim.user.delete') THEN RAISE EXCEPTION 'injected audit failure'; END IF; RETURN NEW; END $$;
 		CREATE TRIGGER reject_repeat_agent_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_repeat_agent_audit()`); err != nil {
 		t.Fatal(err)
 	}
-	patch(user.Meta.Version).requireStatus(t, http.StatusServiceUnavailable)
+	mutate().requireStatus(t, http.StatusServiceUnavailable)
 	client.send(t, http.MethodGet, "/v1/me/members", tokens.AccessToken, "", "", nil).requireStatus(t, http.StatusOK)
 	exchangeEmployeeAgent(t, client, employeeAgentKeyGrant(parent.Key, security.DefaultApplicationAudience))
 	exchangeEmployeeAgent(t, client, childGrant)
+	if method == http.MethodDelete {
+		current := f.client.send(t, http.MethodGet, userPath, f.directory.Token.Value(), "", "", nil)
+		current.requireStatus(t, http.StatusOK)
+		if current.etag != user.Meta.Version || len(events("scim.user.delete")) != 0 || len(events("agent.binding.suspend")) != 0 {
+			t.Fatal("a failed delete changed the directory resource or left successful revocation audit")
+		}
+	}
 	if _, err := st.Pool.Exec(ctx, `ALTER TABLE audit_logs DISABLE TRIGGER reject_repeat_agent_audit`); err != nil {
 		t.Fatal(err)
 	}
-	response := patch(user.Meta.Version)
-	response.requireStatus(t, http.StatusOK)
-	if response.etag != user.Meta.Version {
-		t.Fatal("repeated deactivation changed the unchanged directory resource")
+	response := mutate()
+	if method == http.MethodDelete {
+		response.requireStatus(t, http.StatusNoContent)
+		f.client.send(t, http.MethodGet, userPath, f.directory.Token.Value(), "", "", nil).requireStatus(t, http.StatusNotFound)
+		mutate().requireStatus(t, http.StatusNotFound)
+		deleted, suspended := events("scim.user.delete"), events("agent.binding.suspend")
+		if len(deleted) != 1 || len(suspended) != 1 {
+			t.Fatal("SCIM deletion did not record exactly one deletion and one subtree suspension")
+		}
+		if deleted[0].ActorType != "directory" || deleted[0].ActorID != f.directory.ID || deleted[0].MemberID != memberID ||
+			deleted[0].ResourceType != "directory_user" || deleted[0].ResourceID != user.ID || deleted[0].Outcome != "success" ||
+			suspended[0].ActorID != f.directory.ID || suspended[0].MemberID != parent.Agent.ID ||
+			suspended[0].PolicyVersion != deleted[0].PolicyVersion {
+			t.Fatal("SCIM deletion and subtree suspension did not preserve their authority and policy version")
+		}
+	} else {
+		response.requireStatus(t, http.StatusOK)
+		if response.etag != user.Meta.Version {
+			t.Fatal("repeated deactivation changed the unchanged directory resource")
+		}
 	}
 	client.send(t, http.MethodGet, "/v1/me/members", tokens.AccessToken, "", "", nil).requireStatus(t, http.StatusUnauthorized)
 	client.send(t, http.MethodPost, "/v1/auth/refresh", "", "application/json", "", map[string]string{"refresh_token": tokens.RefreshToken}).requireStatus(t, http.StatusBadRequest)

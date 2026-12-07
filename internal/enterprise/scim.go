@@ -325,7 +325,14 @@ func (s *Service) DeleteSCIMUser(ctx context.Context, directoryID string, token 
 		if row.Version != version {
 			return apierr.New("precondition_failed", "SCIM resource version does not match")
 		}
-		if row.Active {
+		revokeBinding := row.Active
+		if !revokeBinding {
+			revokeBinding, err = hasRestoredDirectoryBindingTx(ctx, q, row)
+			if err != nil {
+				return err
+			}
+		}
+		if revokeBinding {
 			if err := revokeDirectoryBindingTx(ctx, q, directory, row); err != nil {
 				return err
 			}
@@ -432,11 +439,10 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		}
 		revokeRestoredBinding := false
 		if !row.Active && in.ActiveSet && !in.Active {
-			binding, err := q.GetUserMemberBinding(ctx, db.GetUserMemberBindingParams{UserID: row.UserID, MemberID: row.MemberID})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			revokeRestoredBinding, err = hasRestoredDirectoryBindingTx(ctx, q, row)
+			if err != nil {
 				return err
 			}
-			revokeRestoredBinding = err == nil && binding.Status == "active" && !binding.RevokedAt.Valid
 		}
 		if patch && in.UserName == row.UserName && in.DisplayName == row.DisplayName && in.Title == row.ScimTitle && in.Active == row.Active {
 			var updatedName SCIMName
@@ -511,6 +517,14 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		return SCIMUser{}, normalizeSCIMError(err)
 	}
 	return out, nil
+}
+
+func hasRestoredDirectoryBindingTx(ctx context.Context, q *db.Queries, row db.DirectoryUser) (bool, error) {
+	binding, err := q.GetUserMemberBinding(ctx, db.GetUserMemberBindingParams{UserID: row.UserID, MemberID: row.MemberID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	return err == nil && binding.Status == "active" && !binding.RevokedAt.Valid, nil
 }
 
 func revokeDirectoryBindingTx(ctx context.Context, q *db.Queries, directory db.Directory, row db.DirectoryUser) error {
