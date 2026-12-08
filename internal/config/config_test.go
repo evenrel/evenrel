@@ -188,3 +188,55 @@ func TestSMTPConfigurationRequiresCompleteCredentialsAndProductionDelivery(t *te
 		t.Fatalf("invalid SMTP port = %v", err)
 	}
 }
+
+func TestLoadAccountPresentation(t *testing.T) {
+	t.Setenv("PLYSTRA_AUTH_DATABASE_URL", "postgres://localhost/auth")
+	t.Setenv("PLYSTRA_AUTH_ISSUER", "https://identity.example.test")
+	t.Setenv("PLYSTRA_AUTH_SESSION_HMAC_KEYS", strings.Repeat("k", 32))
+	t.Setenv("PLYSTRA_AUTH_DATA_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("d", 32))))
+	t.Setenv("PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("e", 32))))
+	t.Setenv("PLYSTRA_AUTH_ENVIRONMENT", "development")
+	t.Setenv("PLYSTRA_AUTH_ACCOUNT_NAME", "")
+	t.Setenv("PLYSTRA_AUTH_EMAIL_VERIFY_URL", "")
+	t.Setenv("PLYSTRA_AUTH_PASSWORD_RESET_URL", "")
+
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AccountName != "EvenRel" || c.EmailVerifyURL != "" || c.PasswordResetURL != "" {
+		t.Fatal("unexpected account presentation defaults")
+	}
+
+	const verifyURL = "https://accounts.example.test/verify-email"
+	const resetURL = "https://accounts.example.test/reset-password"
+	t.Setenv("PLYSTRA_AUTH_ACCOUNT_NAME", "Example Workspace")
+	t.Setenv("PLYSTRA_AUTH_EMAIL_VERIFY_URL", verifyURL)
+	t.Setenv("PLYSTRA_AUTH_PASSWORD_RESET_URL", resetURL)
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AccountName != "Example Workspace" || c.EmailVerifyURL != verifyURL || c.PasswordResetURL != resetURL {
+		t.Fatal("account presentation did not preserve the configured name and URLs")
+	}
+
+	for _, name := range []string{"leading and trailing ", "line\nbreak", "issuer:account"} {
+		t.Run("invalid name", func(t *testing.T) {
+			t.Setenv("PLYSTRA_AUTH_ACCOUNT_NAME", name)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PLYSTRA_AUTH_ACCOUNT_NAME") {
+				t.Fatal("invalid account name was not rejected")
+			}
+		})
+	}
+	for _, envName := range []string{"PLYSTRA_AUTH_EMAIL_VERIFY_URL", "PLYSTRA_AUTH_PASSWORD_RESET_URL"} {
+		t.Run(envName, func(t *testing.T) {
+			for _, link := range []string{"/reset", "https:reset", "http://accounts.example.test/reset", "https://user@accounts.example.test/reset", verifyURL + "?next=other", verifyURL + "?", verifyURL + "#old", verifyURL + "#", verifyURL + "\\other"} {
+				t.Setenv(envName, link)
+				if _, err := Load(); err == nil || !strings.Contains(err.Error(), envName) {
+					t.Fatal("invalid account page URL was not rejected")
+				}
+			}
+		})
+	}
+}

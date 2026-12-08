@@ -59,7 +59,7 @@ func TestVerificationMailIsEncryptedInRiverAndDelivered(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	sender := &captureSender{sent: make(chan sentMessage, 1)}
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender)
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestVerificationMailIsEncryptedInRiverAndDelivered(t *testing.T) {
 	t.Cleanup(func() { _ = st.Jobs.Stop(context.Background()) })
 	select {
 	case got := <-sender.sent:
-		if got.to != "recipient@example.test" || got.subject != "Verify your EvenRel email" || !strings.Contains(got.body, token) {
+		if got.to != "recipient@example.test" || got.subject != "Verify your EvenRel email" || got.body != "Enter this verification token in EvenRel: "+token+"\n" {
 			t.Fatal("email delivery did not send the intended verification token")
 		}
 	case <-ctx.Done():
@@ -119,7 +119,7 @@ func TestVerificationMailJobRollsBackWithBusinessTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, &captureSender{sent: make(chan sentMessage, 1)})
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, &captureSender{sent: make(chan sentMessage, 1)}, AccountPresentation{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestPasswordResetMailIsEncryptedAndDelivered(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	sender := &captureSender{sent: make(chan sentMessage, 1)}
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender)
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,10 +181,65 @@ func TestPasswordResetMailIsEncryptedAndDelivered(t *testing.T) {
 	t.Cleanup(func() { _ = st.Jobs.Stop(context.Background()) })
 	select {
 	case got := <-sender.sent:
-		if got.to != "recipient@example.test" || got.subject != "Reset your EvenRel password" || !strings.Contains(got.body, token) {
+		if got.to != "recipient@example.test" || got.subject != "Reset your EvenRel password" || got.body != "Enter this password reset token in EvenRel: "+token+"\n" {
 			t.Fatal("password reset delivery did not send the intended token")
 		}
 	case <-ctx.Done():
 		t.Fatal("River did not deliver the password reset email")
+	}
+}
+
+func TestAccountMailUsesConfiguredLinksAndName(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	database, err := mailDB.Clone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close(context.Background()) })
+	st, err := store.Open(ctx, database.AppURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	sender := &captureSender{sent: make(chan sentMessage, 1)}
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{
+		Name:             "Example Workspace",
+		VerifyEmailURL:   "https://accounts.example.test/verify-email",
+		ResetPasswordURL: "https://accounts.example.test/reset-password",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Jobs.RegisterEmailDelivery(svc); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Jobs.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Jobs.Stop(context.Background()) })
+
+	const recipient = "recipient@example.test"
+	for _, tc := range []struct {
+		enqueue func(context.Context, *db.Queries, string, secret.String, time.Time) error
+		subject string
+		link    string
+	}{
+		{svc.EnqueueVerificationTx, "Verify your Example Workspace email", "https://accounts.example.test/verify-email#token=token%2B%26%23%3D"},
+		{svc.EnqueuePasswordResetTx, "Reset your Example Workspace password", "https://accounts.example.test/reset-password#token=token%2B%26%23%3D"},
+	} {
+		if err := st.InTx(ctx, func(q *db.Queries) error {
+			return tc.enqueue(ctx, q, recipient, secret.New("token+&#="), time.Now().Add(time.Hour))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-sender.sent:
+			if got.to != recipient || got.subject != tc.subject || got.body != tc.subject+" using this link.\n\n"+tc.link+"\n" {
+				t.Fatal("email delivery did not use the configured name and fragment link")
+			}
+		case <-ctx.Done():
+			t.Fatal("River did not deliver the account email")
+		}
 	}
 }

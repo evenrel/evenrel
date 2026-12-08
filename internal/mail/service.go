@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"time"
 
 	"github.com/plystra/auth/internal/db"
@@ -20,10 +21,17 @@ type Sender interface {
 	Send(context.Context, string, string, string) error
 }
 
+type AccountPresentation struct {
+	Name             string
+	VerifyEmailURL   string
+	ResetPasswordURL string
+}
+
 type Service struct {
-	jobs   *jobs.Client
-	sender Sender
-	aead   cipher.AEAD
+	jobs         *jobs.Client
+	sender       Sender
+	aead         cipher.AEAD
+	presentation AccountPresentation
 }
 
 type delivery struct {
@@ -33,7 +41,7 @@ type delivery struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func New(dataKey secret.String, jobClient *jobs.Client, sender Sender) (*Service, error) {
+func New(dataKey secret.String, jobClient *jobs.Client, sender Sender, presentation AccountPresentation) (*Service, error) {
 	if len(dataKey.Value()) != 32 || jobClient == nil || sender == nil {
 		return nil, errors.New("mail delivery requires a 32-byte data key, jobs, and SMTP sender")
 	}
@@ -49,7 +57,10 @@ func New(dataKey secret.String, jobClient *jobs.Client, sender Sender) (*Service
 	if err != nil {
 		return nil, err
 	}
-	return &Service{jobs: jobClient, sender: sender, aead: aead}, nil
+	if presentation.Name == "" {
+		presentation.Name = "EvenRel"
+	}
+	return &Service{jobs: jobClient, sender: sender, aead: aead, presentation: presentation}, nil
 }
 
 func (s *Service) EnqueueVerificationTx(ctx context.Context, q *db.Queries, to string, token secret.String, expiresAt time.Time) error {
@@ -98,12 +109,22 @@ func (s *Service) DeliverEmail(ctx context.Context, ciphertext []byte) error {
 	if !payload.ExpiresAt.After(time.Now().UTC()) {
 		return nil
 	}
+	var subject, prompt, link string
 	switch payload.Kind {
 	case "email_verification":
-		return s.sender.Send(ctx, payload.To, "Verify your EvenRel email", "Enter this verification token in EvenRel: "+payload.Token+"\n")
+		subject = "Verify your " + s.presentation.Name + " email"
+		prompt = "Enter this verification token in " + s.presentation.Name
+		link = s.presentation.VerifyEmailURL
 	case "password_reset":
-		return s.sender.Send(ctx, payload.To, "Reset your EvenRel password", "Enter this password reset token in EvenRel: "+payload.Token+"\n")
+		subject = "Reset your " + s.presentation.Name + " password"
+		prompt = "Enter this password reset token in " + s.presentation.Name
+		link = s.presentation.ResetPasswordURL
 	default:
 		return errors.New("email delivery payload is invalid")
 	}
+	body := prompt + ": " + payload.Token + "\n"
+	if link != "" {
+		body = subject + " using this link.\n\n" + link + "#token=" + url.QueryEscape(payload.Token) + "\n"
+	}
+	return s.sender.Send(ctx, payload.To, subject, body)
 }

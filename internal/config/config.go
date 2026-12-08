@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,9 @@ type Config struct {
 	SMTPFrom                 string        `env:"PLYSTRA_AUTH_SMTP_FROM"`
 	SMTPUsername             string        `env:"PLYSTRA_AUTH_SMTP_USERNAME"`
 	SMTPPassword             string        `env:"PLYSTRA_AUTH_SMTP_PASSWORD"`
+	AccountName              string        `env:"PLYSTRA_AUTH_ACCOUNT_NAME" envDefault:"EvenRel"`
+	EmailVerifyURL           string        `env:"PLYSTRA_AUTH_EMAIL_VERIFY_URL"`
+	PasswordResetURL         string        `env:"PLYSTRA_AUTH_PASSWORD_RESET_URL"`
 	AgentDelegationMaxDepth  int           `env:"PLYSTRA_AUTH_AGENT_DELEGATION_MAX_DEPTH" envDefault:"8"`
 	WorkspaceBootstrapApp    string        `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_APPLICATION_ID"`
 	WorkspaceBootstrapGrants []string      `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS"`
@@ -108,6 +112,23 @@ func (c Config) Validate() error {
 	}
 	if (c.SMTPHost == "") != (c.SMTPFrom == "") || (c.SMTPUsername == "") != (c.SMTPPassword == "") {
 		return errors.New("SMTP host/from and username/password must be configured together")
+	}
+	if len(c.AccountName) > 100 || strings.TrimSpace(c.AccountName) != c.AccountName ||
+		strings.ContainsFunc(c.AccountName, func(r rune) bool { return r == ':' || !unicode.IsPrint(r) }) {
+		return errors.New("PLYSTRA_AUTH_ACCOUNT_NAME must be a display name of at most 100 bytes without colons, control characters, or surrounding whitespace")
+	}
+	for _, link := range []struct{ name, value string }{
+		{"PLYSTRA_AUTH_EMAIL_VERIFY_URL", c.EmailVerifyURL},
+		{"PLYSTRA_AUTH_PASSWORD_RESET_URL", c.PasswordResetURL},
+	} {
+		if link.value == "" {
+			continue
+		}
+		u, err := url.Parse(link.value)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" ||
+			strings.ContainsAny(link.value, "#\\") || strings.ContainsFunc(link.value, unicode.IsSpace) {
+			return fmt.Errorf("%s must be an absolute HTTPS URL without user info, query, or fragment", link.name)
+		}
 	}
 	if strings.EqualFold(c.Environment, "production") && strings.TrimSpace(c.SigningKeyFile) == "" {
 		return errors.New("signing key file is required in production")

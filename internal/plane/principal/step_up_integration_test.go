@@ -18,6 +18,7 @@ import (
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/secret"
 	"github.com/plystra/auth/internal/security"
+	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -275,7 +276,7 @@ func TestFirstTOTPEnrollmentPasswordStepUpHTTPFlow(t *testing.T) {
 	if _, err := st.Pool.Exec(ctx, `UPDATE users SET password_hash = $1 WHERE id = 'usr_principal_actor'`, hash); err != nil {
 		t.Fatal(err)
 	}
-	factors := &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32)), StepUp: sessions}
+	factors := &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32)), StepUp: sessions, AccountName: "Example Workspace"}
 	sessions.Factors = factors
 	tokens, err := sessions.CreateForMember(ctx, "usr_principal_actor", actor.ID, nil, "test", 1)
 	if err != nil {
@@ -325,6 +326,10 @@ func TestFirstTOTPEnrollmentPasswordStepUpHTTPFlow(t *testing.T) {
 	}
 	if enrollment.Data.ID == "" || enrollment.Data.Secret == "" || !strings.HasPrefix(enrollment.Data.URI, "otpauth://totp/") {
 		t.Fatal("first TOTP enrollment did not return the factor and one-time secret")
+	}
+	key, err := otp.NewKeyFromURL(enrollment.Data.URI)
+	if err != nil || key.Issuer() != "Example Workspace" {
+		t.Fatal("TOTP enrollment did not use the configured account name")
 	}
 	listed := request(http.MethodGet, "/v1/me/factors", "")
 	if listed.Code != http.StatusOK || strings.Contains(listed.Body.String(), enrollment.Data.Secret) || strings.Contains(listed.Body.String(), enrollment.Data.URI) {

@@ -27,11 +27,12 @@ import (
 )
 
 type Service struct {
-	Store    *store.Store
-	DataKey  secret.String
-	Limiter  *store.RateLimiter
-	StepUp   stepup.Consumer
-	WebAuthn *webauthn.WebAuthn
+	Store       *store.Store
+	DataKey     secret.String
+	Limiter     *store.RateLimiter
+	StepUp      stepup.Consumer
+	WebAuthn    *webauthn.WebAuthn
+	AccountName string
 }
 type Enrollment struct {
 	FactorID string        `json:"factor_id"`
@@ -49,7 +50,13 @@ type Summary struct {
 
 var ErrInvalidCode = errors.New("invalid one-time code")
 
-const totpIssuerName = "EvenRel"
+func (s *Service) newTOTP(email string) (*otp.Key, error) {
+	issuer := s.AccountName
+	if issuer == "" {
+		issuer = "EvenRel"
+	}
+	return totp.Generate(totp.GenerateOpts{Issuer: issuer, AccountName: email, Period: 30, SecretSize: 20})
+}
 
 func (s *Service) cipher() (cipher.AEAD, error) {
 	key := []byte(s.DataKey.Value())
@@ -67,7 +74,7 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, email string) (Enrollme
 }
 
 func (s *Service) beginTOTP(ctx context.Context, userID, email, name string) (Enrollment, error) {
-	key, e := totp.Generate(totp.GenerateOpts{Issuer: totpIssuerName, AccountName: email, Period: 30, SecretSize: 20})
+	key, e := s.newTOTP(email)
 	if e != nil {
 		return Enrollment{}, e
 	}
@@ -99,7 +106,7 @@ func (s *Service) EnrollTOTPForUser(ctx context.Context, userID, email, name str
 	if name == "" || len(name) > 100 {
 		return Enrollment{}, apierr.New("VALIDATION_FAILED", "factor name must be between 1 and 100 characters")
 	}
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: totpIssuerName, AccountName: email, Period: 30, SecretSize: 20})
+	key, err := s.newTOTP(email)
 	if err != nil {
 		return Enrollment{}, err
 	}
@@ -137,7 +144,7 @@ func (s *Service) EnrollTOTPForUser(ctx context.Context, userID, email, name str
 // BeginTOTPTx is used by bootstrap flows that must create the operator and
 // its mandatory MFA factor atomically.
 func (s *Service) BeginTOTPTx(ctx context.Context, q *db.Queries, userID, email string) (Enrollment, error) {
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: totpIssuerName, AccountName: email, Period: 30, SecretSize: 20})
+	key, err := s.newTOTP(email)
 	if err != nil {
 		return Enrollment{}, err
 	}

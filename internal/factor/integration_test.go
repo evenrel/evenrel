@@ -54,7 +54,11 @@ func TestTOTPEncryptsSecretAndConsumesEachTimeStepOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if enrollment.FactorID == "" || enrollment.URI == "" || enrollment.Secret.Value() == "" {
-		t.Fatalf("incomplete TOTP enrollment: %+v", enrollment)
+		t.Fatal("incomplete TOTP enrollment")
+	}
+	key, err := otp.NewKeyFromURL(enrollment.URI)
+	if err != nil || key.Issuer() != "EvenRel" {
+		t.Fatal("default TOTP enrollment did not identify EvenRel")
 	}
 	if got := fmt.Sprint(enrollment.Secret); got != "[REDACTED]" {
 		t.Fatalf("TOTP secret formatting = %q, want redaction", got)

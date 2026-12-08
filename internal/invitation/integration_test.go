@@ -220,7 +220,7 @@ func newInvitedRegistrationServices(t *testing.T, st *store.Store) (*Service, *a
 		t.Fatal(err)
 	}
 	sender := &registrationMailSender{body: make(chan string, 1)}
-	mailer, err := mail.New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender)
+	mailer, err := mail.New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, mail.AccountPresentation{})
 	if err != nil {
 		t.Fatal(err)
 	}

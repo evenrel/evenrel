@@ -154,7 +154,7 @@ func operatorCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		factorSvc := &factor.Service{Store: st, DataKey: secret.New(dataKey)}
+		factorSvc := &factor.Service{Store: st, DataKey: secret.New(dataKey), AccountName: c.AccountName}
 		opsSvc, err := operator.New(st, factorSvc, parseKeys(c.SessionHMACKeys))
 		if err != nil {
 			return err
@@ -265,7 +265,9 @@ func serve(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("configure SMTP delivery: %w", err)
 		}
-		mailSvc, err = mail.New(secret.New(dataKey), st.Jobs, sender)
+		mailSvc, err = mail.New(secret.New(dataKey), st.Jobs, sender, mail.AccountPresentation{
+			Name: c.AccountName, VerifyEmailURL: c.EmailVerifyURL, ResetPasswordURL: c.PasswordResetURL,
+		})
 		if err != nil {
 			return fmt.Errorf("configure mail delivery: %w", err)
 		}
@@ -284,7 +286,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("configure passkey relying party: %w", err)
 	}
-	factorSvc := &factor.Service{Store: st, DataKey: secret.New(dataKey), Limiter: limiter, WebAuthn: passkeys}
+	factorSvc := &factor.Service{Store: st, DataKey: secret.New(dataKey), Limiter: limiter, WebAuthn: passkeys, AccountName: c.AccountName}
 	sessionSvc.Factors = factorSvc
 	sessionSvc.Settings = func(ctx context.Context) (session.Settings, error) {
 		v, e := settings.Get(ctx)

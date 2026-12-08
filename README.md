@@ -434,6 +434,28 @@ system installation grants the configured application authorization checks withi
 The HTTP Compose default supports the authorization JSON API. API clients can request JSON
 explicitly and submit their authenticated consent to `POST /oauth/authorize` with a user access token.
 
+### Configure account emails for an application
+
+For an identity deployment that serves an application's account experience, set the display
+name and the application's account pages in the EvenRel process environment.
+
+```dotenv
+PLYSTRA_AUTH_ACCOUNT_NAME="Example Workspace"
+PLYSTRA_AUTH_EMAIL_VERIFY_URL=https://accounts.example.test/verify-email
+PLYSTRA_AUTH_PASSWORD_RESET_URL=https://accounts.example.test/reset-password
+```
+
+The name appears in verification and recovery mail and on new TOTP authenticator entries.
+SMTP delivery uses the separately configured `PLYSTRA_AUTH_SMTP_FROM` address and STARTTLS.
+Each account page must use an absolute HTTPS URL with a host and without user info, query,
+or fragment. The service appends the one-time token as `#token=…`. The application reads the
+fragment and submits the token using the public principal API at `/v1/auth/email/verify` or
+`/v1/auth/password/reset`. The reset request also requires the new password.
+
+These settings apply to the identity deployment. The default display name is EvenRel. For
+each message whose URL is unset, mail includes the token for manual entry. A deployment's
+OIDC issuer and WebAuthn relying party use their existing configuration.
+
 ## Verify a checkout
 
 Install the Go version declared in [go.mod](go.mod), Bun 1.3.14, Make and Docker. Run `make check`
