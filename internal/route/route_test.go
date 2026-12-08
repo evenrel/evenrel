@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/idempotency"
+	"github.com/plystra/auth/internal/requestinfo"
 )
 
 func TestServerMiddlewareRejectsBrowserOrigin(t *testing.T) {
@@ -161,6 +164,61 @@ func TestPlaneRateLimitsAreIndependentAndExhaustionIsIsolated(t *testing.T) {
 		if strings.Contains(key, "192.0.2.1") || strings.Contains(key, "principal") || strings.Contains(key, "server") {
 			t.Fatalf("rate-limit key %q leaks raw transport identity or plane", key)
 		}
+	}
+}
+
+func TestPrincipalProxyClientAddress(t *testing.T) {
+	const proxy = "192.0.2.8"
+	trusted := []netip.Prefix{netip.MustParsePrefix(proxy + "/32"), netip.MustParsePrefix("2001:db8::1/128")}
+	for _, tc := range []struct {
+		name, peer, want string
+		plane            Plane
+		forwarded        []string
+		withoutTrust     bool
+	}{
+		{"trusted chain", proxy, "198.51.100.22", Principal, []string{"203.0.113.33, 198.51.100.22", "2001:db8::1"}, false},
+		{"another client", proxy, "198.51.100.23", Principal, []string{"198.51.100.23"}, false},
+		{"untrusted peer", "198.51.100.22", "198.51.100.22", Principal, []string{"203.0.113.33"}, false},
+		{"trust disabled", proxy, proxy, Principal, []string{"198.51.100.22"}, true},
+		{"server plane", proxy, proxy, Server, []string{"198.51.100.22"}, false},
+		{"operations plane", proxy, proxy, Ops, []string{"198.51.100.22"}, false},
+		{"malformed nearest hop", proxy, proxy, Principal, []string{"198.51.100.22, invalid"}, false},
+		{"trusted hops only", proxy, proxy, Principal, []string{"2001:db8::1"}, false},
+		{"mapped addresses", "::ffff:" + proxy, "198.51.100.22", Principal, []string{"::ffff:198.51.100.22"}, false},
+		{"mapped unspecified", proxy, proxy, Principal, []string{"::ffff:0.0.0.0"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "https://auth.example.test/v1/me", nil)
+			req.RemoteAddr = net.JoinHostPort(tc.peer, "5678")
+			req.Header["X-Forwarded-For"] = tc.forwarded
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !requestinfo.Get(r.Context()).IP.Equal(net.ParseIP(tc.peer)) {
+					t.Error("credential policy receives a different socket peer")
+				}
+				if got := requestinfo.ClientIP(r.Context()).String(); got != tc.want {
+					t.Errorf("authentication client IP = %q, want %q", got, tc.want)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			called := false
+			limiter := func(_ context.Context, key string, _ int, _ time.Duration) (bool, error) {
+				called = true
+				if key != transportRateLimitKey(tc.plane, net.ParseIP(tc.want)) {
+					t.Error("transport limit used the wrong client address")
+				}
+				return true, nil
+			}
+			proxies := trusted
+			if tc.withoutTrust {
+				proxies = nil
+			}
+			handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(tc.plane, next, nil, nil, nil, nil, limiter, proxies...)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, req)
+			if !called || response.Code != http.StatusNoContent {
+				t.Fatalf("request did not traverse the limiter and handler (HTTP %d)", response.Code)
+			}
+		})
 	}
 }
 

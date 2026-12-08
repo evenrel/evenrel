@@ -424,6 +424,16 @@ through the running Auth services.
 Build the binary with `make build` or the Dockerfile to include the hosted bundle. Serve the
 principal listener through a TLS proxy at the exact public `PLYSTRA_AUTH_ISSUER` origin.
 
+For deployments behind a reverse proxy, set `PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS`
+to the comma-separated CIDRs of the proxies that carry `X-Forwarded-For` to the principal
+listener. Use narrow ranges dedicated to trusted proxies and restrict access to the listener.
+The external proxy should replace caller-supplied forwarding headers with its observed peer
+address. Each trusted internal proxy appends the address of its immediate peer. EvenRel checks
+the socket peer and walks the chain from right to left to find the first address outside the
+trusted ranges. Principal transport limits and account sign-in and recovery use that address.
+An empty setting or an unusable chain uses the socket peer. Application key source restrictions
+and the server and operations listeners keep using their own socket peers.
+
 To enable workspace bootstrap, set `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_APPLICATION_ID`
 to an approved public confidential OIDC application's `app_…` ID. Configure
 `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS` as a comma-separated list of active,

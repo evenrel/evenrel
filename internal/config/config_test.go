@@ -2,6 +2,8 @@ package config
 
 import (
 	"encoding/base64"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,6 +76,37 @@ func TestLoadProductionWithoutMigrationDatabaseURL(t *testing.T) {
 				t.Fatalf("expected error identifying %s, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+func TestLoadTrustedPrincipalProxyCIDRs(t *testing.T) {
+	t.Setenv("PLYSTRA_AUTH_DATABASE_URL", "postgres://localhost/auth")
+	t.Setenv("PLYSTRA_AUTH_MIGRATION_DATABASE_URL", "")
+	t.Setenv("PLYSTRA_AUTH_ISSUER", "https://auth.test")
+	t.Setenv("PLYSTRA_AUTH_SESSION_HMAC_KEYS", strings.Repeat("k", 32))
+	t.Setenv("PLYSTRA_AUTH_DATA_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("PLYSTRA_AUTH_ENVIRONMENT", "development")
+	const name = "PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS"
+	for _, input := range []string{"", "192.0.2.8/32,2001:db8::1/128"} {
+		t.Setenv(name, input)
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []netip.Prefix
+		if input != "" {
+			want = []netip.Prefix{netip.MustParsePrefix("192.0.2.8/32"), netip.MustParsePrefix("2001:db8::1/128")}
+		}
+		if !slices.Equal(c.TrustedPrincipalProxies, want) {
+			t.Fatalf("configured proxy prefixes = %v, want %v", c.TrustedPrincipalProxies, want)
+		}
+	}
+	for _, input := range []string{"192.0.2.8", "0.0.0.0/0", "::/0", "192.0.2.8/32,", "::ffff:192.0.2.8/128"} {
+		t.Setenv(name, input)
+		if _, err := Load(); err == nil {
+			t.Errorf("invalid trusted prefix %q returned %v", input, err)
+		}
 	}
 }
 

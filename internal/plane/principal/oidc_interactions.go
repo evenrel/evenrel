@@ -239,7 +239,7 @@ func (a *API) identifyOIDCBrowserUser(ctx context.Context, in *oidcBrowserIdenti
 	if chooseSSO {
 		return nil, apierr.New("login_required", "no enterprise sign-in is configured for this email domain")
 	}
-	login := account.LoginInput{Email: in.Body.Email, IP: requestinfo.Get(ctx).IP}
+	login := account.LoginInput{Email: in.Body.Email, IP: requestinfo.ClientIP(ctx)}
 	var challenge account.SignInChallenge
 	if in.Body.Method == "passkey" {
 		challenge, err = a.Accounts.BeginPasskeySignIn(ctx, login)
@@ -332,7 +332,7 @@ func (a *API) authenticateOIDCBrowserUser(ctx context.Context, in *oidcBrowserAu
 		}
 		return nil
 	})
-	attempt, ip := interaction.BrowserAttemptID.String, requestinfo.Get(ctx).IP
+	attempt, ip := interaction.BrowserAttemptID.String, requestinfo.ClientIP(ctx)
 	var result account.AuthResult
 	switch state.NextStep {
 	case "password":

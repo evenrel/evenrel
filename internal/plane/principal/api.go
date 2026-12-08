@@ -3,7 +3,6 @@ package principal
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -160,19 +159,13 @@ type FactorDeleteOutput struct {
 		} `json:"data"`
 	}
 }
-type LoginInput struct {
-	Body          AuthBody
-	XForwardedFor string `header:"X-Forwarded-For"`
-	UserAgent     string `header:"User-Agent"`
-}
 type SignInStartInput struct {
 	Body struct {
 		Email   string `json:"email"`
 		Method  string `json:"method,omitempty" enum:"password,passkey"`
 		SpaceID string `json:"space_id,omitempty"`
 	}
-	XForwardedFor string `header:"X-Forwarded-For"`
-	UserAgent     string `header:"User-Agent"`
+	UserAgent string `header:"User-Agent"`
 }
 type SignInAttemptInput struct {
 	AttemptID string `path:"attempt_id"`
@@ -181,8 +174,7 @@ type SignInAttemptInput struct {
 		MFACode    string          `json:"mfa_code,omitempty"`
 		Credential json.RawMessage `json:"credential,omitempty"`
 	}
-	XForwardedFor string `header:"X-Forwarded-For"`
-	UserAgent     string `header:"User-Agent"`
+	UserAgent string `header:"User-Agent"`
 }
 type VerifyEmailInput struct {
 	Body struct {
@@ -319,11 +311,7 @@ func (a *API) login(ctx context.Context, in *SignInStartInput) (*SignInStartOutp
 			return out, nil
 		}
 	}
-	ip := requestinfo.Get(ctx).IP
-	if len(ip) == 0 && in.XForwardedFor != "" {
-		ip = net.ParseIP(strings.TrimSpace(strings.Split(in.XForwardedFor, ",")[0]))
-	}
-	login := account.LoginInput{Email: in.Body.Email, SpaceID: strings.TrimSpace(in.Body.SpaceID), IP: ip, UserAgent: in.UserAgent}
+	login := account.LoginInput{Email: in.Body.Email, SpaceID: strings.TrimSpace(in.Body.SpaceID), IP: requestinfo.ClientIP(ctx), UserAgent: in.UserAgent}
 	var result account.SignInChallenge
 	var e error
 	switch in.Body.Method {
@@ -355,10 +343,7 @@ func (a *API) loginAttempt(ctx context.Context, in *SignInAttemptInput) (*AuthOu
 	if steps != 1 {
 		return nil, apierr.New("VALIDATION_FAILED", "submit one sign-in step at a time")
 	}
-	ip := requestinfo.Get(ctx).IP
-	if len(ip) == 0 && in.XForwardedFor != "" {
-		ip = net.ParseIP(strings.TrimSpace(strings.Split(in.XForwardedFor, ",")[0]))
-	}
+	ip := requestinfo.ClientIP(ctx)
 	var result account.AuthResult
 	var err error
 	if len(in.Body.Credential) != 0 {
@@ -795,7 +780,7 @@ func (a *API) verifyEmail(ctx context.Context, in *VerifyEmailInput) (*GenericOu
 	if strings.TrimSpace(in.Body.Token) == "" {
 		return nil, apierr.New("invalid_request", "token is required")
 	}
-	if e := a.Accounts.VerifyEmail(ctx, in.Body.Token, requestinfo.Get(ctx).IP); e != nil {
+	if e := a.Accounts.VerifyEmail(ctx, in.Body.Token, requestinfo.ClientIP(ctx)); e != nil {
 		return nil, e
 	}
 	out := &GenericOutput{}
@@ -803,7 +788,7 @@ func (a *API) verifyEmail(ctx context.Context, in *VerifyEmailInput) (*GenericOu
 	return out, nil
 }
 func (a *API) resendEmail(ctx context.Context, in *ResendEmailInput) (*GenericOutput, error) {
-	if err := a.Accounts.ResendEmailVerification(ctx, in.Body.Email, in.Body.Password.Value(), requestinfo.Get(ctx).IP); err != nil {
+	if err := a.Accounts.ResendEmailVerification(ctx, in.Body.Email, in.Body.Password.Value(), requestinfo.ClientIP(ctx)); err != nil {
 		return nil, err
 	}
 	out := &GenericOutput{}
@@ -811,7 +796,7 @@ func (a *API) resendEmail(ctx context.Context, in *ResendEmailInput) (*GenericOu
 	return out, nil
 }
 func (a *API) passwordResetRequest(ctx context.Context, in *ResetRequestInput) (*GenericOutput, error) {
-	_, e := a.Accounts.RequestPasswordReset(ctx, in.Body.Email, requestinfo.Get(ctx).IP)
+	_, e := a.Accounts.RequestPasswordReset(ctx, in.Body.Email, requestinfo.ClientIP(ctx))
 	if e != nil {
 		return nil, e
 	}
@@ -820,7 +805,7 @@ func (a *API) passwordResetRequest(ctx context.Context, in *ResetRequestInput) (
 	return out, nil
 }
 func (a *API) passwordResetConfirm(ctx context.Context, in *ResetConfirmInput) (*GenericOutput, error) {
-	if e := a.Accounts.ResetPassword(ctx, in.Body.Token, in.Body.Password, requestinfo.Get(ctx).IP); e != nil {
+	if e := a.Accounts.ResetPassword(ctx, in.Body.Token, in.Body.Password, requestinfo.ClientIP(ctx)); e != nil {
 		return nil, e
 	}
 	out := &GenericOutput{}

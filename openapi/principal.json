@@ -5282,13 +5282,6 @@
         "parameters": [
           {
             "in": "header",
-            "name": "X-Forwarded-For",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
             "name": "User-Agent",
             "schema": {
               "type": "string"
@@ -5338,13 +5331,6 @@
             "in": "path",
             "name": "attempt_id",
             "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "X-Forwarded-For",
             "schema": {
               "type": "string"
             }

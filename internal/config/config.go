@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -42,6 +43,8 @@ type Config struct {
 	WorkspaceBootstrapGrants []string      `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS"`
 	ShutdownTimeout          time.Duration `env:"PLYSTRA_AUTH_SHUTDOWN_TIMEOUT" envDefault:"10s"`
 	Environment              string        `env:"PLYSTRA_AUTH_ENVIRONMENT" envDefault:"development"`
+
+	TrustedPrincipalProxies []netip.Prefix `env:"PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS"`
 }
 
 func Load() (Config, error) {
@@ -56,6 +59,11 @@ func Load() (Config, error) {
 }
 
 func (c Config) Validate() error {
+	for _, prefix := range c.TrustedPrincipalProxies {
+		if !prefix.IsValid() || prefix.Bits() == 0 || prefix.Addr().Is4In6() {
+			return errors.New("PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS requires IPv4 or IPv6 CIDRs with a nonzero prefix length")
+		}
+	}
 	if strings.TrimSpace(c.DatabaseURL) == "" {
 		return errors.New("PLYSTRA_AUTH_DATABASE_URL is required")
 	}

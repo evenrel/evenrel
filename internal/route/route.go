@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -304,15 +306,15 @@ func MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAudit(p Plane, next ht
 	return middlewareWithAudit(p, next, policy, manager, validate, auditFailure, nil)
 }
 
-func MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(p Plane, next http.Handler, policy OriginPolicy, manager idempotency.TransactionManager, validate idempotency.CredentialValidator, auditFailure CredentialFailureAuditor, rateLimit RateLimitFunc) http.Handler {
-	return middlewareWithAudit(p, next, policy, manager, validate, auditFailure, rateLimit)
+func MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(p Plane, next http.Handler, policy OriginPolicy, manager idempotency.TransactionManager, validate idempotency.CredentialValidator, auditFailure CredentialFailureAuditor, rateLimit RateLimitFunc, trustedProxies ...netip.Prefix) http.Handler {
+	return middlewareWithAudit(p, next, policy, manager, validate, auditFailure, rateLimit, trustedProxies...)
 }
 
 func middleware(p Plane, next http.Handler, originPolicy OriginPolicy, manager idempotency.TransactionManager, validate idempotency.CredentialValidator) http.Handler {
 	return middlewareWithAudit(p, next, originPolicy, manager, validate, nil, nil)
 }
 
-func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, manager idempotency.TransactionManager, validate idempotency.CredentialValidator, auditFailure CredentialFailureAuditor, rateLimit RateLimitFunc) http.Handler {
+func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, manager idempotency.TransactionManager, validate idempotency.CredentialValidator, auditFailure CredentialFailureAuditor, rateLimit RateLimitFunc, trustedProxies ...netip.Prefix) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.Header.Get("X-Request-Id"))
 		if id == "" || len(id) > 128 {
@@ -322,7 +324,11 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		ctx := requestinfo.With(WithPlane(r.Context(), p), requestinfo.Info{ID: id, Plane: string(p), IP: net.ParseIP(host)})
+		info := requestinfo.Info{ID: id, Plane: string(p), IP: net.ParseIP(host)}
+		if p == Principal && len(trustedProxies) > 0 {
+			info.ForwardedIP = forwardedClientIP(info.IP, r.Header, trustedProxies)
+		}
+		ctx := requestinfo.With(WithPlane(r.Context(), p), info)
 		directoryID := scimDirectory(p, r)
 		if directoryID != "" && (r.Method == http.MethodGet || isSCIMSearch(p, r)) || isServerDecision(p, r) {
 			// Bound online reads and decisions when storage stops responding.
@@ -364,7 +370,7 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 		if rateLimit != nil && r.Method != http.MethodOptions {
 			limit, window := PlaneRateLimit(p)
 			if limit > 0 {
-				key := transportRateLimitKey(p, requestinfo.Get(ctx).IP)
+				key := transportRateLimitKey(p, requestinfo.ClientIP(ctx))
 				allowed, err := rateLimit(ctx, key, limit, window)
 				if err != nil {
 					if directoryID != "" {
@@ -518,6 +524,30 @@ func transportRateLimitKey(p Plane, ip net.IP) string {
 	}
 	digest := sha256.Sum256([]byte("plystra-auth:plane-rate:" + string(p) + ":" + identity))
 	return "plane:" + base64.RawURLEncoding.EncodeToString(digest[:])
+}
+
+func forwardedClientIP(peer net.IP, headers http.Header, trusted []netip.Prefix) net.IP {
+	isTrusted := func(address netip.Addr) bool {
+		return slices.ContainsFunc(trusted, func(prefix netip.Prefix) bool { return prefix.Contains(address) })
+	}
+	address, ok := netip.AddrFromSlice(peer)
+	if !ok || !isTrusted(address.Unmap()) {
+		return nil
+	}
+	// Walk back from the socket peer. The first untrusted hop terminates the chain.
+	for _, line := range slices.Backward(headers.Values("X-Forwarded-For")) {
+		for _, value := range slices.Backward(strings.Split(line, ",")) {
+			address, err := netip.ParseAddr(strings.TrimSpace(value))
+			if err != nil || address.Zone() != "" || address.Unmap().IsUnspecified() || address.IsMulticast() {
+				return nil
+			}
+			address = address.Unmap()
+			if !isTrusted(address) {
+				return net.IP(address.AsSlice())
+			}
+		}
+	}
+	return nil
 }
 
 func credentialType(value string) string {
