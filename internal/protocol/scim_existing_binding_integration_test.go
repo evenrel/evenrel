@@ -184,7 +184,7 @@ func testSCIMRestoredBindingRevocation(t *testing.T, method string) {
 	var reset string
 	select {
 	case body := <-mailbox.messages:
-		reset = strings.TrimSpace(strings.TrimPrefix(body, "Enter this password reset token in Plystra Auth: "))
+		reset = strings.TrimSpace(strings.TrimPrefix(body, "Enter this password reset token in EvenRel: "))
 	case <-time.After(30 * time.Second):
 		t.Fatal("test mailbox did not receive a password reset")
 	}

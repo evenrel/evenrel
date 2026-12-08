@@ -49,6 +49,8 @@ type Summary struct {
 
 var ErrInvalidCode = errors.New("invalid one-time code")
 
+const totpIssuerName = "EvenRel"
+
 func (s *Service) cipher() (cipher.AEAD, error) {
 	key := []byte(s.DataKey.Value())
 	if len(key) != 32 {
@@ -65,7 +67,7 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, email string) (Enrollme
 }
 
 func (s *Service) beginTOTP(ctx context.Context, userID, email, name string) (Enrollment, error) {
-	key, e := totp.Generate(totp.GenerateOpts{Issuer: "Plystra Auth", AccountName: email, Period: 30, SecretSize: 20})
+	key, e := totp.Generate(totp.GenerateOpts{Issuer: totpIssuerName, AccountName: email, Period: 30, SecretSize: 20})
 	if e != nil {
 		return Enrollment{}, e
 	}
@@ -97,7 +99,7 @@ func (s *Service) EnrollTOTPForUser(ctx context.Context, userID, email, name str
 	if name == "" || len(name) > 100 {
 		return Enrollment{}, apierr.New("VALIDATION_FAILED", "factor name must be between 1 and 100 characters")
 	}
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Plystra Auth", AccountName: email, Period: 30, SecretSize: 20})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: totpIssuerName, AccountName: email, Period: 30, SecretSize: 20})
 	if err != nil {
 		return Enrollment{}, err
 	}
@@ -135,7 +137,7 @@ func (s *Service) EnrollTOTPForUser(ctx context.Context, userID, email, name str
 // BeginTOTPTx is used by bootstrap flows that must create the operator and
 // its mandatory MFA factor atomically.
 func (s *Service) BeginTOTPTx(ctx context.Context, q *db.Queries, userID, email string) (Enrollment, error) {
-	key, err := totp.Generate(totp.GenerateOpts{Issuer: "Plystra Auth", AccountName: email, Period: 30, SecretSize: 20})
+	key, err := totp.Generate(totp.GenerateOpts{Issuer: totpIssuerName, AccountName: email, Period: 30, SecretSize: 20})
 	if err != nil {
 		return Enrollment{}, err
 	}

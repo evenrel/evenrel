@@ -26,7 +26,7 @@ func main() {
 }
 
 func command() *cobra.Command {
-	root := &cobra.Command{Use: "invoice-saas", Short: "Invoice SaaS using Plystra Auth over HTTP", SilenceUsage: true}
+	root := &cobra.Command{Use: "invoice-saas", Short: "Invoice SaaS using EvenRel over HTTP", SilenceUsage: true}
 	root.AddCommand(&cobra.Command{Use: "migrate", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		databaseURL, err := required("INVOICE_SAAS_DATABASE_URL")
 		if err != nil {

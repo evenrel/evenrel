@@ -108,11 +108,11 @@ function SignIn({ initial }: { initial: Interaction }) {
       <>
         <h1 tabIndex={-1} ref={heading}>{creating ? "Create an account" : "Verify your email"}</h1>
         {creating ? (
-          <p>Create a Plystra Auth account to continue to <strong>{clientName}</strong>.</p>
+          <p>Create an EvenRel account to continue to <strong>{clientName}</strong>.</p>
         ) : registrationEmail ? (
           <p>Enter the code sent to <strong>{registrationEmail}</strong>.</p>
         ) : (
-          <p>Enter the code from your Plystra Auth verification email.</p>
+          <p>Enter the code from your EvenRel verification email.</p>
         )}
         <form key={registrationStep} method="post" onSubmit={onSubmitRegistration}>
           {creating ? (
@@ -246,8 +246,8 @@ createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={queryClient}>
     <BrowserRouter>
       <main className="sign-in">
-        <section className="sign-in__panel" aria-label="Plystra Auth sign-in">
-          <p className="wordmark">Plystra Auth</p>
+        <section className="sign-in__panel" aria-label="EvenRel sign-in">
+          <p className="wordmark">EvenRel</p>
           <Routes>
             <Route path="/oauth/authorize" element={<AuthorizationPage />} />
             <Route path="/oidc/upstream" element={<UpstreamPage />} />

@@ -17,6 +17,8 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   expect(headers?.["vary"]?.toLowerCase()).toContain("accept");
   expect(headers?.["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(headers?.["content-security-policy"]).not.toContain("unsafe-inline");
+  await expect(page).toHaveTitle("Sign in · EvenRel");
+  await expect(page.getByRole("region", { name: "EvenRel sign-in" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.getByText("Example Relying Party")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create an account" })).toHaveCount(0);

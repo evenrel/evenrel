@@ -1,9 +1,9 @@
 ---
 name: plystra-auth-app
-description: Integrate a business application with Plystra Auth sign-in, session handling, and online authorization in its backend. Use for app integrations, including SaaS and MCP tools.
+description: Integrate a business application with EvenRel sign-in, session handling, and online authorization in its backend. Use for app integrations, including SaaS and MCP tools.
 ---
 
-# Integrate a business application with Plystra Auth
+# Integrate a business application with EvenRel
 
 Use the README and the generated principal and server OpenAPI files from the deployed
 Auth revision. If the Skill was installed separately, open these paths in the matching

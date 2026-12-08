@@ -1,9 +1,11 @@
-# Plystra Auth
+# EvenRel
 
-Plystra Auth is a self-hostable identity and authorization service for applications that serve people
-and AI agents. It handles sign-in, membership in Spaces, resource-scoped grants, delegation,
-approval and audit. Applications use the server API to check authority before acting on
-their own resources. Enterprise connections support workforce sign-in and directory provisioning.
+EvenRel is a Plystra Work for identity, authorization, and Workflow. This repository
+provides the self-hostable identity and authorization runtime for applications that
+serve people and AI agents. It handles sign-in, membership in Spaces, resource-scoped
+grants, delegation, approval, and audit. Applications use the server API to check
+authority before acting on their own resources. Enterprise connections support
+workforce sign-in and directory provisioning.
 
 ## Integrate an app or build a management console
 
@@ -14,7 +16,7 @@ their own resources. Enterprise connections support workforce sign-in and direct
 
 The Auth runtime provides public HTTP APIs, the CLI, and the hosted sign-in and consent
 interaction on the principal listener. Self-hosted teams can build their management UI
-with the Skill. The official managed Auth administration UI is delivered by Plystra Cloud
+with the Skill. airily.io delivers the official managed EvenRel administration UI
 through `plystra/cloud-web`. Deployment operations use the target Auth instance's Operator
 session, while Space governance uses its current Member session.
 

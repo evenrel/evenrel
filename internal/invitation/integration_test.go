@@ -245,7 +245,7 @@ func deliveredVerificationToken(t *testing.T, st *store.Store, accounts *account
 	if err := accounts.Mailer.DeliverEmail(context.Background(), payload.Ciphertext); err != nil {
 		t.Fatal(err)
 	}
-	return strings.TrimSpace(strings.TrimPrefix(<-sender.body, "Enter this verification token in Plystra Auth: "))
+	return strings.TrimSpace(strings.TrimPrefix(<-sender.body, "Enter this verification token in EvenRel: "))
 }
 
 func TestInvitedRegistrationRechecksExpiryAndSpaceAtEmailVerification(t *testing.T) {

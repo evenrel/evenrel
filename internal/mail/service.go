@@ -100,9 +100,9 @@ func (s *Service) DeliverEmail(ctx context.Context, ciphertext []byte) error {
 	}
 	switch payload.Kind {
 	case "email_verification":
-		return s.sender.Send(ctx, payload.To, "Verify your Plystra Auth email", "Enter this verification token in Plystra Auth: "+payload.Token+"\n")
+		return s.sender.Send(ctx, payload.To, "Verify your EvenRel email", "Enter this verification token in EvenRel: "+payload.Token+"\n")
 	case "password_reset":
-		return s.sender.Send(ctx, payload.To, "Reset your Plystra Auth password", "Enter this password reset token in Plystra Auth: "+payload.Token+"\n")
+		return s.sender.Send(ctx, payload.To, "Reset your EvenRel password", "Enter this password reset token in EvenRel: "+payload.Token+"\n")
 	default:
 		return errors.New("email delivery payload is invalid")
 	}

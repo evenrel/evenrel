@@ -20,14 +20,14 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: plystra-auth-saml-trust, instance: exporter, status: coverage_ending}
             exp_annotations:
-              summary: Plystra Auth SAML signing trust is nearing a gap
+              summary: EvenRel SAML signing trust is nearing a gap
               description: Run the JSON certificate check for the affected connections and import replacement metadata before coverage ends.
       - eval_time: 1m
         alertname: PlystraAuthSAMLCertificateTrustUnavailable
         exp_alerts:
           - exp_labels: {severity: critical, job: plystra-auth-saml-trust, instance: exporter, status: invalid_trust}
             exp_annotations:
-              summary: Plystra Auth SAML signing trust needs immediate attention
+              summary: EvenRel SAML signing trust needs immediate attention
               description: Run the JSON certificate check to locate the connections and restore valid signing metadata.
       - eval_time: 2m
         alertname: PlystraAuthSAMLCertificateCoverageEnding
@@ -57,7 +57,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical, job: plystra-auth-saml-trust, instance: exporter}
             exp_annotations: &coverage_unavailable
-              summary: Plystra Auth SAML certificate checks have stopped reporting
+              summary: EvenRel SAML certificate checks have stopped reporting
               description: Check the scheduler, database access and node exporter before relying on the certificate status.
           - exp_labels: {severity: critical, job: plystra-auth-saml-trust, instance: new-exporter}
             exp_annotations: *coverage_unavailable

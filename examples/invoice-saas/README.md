@@ -1,6 +1,6 @@
 # Invoice SaaS 后端示例
 
-这个独立的业务 API 使用 Plystra Auth 的公开 HTTP 接口保护发票读取与批准。业务数据保存在另一套 PostgreSQL 数据库；它不读取 Auth 的表，也不调用 Auth 的领域服务。
+这个独立的业务 API 保护发票读取与批准。业务数据保存在独立的 PostgreSQL 数据库，授权检查调用 EvenRel 的公开 HTTP 接口。
 
 先按 [SaaS 接入手册](../../../auth-docs/mvp-onboarding.md)完成运营引导、业务权限登记、公开应用审批、客户安装和服务端密钥创建。`invoice:approve` 必须保持 `agent_approval=required`。第 6–7 节提供 OAuth Agent 授权与人工审批步骤；第 14 节提供原生父子 Agent 的资源组委托和撤销步骤。这个示例接受受众为本应用的用户或 Agent 访问令牌，不把 Agent 密钥直接当作业务访问令牌。
 

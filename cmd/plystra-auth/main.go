@@ -52,7 +52,7 @@ import (
 )
 
 func main() {
-	root := &cobra.Command{Use: "plystra-auth", Short: "Plystra Auth identity and authorization service"}
+	root := &cobra.Command{Use: "plystra-auth", Short: "EvenRel identity and authorization service"}
 	root.AddCommand(serveCommand(), migrateCommand(), initCommand(), doctorCommand(), verifyCommand(), operatorCommand(), permissionsCommand(), policyCommand(), ssoCommand(), signingKeyCommand())
 	if err := root.Execute(); err != nil {
 		if errors.Is(err, errSAMLTrustAttention) {
@@ -278,7 +278,7 @@ func serve(ctx context.Context) error {
 		return errors.New("PLYSTRA_AUTH_ISSUER must be an HTTPS URL (HTTP is allowed for localhost) with no user info, query, or fragment")
 	}
 	passkeys, err := webauthn.New(&webauthn.Config{
-		RPID: issuerURL.Hostname(), RPDisplayName: "Plystra Auth",
+		RPID: issuerURL.Hostname(), RPDisplayName: "EvenRel",
 		RPOrigins: []string{issuerURL.Scheme + "://" + issuerURL.Host},
 	})
 	if err != nil {
@@ -350,10 +350,10 @@ func serve(ctx context.Context) error {
 	principalMux := route.NewMux()
 	serverMux := route.NewMux()
 	opsMux := route.NewMux()
-	pcfg := route.HumaConfig("Plystra Auth principal", "1.0.0")
+	pcfg := route.HumaConfig("EvenRel principal", "1.0.0")
 	pcfg.Info.Description = "User and agent authentication"
-	scfg := route.HumaConfig("Plystra Auth server", "1.0.0")
-	ocfg := route.HumaConfig("Plystra Auth operations", "1.0.0")
+	scfg := route.HumaConfig("EvenRel server", "1.0.0")
+	ocfg := route.HumaConfig("EvenRel operations", "1.0.0")
 	principalAPI.Register(humago.New(principalMux, pcfg))
 	protocol.HTTP{Issuer: c.Issuer, HostedOrigin: hostedOrigin, Agents: agentSvc, Accounts: accounts, Applications: apps, Sessions: sessionSvc, Authorization: authorizationSvc, Enterprise: enterpriseSvc}.Register(principalMux)
 	serverAPI.Register(humago.New(serverMux, scfg))

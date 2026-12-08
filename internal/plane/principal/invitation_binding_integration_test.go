@@ -371,7 +371,7 @@ func TestNewAccountInvitationBindsExistingMemberAfterEmailVerification(t *testin
 	if err := mailer.DeliverEmail(ctx, payload.Ciphertext); err != nil {
 		t.Fatal(err)
 	}
-	verification := strings.TrimSpace(strings.TrimPrefix(<-sender.body, "Enter this verification token in Plystra Auth: "))
+	verification := strings.TrimSpace(strings.TrimPrefix(<-sender.body, "Enter this verification token in EvenRel: "))
 	if err := accounts.VerifyEmail(ctx, verification); err != nil {
 		t.Fatalf("invited account verification = %v", err)
 	}

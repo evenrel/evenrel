@@ -34,7 +34,7 @@ func main() {
 }
 func build(register func(huma.API)) *huma.OpenAPI {
 	mux := http.NewServeMux()
-	api := humago.New(mux, route.HumaConfig("Plystra Auth", "1.0.0"))
+	api := humago.New(mux, route.HumaConfig("EvenRel", "1.0.0"))
 	register(api)
 	protocol.HTTP{Issuer: "https://auth.plystra.com"}.Register(mux)
 	return api.OpenAPI()

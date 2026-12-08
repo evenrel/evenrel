@@ -160,7 +160,7 @@ func TestNewUserInvitationRegistrationAndVerificationThroughPrincipalHTTP(t *tes
 	var verification string
 	select {
 	case body := <-sender.body:
-		verification = strings.TrimSpace(strings.TrimPrefix(body, "Enter this verification token in Plystra Auth: "))
+		verification = strings.TrimSpace(strings.TrimPrefix(body, "Enter this verification token in EvenRel: "))
 	case <-time.After(time.Second):
 		t.Fatal("verification mail was not delivered")
 	}

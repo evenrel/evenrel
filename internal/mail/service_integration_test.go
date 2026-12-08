@@ -94,7 +94,7 @@ func TestVerificationMailIsEncryptedInRiverAndDelivered(t *testing.T) {
 	t.Cleanup(func() { _ = st.Jobs.Stop(context.Background()) })
 	select {
 	case got := <-sender.sent:
-		if got.to != "recipient@example.test" || got.subject != "Verify your Plystra Auth email" || !strings.Contains(got.body, token) {
+		if got.to != "recipient@example.test" || got.subject != "Verify your EvenRel email" || !strings.Contains(got.body, token) {
 			t.Fatal("email delivery did not send the intended verification token")
 		}
 	case <-ctx.Done():
@@ -181,7 +181,7 @@ func TestPasswordResetMailIsEncryptedAndDelivered(t *testing.T) {
 	t.Cleanup(func() { _ = st.Jobs.Stop(context.Background()) })
 	select {
 	case got := <-sender.sent:
-		if got.to != "recipient@example.test" || got.subject != "Reset your Plystra Auth password" || !strings.Contains(got.body, token) {
+		if got.to != "recipient@example.test" || got.subject != "Reset your EvenRel password" || !strings.Contains(got.body, token) {
 			t.Fatal("password reset delivery did not send the intended token")
 		}
 	case <-ctx.Done():

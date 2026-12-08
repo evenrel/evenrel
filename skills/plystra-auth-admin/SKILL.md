@@ -1,9 +1,9 @@
 ---
 name: plystra-auth-admin
-description: Build a management console for a self-hosted Plystra Auth deployment using the public deployment Operator and Space Member APIs. Use for Auth administration UI, with separate sessions, scope, and permission checks for each area.
+description: Build a management console for a self-hosted EvenRel deployment using the public deployment Operator and Space Member APIs. Use for identity administration UI, with separate sessions, scope, and permission checks for each area.
 ---
 
-# Build a self-hosted Plystra Auth management console
+# Build a self-hosted EvenRel management console
 
 Start with the README and generated OpenAPI from the Auth revision deployed by the
 user. Select the endpoint and its stated operation, accepted subject, permission,
