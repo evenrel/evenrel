@@ -52,6 +52,7 @@ function SignIn({ initial }: { initial: Interaction }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [step, registrationStep]);
   const [pending, setPending] = useState(false);
+  const [identifyingWithSSO, setIdentifyingWithSSO] = useState(false);
   const [error, setError] = useState<string>();
 
   async function run(action: () => Promise<void>, returning = false) {
@@ -192,31 +193,40 @@ function SignIn({ initial }: { initial: Interaction }) {
     event.preventDefault();
     if (pending) return;
     const form = event.currentTarget;
-    const value = new FormData(form).get("value");
+    const fields = new FormData(form, event.nativeEvent.submitter);
+    const value = fields.get("value");
     if (typeof value === "string" && value) {
+      const method = fields.get("method") === "sso" ? "sso" : "password";
+      if (step === "identify") setIdentifyingWithSSO(method === "sso");
       if (step !== "identify") form.reset();
       void run(async () => {
         const next = step === "identify"
-          ? await identify(id, value)
+          ? await identify(id, value, method)
           : await authenticate(id, step === "password" ? { password: value } : { mfa_code: value });
         if (!startUpstream(next)) setInteraction(next);
       });
     }
   }
 
+  const checkingSSO = pending && step === "identify" && identifyingWithSSO;
   return (
     <>
       <h1 tabIndex={-1} ref={heading}>{step === "totp" ? "Verify it’s you" : "Sign in"}</h1>
       <p>{step === "totp" ? "Enter the six-digit code from your authenticator app." : <>Continue to <strong>{clientName}</strong>.</>}</p>
-      <form key={step} onSubmit={onSubmit}>
+      <form key={step} onSubmit={onSubmit} aria-busy={pending}>
         {step === "identify" && emailVerified && <p role="status">Email verified. Sign in to continue.</p>}
         <label htmlFor={step}>{label}</label>
         <input id={step} name="value" defaultValue={step === "identify" ? registrationEmail : undefined}
           required disabled={pending} {...field} />
         {error && <p className="error" role="alert">{error}</p>}
         <Button type="submit" className="button" disabled={pending}>
-          {pending ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
+          {pending && !checkingSSO ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
         </Button>
+        {step === "identify" && (
+          <Button type="submit" name="method" value="sso" className="button button--secondary" disabled={pending}>
+            {checkingSSO ? "Checking…" : "Sign in with your organization"}
+          </Button>
+        )}
         {step === "identify" && interaction.registration_available && !emailVerified && (
           <Button type="button" className="change-email" disabled={pending} onClick={() => showRegistration("register")}>
             Create an account

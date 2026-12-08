@@ -26,19 +26,36 @@ import (
 )
 
 func TestHostedWorkforceOIDCReturnsFromKeycloak(t *testing.T) {
-	testHostedWorkforceReturnsFromKeycloak(t, "")
+	testHostedWorkforceReturnsFromKeycloak(t, "", true)
 }
 
 func TestHostedWorkforceSAMLReturnsFromKeycloak(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
-			testHostedWorkforceReturnsFromKeycloak(t, method)
+			testHostedWorkforceReturnsFromKeycloak(t, method, true)
 		})
 	}
 }
 
-func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string) {
+func TestHostedWorkforceOptionalSignInFromKeycloak(t *testing.T) {
+	for _, provider := range []struct {
+		name       string
+		samlMethod string
+	}{{"OIDC", ""}, {"SAML", http.MethodPost}} {
+		t.Run(provider.name, func(t *testing.T) {
+			t.Parallel()
+			testHostedWorkforceReturnsFromKeycloak(t, provider.samlMethod, false)
+		})
+	}
+}
+
+const (
+	hostedWorkforceUnverifiedDomain = "unverified.workforce.example.test"
+	hostedWorkforceDisabledDomain   = "disabled.workforce.example.test"
+)
+
+func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string, forceSSO bool) {
 	t.Helper()
 	received := make(chan url.Values, 1)
 	relyingParty := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +94,7 @@ func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string) {
 	idp.Host = net.JoinHostPort("localhost", idp.Port())
 	issuer = idp.String()
 	const email = "original@workforce.example.test"
-	provisionHostedWorkforce(t, rp, issuer, email, samlMethod, adminPassword)
+	provisionHostedWorkforce(t, rp, issuer, email, samlMethod, adminPassword, forceSSO)
 
 	config := rp.config
 	config.Scopes = []string{"openid", "email"}
@@ -95,6 +112,9 @@ func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string) {
 		"PLYSTRA_TEST_WORKFORCE_USER=original",
 		"PLYSTRA_TEST_WORKFORCE_PASSWORD="+keycloakUserPassword,
 		"PLYSTRA_TEST_WORKFORCE_SAML_METHOD="+samlMethod,
+		fmt.Sprintf("PLYSTRA_TEST_WORKFORCE_FORCE_SSO=%t", forceSSO),
+		"PLYSTRA_TEST_WORKFORCE_UNVERIFIED_EMAIL=employee@"+hostedWorkforceUnverifiedDomain,
+		"PLYSTRA_TEST_WORKFORCE_DISABLED_EMAIL=employee@"+hostedWorkforceDisabledDomain,
 	)
 	output, err := command.CombinedOutput()
 	browserReport := strings.ReplaceAll(string(output), keycloakUserPassword, "[redacted]")
@@ -128,7 +148,7 @@ func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string) {
 	}
 }
 
-func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email, samlMethod, adminPassword string) {
+func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email, samlMethod, adminPassword string, forceSSO bool) {
 	t.Helper()
 	claims, err := rp.workforce.Sessions.VerifyAccess(t.Context(), rp.session.AccessToken)
 	if err != nil || claims.SpaceID == "" || claims.MemberID == "" {
@@ -195,20 +215,36 @@ func provisionHostedWorkforce(t *testing.T, rp *humanRP, issuer, email, samlMeth
 			rp.host.URL+"/saml/"+connection.Data.ID, connection.Data.RedirectURI)
 	}
 
-	const domain = "workforce.example.test"
-	step("domains.create", map[string]any{
-		"operation": "domains.create", "space_id": space, "domain": domain,
-		"connection_id": connection.Data.ID, "force_sso": true, "covers_subtree": false,
-	})
-	var domainResult struct{ Data enterprise.Domain }
-	rp.publisherPost(t, path+"/domains", map[string]any{
-		"domain": domain, "connection_id": connection.Data.ID, "force_sso": true,
-	}, &domainResult)
-	rp.workforce.DNSResolver = employeeDomainResolver{domainResult.Data.VerificationToken}
-	step("domains.verify", map[string]any{
-		"operation": "domains.verify", "space_id": space, "domain_id": domainResult.Data.ID,
-	})
-	rp.publisherPost(t, path+"/domains/"+domainResult.Data.ID+"/verify", nil, nil)
+	createDomain := func(name string, force bool) enterprise.Domain {
+		t.Helper()
+		step("domains.create", map[string]any{
+			"operation": "domains.create", "space_id": space, "domain": name,
+			"connection_id": connection.Data.ID, "force_sso": force, "covers_subtree": false,
+		})
+		var result struct{ Data enterprise.Domain }
+		rp.publisherPost(t, path+"/domains", map[string]any{
+			"domain": name, "connection_id": connection.Data.ID, "force_sso": force,
+		}, &result)
+		return result.Data
+	}
+	verifyDomain := func(domain enterprise.Domain) {
+		t.Helper()
+		rp.workforce.DNSResolver = employeeDomainResolver{domain.VerificationToken}
+		step("domains.verify", map[string]any{
+			"operation": "domains.verify", "space_id": space, "domain_id": domain.ID,
+		})
+		rp.publisherPost(t, path+"/domains/"+domain.ID+"/verify", nil, nil)
+	}
+	verifyDomain(createDomain("workforce.example.test", forceSSO))
+	if !forceSSO && samlMethod == "" {
+		createDomain(hostedWorkforceUnverifiedDomain, false)
+		disabled := createDomain(hostedWorkforceDisabledDomain, false)
+		verifyDomain(disabled)
+		step("domains.delete", map[string]any{
+			"operation": "domains.delete", "space_id": space, "domain_id": disabled.ID,
+		})
+		client.send(t, http.MethodDelete, path+"/domains/"+disabled.ID, rp.session.AccessToken, "", "", nil).requireStatus(t, http.StatusOK)
+	}
 
 	step("directories.create", map[string]any{
 		"operation": "directories.create", "space_id": space, "name": "Workforce",

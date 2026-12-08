@@ -407,8 +407,10 @@ through the running Auth services.
    challenge. Navigate the user's browser to the advertised authorization endpoint. With an HTTPS
    issuer and a build that includes the hosted bundle, Auth prompts for email, password and any
    enrolled TOTP factor. For a verified domain that requires SSO, Auth sends the user to the
-   configured OIDC or SAML provider and resumes the same browser interaction. The user sees the
-   application name, account and requested information before choosing **Allow sign-in** or **Deny**.
+   configured OIDC or SAML provider. When a verified domain offers optional SSO, the user can
+   choose **Sign in with your organization** after entering their email address. Auth resumes the
+   same browser interaction after SSO. The user sees the application name, account and requested
+   information before choosing **Allow sign-in** or **Deny**.
 3. Receive the browser at the registered callback. Approval includes the code and original state.
    Denial includes `error=access_denied` and the original state.
    Verify state, exchange the code with its original callback and PKCE verifier, and validate
@@ -446,4 +448,5 @@ The workforce gates start disposable Keycloak instances for OIDC and both SAML r
 go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceSAMLReturnsFromKeycloak$' -count=1 -timeout=6m
+go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOptionalSignInFromKeycloak$' -count=1 -timeout=6m
 ```
