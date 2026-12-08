@@ -47,6 +47,7 @@ func TestLoadProductionWithoutMigrationDatabaseURL(t *testing.T) {
 	t.Setenv("PLYSTRA_AUTH_SIGNING_KEY_FILE", "encrypted.pem")
 	t.Setenv("PLYSTRA_AUTH_SMTP_HOST", "smtp.example.test")
 	t.Setenv("PLYSTRA_AUTH_SMTP_FROM", "auth@example.test")
+	t.Setenv("PLYSTRA_AUTH_HEALTH_ADDR", "127.0.0.1:8090")
 
 	for _, tt := range []struct {
 		name string
@@ -65,10 +66,13 @@ func TestLoadProductionWithoutMigrationDatabaseURL(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("PLYSTRA_AUTH_DATABASE_URL", tt.dsn)
-			_, err := Load()
+			config, err := Load()
 			if tt.want == "" {
 				if err != nil {
 					t.Fatal("application-only production configuration returned", err)
+				}
+				if config.HealthAddr != "127.0.0.1:8090" {
+					t.Fatal("application-only production lost its explicit health listen address")
 				}
 				return
 			}

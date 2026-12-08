@@ -23,6 +23,7 @@ type Config struct {
 	HTTPAddr                 string        `env:"PLYSTRA_AUTH_HTTP_ADDR" envDefault:":8080"`
 	ServerAddr               string        `env:"PLYSTRA_AUTH_SERVER_ADDR" envDefault:":8081"`
 	OpsAddr                  string        `env:"PLYSTRA_AUTH_OPS_ADDR" envDefault:"127.0.0.1:8082"`
+	HealthAddr               string        `env:"PLYSTRA_AUTH_HEALTH_ADDR" envDefault:":8090"`
 	DatabaseURL              string        `env:"PLYSTRA_AUTH_DATABASE_URL,required"`
 	MigrationDatabaseURL     string        `env:"PLYSTRA_AUTH_MIGRATION_DATABASE_URL"`
 	Issuer                   string        `env:"PLYSTRA_AUTH_ISSUER,required"`
@@ -51,6 +52,9 @@ func Load() (Config, error) {
 	var c Config
 	if err := env.Parse(&c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	if strings.TrimSpace(c.HealthAddr) == "" {
+		return Config{}, errors.New("PLYSTRA_AUTH_HEALTH_ADDR must be a listen address")
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err

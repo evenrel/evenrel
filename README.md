@@ -44,6 +44,10 @@ curl --fail http://127.0.0.1:8080/.well-known/jwks.json
 | 8082 | Operator authentication and deployment policy | [Operations API](openapi/ops.json) |
 | 8090 | Health, readiness and metrics | `/healthz`, `/readyz`, `/metrics` |
 
+Set `PLYSTRA_AUTH_HEALTH_ADDR=127.0.0.1:8090` on a production host to keep
+health and metrics on loopback. The default `:8090` supports container and
+development networks that enforce their own listener exposure.
+
 ### Separate production database credentials
 
 Run `plystra-auth migrate` in a migration job with the owner-role connection in
