@@ -1307,6 +1307,7 @@ func parseSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIMCollec
 		filter.PhonePresent = filter.PhonePresent || part.PhonePresent
 		for _, pair := range [][2]*string{
 			{&filter.ID, &part.ID}, {&filter.Name, &part.Name}, {&filter.DisplayName, &part.DisplayName}, {&filter.DisplayNameFragment, &part.DisplayNameFragment},
+			{&filter.Title, &part.Title},
 			{&filter.Email, &part.Email}, {&filter.EmailType, &part.EmailType}, {&filter.Phone, &part.Phone}, {&filter.PhoneType, &part.PhoneType}, {&filter.ExternalID, &part.ExternalID},
 			{&filter.EmailPathType, &part.EmailPathType}, {&filter.EmailPathValue, &part.EmailPathValue},
 			{&filter.PhonePathType, &part.PhonePathType}, {&filter.PhonePathValue, &part.PhonePathValue},
@@ -1459,6 +1460,7 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 	phone := nameAttribute == "userName" && strings.EqualFold(attribute, "phoneNumbers.value")
 	phoneType := nameAttribute == "userName" && strings.EqualFold(attribute, "phoneNumbers.type")
 	display := nameAttribute == "userName" && strings.EqualFold(attribute, "displayName")
+	title := nameAttribute == "userName" && strings.EqualFold(attribute, "title")
 	operator = strings.ToLower(operator)
 	displayNameFragment := strings.EqualFold(attribute, "displayName") && (operator == "co" || operator == "sw" || operator == "ew")
 	member := nameAttribute == "displayName" && strings.EqualFold(attribute, "members.value")
@@ -1470,7 +1472,7 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 		filter.EmailPresent, filter.PhonePresent = email, phone
 		return filter, nil
 	}
-	if (!id && !external && !active && !email && !emailType && !phone && !phoneType && !display && !member && !group && !strings.EqualFold(attribute, nameAttribute)) ||
+	if (!id && !external && !active && !email && !emailType && !phone && !phoneType && !display && !title && !member && !group && !strings.EqualFold(attribute, nameAttribute)) ||
 		(operator != "eq" && !displayNameFragment) {
 		return filter, apierr.New("invalid_filter", "the SCIM filter attribute or operator is unsupported")
 	}
@@ -1537,6 +1539,11 @@ func parseSingleSCIMCollectionFilter(raw, nameAttribute string) (enterprise.SCIM
 			return filter, apierr.New("invalid_filter", "the displayName filter value is too long")
 		}
 		filter.DisplayName = value
+	case title:
+		if !enterprise.ValidSCIMProfileText(value) {
+			return filter, apierr.New("invalid_filter", "the title filter value is invalid")
+		}
+		filter.Title = value
 	case nameAttribute == "userName":
 		value = strings.ToLower(value)
 		if !enterprise.ValidSCIMUserName(value) {

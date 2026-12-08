@@ -552,7 +552,10 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	}
 	quotedName := `"back\\slash"@example.test`
 	const quotedUserExternalID = `HR "Employee"\Case`
-	quoted := provision("Users", map[string]any{"externalId": quotedUserExternalID, "userName": quotedName, "active": true})
+	quoted := provision("Users", map[string]any{
+		"externalId": quotedUserExternalID, "userName": quotedName, "title": "Σ and K Director%_", "active": true,
+	})
+	const titleFilter = `title eq "ς AND k director%_"`
 	quotedLiteral, err := json.Marshal(quotedName)
 	if err != nil {
 		t.Fatal("encode quoted username")
@@ -581,8 +584,34 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	}
 	for _, baseURL := range []string{principalURL, peerURL} {
 		lookupQuoted(baseURL, scimPath, directory.Token, quotedFilter+" and active eq true", 1)
+		lookupQuoted(baseURL, scimPath, directory.Token, titleFilter+" and active eq true", 1)
 	}
 	lookupQuoted(peerURL, otherPath, otherDirectory.Token, quotedFilter, 0)
+	lookupQuoted(peerURL, otherPath, otherDirectory.Token, titleFilter, 0)
+	lookupQuoted(peerURL, scimPath, directory.Token, `title eq "ς AND k director"`, 0)
+	request(peerURL, http.MethodGet, otherPath+"/Users?"+url.Values{"filter": {titleFilter}}.Encode(),
+		directory.Token, "", "", nil, http.StatusUnauthorized)
+	request(peerURL, http.MethodGet, scimPath+"/Groups?"+url.Values{"filter": {titleFilter}}.Encode(),
+		directory.Token, "", "", nil, http.StatusBadRequest)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		path := scimPath + "/Users"
+		var body any
+		if method == http.MethodGet {
+			path += "?" + url.Values{"filter": {titleFilter}, "count": {"0"}}.Encode()
+		} else {
+			path += "/.search"
+			body = map[string]any{"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:SearchRequest"},
+				"filter": titleFilter, "count": 0}
+		}
+		result := request(peerURL, method, path, directory.Token, scimType, "", body, http.StatusOK)
+		var page struct {
+			Total     int               `json:"totalResults"`
+			Resources []json.RawMessage `json:"Resources"`
+		}
+		if err := json.Unmarshal(result.body, &page); err != nil || page.Total != 1 || len(page.Resources) != 0 {
+			t.Fatalf("%s title count did not report the match without returning a resource", method)
+		}
+	}
 	request(peerURL, http.MethodGet, otherPath+"/Users?"+url.Values{"filter": {quotedFilter}}.Encode(), directory.Token, "", "", nil, http.StatusUnauthorized)
 	request(principalURL, http.MethodGet, scimPath+"/Users?"+url.Values{"filter": {quotedFilter + " or active eq true"}}.Encode(), directory.Token, "", "", nil, http.StatusBadRequest)
 	quotedExternalIDLiteral, err := json.Marshal(quotedUserExternalID)
@@ -605,9 +634,12 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	}
 	lookupQuoted(principalURL, scimPath, directory.Token, quotedFilter+" and active eq false", 1)
 	lookupQuoted(peerURL, scimPath, directory.Token, quotedFilter+" and active eq true", 0)
+	lookupQuoted(principalURL, scimPath, directory.Token, titleFilter+" and active eq false", 1)
+	lookupQuoted(peerURL, scimPath, directory.Token, titleFilter+" and active eq true", 0)
 	request(principalURL, http.MethodDelete, quotedPath, directory.Token, "", quotedInactive.Meta.Version, nil, http.StatusNoContent)
 	lookupQuoted(peerURL, scimPath, directory.Token, quotedFilter, 0)
 	lookupQuoted(peerURL, scimPath, directory.Token, quotedExternalIDFilter, 0)
+	lookupQuoted(peerURL, scimPath, directory.Token, titleFilter, 0)
 	for _, foreignFilter := range []string{`emails.value eq "WORK@EXAMPLE.TEST"`, `displayName eq "COVERED ς WORKER"`,
 		`emails.value eq "WORK@EXAMPLE.TEST" and active eq true`} {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -781,6 +813,8 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupPhone("TEL:+1-201-555-0123", true)
 	lookupPhone("+1 202 555 0180", false)
 	lookupDisplay("COVERED ς WORKER", true)
+	lookupProfile("title", "STAFF ENGINEER", false)
+	lookupProfile("title", "PRINCIPAL ENGINEER", true)
 	repeated := scimDeltaProcessResource(t, patchUser(covered.Meta.Version, []map[string]any{duplicateEmail}, http.StatusOK))
 	if covered.Meta.LastModified == "" || repeated.Meta != covered.Meta {
 		t.Fatal("repeating an existing user email changed the resource metadata")
@@ -1515,7 +1549,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	}
 	unavailable = request(principalURL, http.MethodPost, scimPath+"/Users/.search", directory.Token, scimType, "", map[string]any{
 		"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:SearchRequest"},
-		"filter":  `groups.value eq "` + first.ID + `" and active eq true`,
+		"filter":  `groups.value eq "` + first.ID + `" and title eq "Principal Engineer" and active eq true`,
 	}, http.StatusServiceUnavailable, http.Header{"Idempotency-Key": {"lookup-conjunction"}})
 	if strings.Contains(string(unavailable.body), covered.ID) || !strings.Contains(string(unavailable.body), `"status":"503"`) {
 		t.Fatal("database outage exposed a conjunctive search result")
