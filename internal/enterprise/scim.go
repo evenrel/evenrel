@@ -79,6 +79,7 @@ type SCIMCollectionFilter struct {
 	DisplayName         string
 	DisplayNameFragment string
 	DisplayNameMatch    string
+	Title               string
 	Email               string
 	EmailType           string
 	EmailPathType       string
@@ -207,6 +208,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 	}
 	displayName, displayNameFoldFrom, displayNameFoldTo := scimCaseFold(filter.DisplayName)
 	displayNameFragment, displayNameFragmentFoldFrom, displayNameFragmentFoldTo := scimCaseFold(filter.DisplayNameFragment)
+	title, titleFoldFrom, titleFoldTo := scimCaseFold(filter.Title)
 	phone, phoneFoldFrom, phoneFoldTo := scimCaseFold(filter.Phone)
 	emailType, emailTypeFoldFrom, emailTypeFoldTo := scimCaseFold(filter.EmailType)
 	phoneType, phoneTypeFoldFrom, phoneTypeFoldTo := scimCaseFold(filter.PhoneType)
@@ -218,6 +220,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterUserName: filter.Name,
 			FilterUserDisplayName: displayName, FilterUserDisplayNameFoldFrom: displayNameFoldFrom, FilterUserDisplayNameFoldTo: displayNameFoldTo,
 			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
+			FilterTitle: title, FilterTitleFoldFrom: titleFoldFrom, FilterTitleFoldTo: titleFoldTo,
 			FilterEmail: filter.Email, FilterEmailType: emailType, FilterEmailTypeFoldFrom: emailTypeFoldFrom, FilterEmailTypeFoldTo: emailTypeFoldTo,
 			FilterEmailPathType: emailPathType, FilterEmailPathTypeFoldFrom: emailPathTypeFoldFrom, FilterEmailPathTypeFoldTo: emailPathTypeFoldTo, FilterEmailPathValue: filter.EmailPathValue,
 			FilterPhone: phone, FilterPhoneFoldFrom: phoneFoldFrom, FilterPhoneFoldTo: phoneFoldTo,
@@ -234,6 +237,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterUserName: filter.Name,
 			FilterUserDisplayName: displayName, FilterUserDisplayNameFoldFrom: displayNameFoldFrom, FilterUserDisplayNameFoldTo: displayNameFoldTo,
 			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
+			FilterTitle: title, FilterTitleFoldFrom: titleFoldFrom, FilterTitleFoldTo: titleFoldTo,
 			FilterEmail: filter.Email, FilterEmailType: emailType, FilterEmailTypeFoldFrom: emailTypeFoldFrom, FilterEmailTypeFoldTo: emailTypeFoldTo,
 			FilterEmailPathType: emailPathType, FilterEmailPathTypeFoldFrom: emailPathTypeFoldFrom, FilterEmailPathTypeFoldTo: emailPathTypeFoldTo, FilterEmailPathValue: filter.EmailPathValue,
 			FilterPhone: phone, FilterPhoneFoldFrom: phoneFoldFrom, FilterPhoneFoldTo: phoneFoldTo,

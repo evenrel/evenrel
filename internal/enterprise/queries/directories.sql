@@ -65,6 +65,7 @@ WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
   AND (sqlc.arg(filter_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_id))
   AND (sqlc.arg(filter_user_name)::text = '' OR du.user_name = sqlc.arg(filter_user_name))
   AND (sqlc.arg(filter_user_display_name)::text = '' OR translate(du.display_name, sqlc.arg(filter_user_display_name_fold_from)::text, sqlc.arg(filter_user_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_user_display_name)::text)
+  AND (sqlc.arg(filter_title)::text = '' OR translate(du.scim_title, sqlc.arg(filter_title_fold_from)::text, sqlc.arg(filter_title_fold_to)::text) COLLATE "C" = sqlc.arg(filter_title)::text)
   AND CASE sqlc.arg(filter_display_name_match)::text
     WHEN '' THEN true
     WHEN 'co' THEN strpos(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text) > 0
@@ -114,6 +115,7 @@ WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
   AND (sqlc.arg(filter_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_id))
   AND (sqlc.arg(filter_user_name)::text = '' OR du.user_name = sqlc.arg(filter_user_name))
   AND (sqlc.arg(filter_user_display_name)::text = '' OR translate(du.display_name, sqlc.arg(filter_user_display_name_fold_from)::text, sqlc.arg(filter_user_display_name_fold_to)::text) COLLATE "C" = sqlc.arg(filter_user_display_name)::text)
+  AND (sqlc.arg(filter_title)::text = '' OR translate(du.scim_title, sqlc.arg(filter_title_fold_from)::text, sqlc.arg(filter_title_fold_to)::text) COLLATE "C" = sqlc.arg(filter_title)::text)
   AND CASE sqlc.arg(filter_display_name_match)::text
     WHEN '' THEN true
     WHEN 'co' THEN strpos(translate(du.display_name, sqlc.arg(filter_display_name_fragment_fold_from)::text, sqlc.arg(filter_display_name_fragment_fold_to)::text) COLLATE "C", sqlc.arg(filter_display_name_fragment)::text) > 0
