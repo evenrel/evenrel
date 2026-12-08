@@ -12,7 +12,8 @@ import (
 )
 
 const consumeEmailVerificationToken = `-- name: ConsumeEmailVerificationToken :one
-UPDATE email_verification_tokens SET consumed_at = now() WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > now() RETURNING user_id
+UPDATE email_verification_tokens SET consumed_at = clock_timestamp()
+WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > clock_timestamp() RETURNING user_id
 `
 
 type ConsumeEmailVerificationTokenParams struct {
@@ -95,6 +96,20 @@ func (q *Queries) CreatePasswordResetToken(ctx context.Context, arg CreatePasswo
 		arg.TokenHash,
 		arg.ExpiresAt,
 	)
+	return err
+}
+
+const expirePendingEmailVerificationTokens = `-- name: ExpirePendingEmailVerificationTokens :exec
+UPDATE email_verification_tokens SET expires_at = clock_timestamp()
+WHERE user_id = $1 AND consumed_at IS NULL AND expires_at > clock_timestamp()
+`
+
+type ExpirePendingEmailVerificationTokensParams struct {
+	UserID string `json:"user_id"`
+}
+
+func (q *Queries) ExpirePendingEmailVerificationTokens(ctx context.Context, arg ExpirePendingEmailVerificationTokensParams) error {
+	_, err := q.db.Exec(ctx, expirePendingEmailVerificationTokens, arg.UserID)
 	return err
 }
 

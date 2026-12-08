@@ -189,6 +189,12 @@ type VerifyEmailInput struct {
 		Token string `json:"token"`
 	}
 }
+type ResendEmailInput struct {
+	Body struct {
+		Email    string        `json:"email" minLength:"1" maxLength:"320"`
+		Password secret.String `json:"password" minLength:"1" maxLength:"1024"`
+	}
+}
 type GenericOutput struct {
 	Body struct {
 		Data struct {
@@ -256,6 +262,7 @@ func (a *API) Register(api huma.API) {
 	route.Register(api, route.NewSpec("auth.sessions.list", "GET", "/v1/me/sessions", route.Principal, "", []route.Subject{route.User}), a.listSessions)
 	route.Register(api, route.NewSpec("auth.sessions.revoke", "DELETE", "/v1/me/sessions/{id}", route.Principal, "", []route.Subject{route.User}), a.revokeSession)
 	route.Register(api, route.NewSpec("auth.email_verify", "POST", "/v1/auth/email/verify", route.Principal, "", []route.Subject{route.Public}), a.verifyEmail)
+	route.Register(api, route.NewSpec("auth.email_resend", "POST", "/v1/auth/email/resend", route.Principal, "", []route.Subject{route.Public}), a.resendEmail)
 	route.Register(api, route.NewSpec("auth.password_forgot", "POST", "/v1/auth/password/forgot", route.Principal, "", []route.Subject{route.Public}), a.passwordResetRequest)
 	route.Register(api, route.NewSpec("auth.password_reset", "POST", "/v1/auth/password/reset", route.Principal, "", []route.Subject{route.Public}), a.passwordResetConfirm)
 	a.registerAgentRoutes(api)
@@ -788,6 +795,14 @@ func (a *API) verifyEmail(ctx context.Context, in *VerifyEmailInput) (*GenericOu
 	}
 	if e := a.Accounts.VerifyEmail(ctx, in.Body.Token, requestinfo.Get(ctx).IP); e != nil {
 		return nil, e
+	}
+	out := &GenericOutput{}
+	out.Body.Data.Accepted = true
+	return out, nil
+}
+func (a *API) resendEmail(ctx context.Context, in *ResendEmailInput) (*GenericOutput, error) {
+	if err := a.Accounts.ResendEmailVerification(ctx, in.Body.Email, in.Body.Password.Value(), requestinfo.Get(ctx).IP); err != nil {
+		return nil, err
 	}
 	out := &GenericOutput{}
 	out.Body.Data.Accepted = true

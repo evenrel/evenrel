@@ -451,6 +451,10 @@ Each account page must use an absolute HTTPS URL with a host and without user in
 or fragment. The service appends the one-time token as `#token=…`. The application reads the
 fragment and submits the token using the public principal API at `/v1/auth/email/verify` or
 `/v1/auth/password/reset`. The reset request also requires the new password.
+To recover a missing or expired verification email, submit the email address and
+account password to `POST /v1/auth/email/resend`. It acknowledges the request and
+queues a new link for an unverified pending account after checking its password.
+The new delivery and the expiration of older links commit together.
 
 These settings apply to the identity deployment. The default display name is EvenRel. For
 each message whose URL is unset, mail includes the token for manual entry. A deployment's

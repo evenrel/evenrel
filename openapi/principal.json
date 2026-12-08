@@ -3379,6 +3379,26 @@
         ],
         "type": "object"
       },
+      "ResendEmailInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "minLength": 1,
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
       "ResetConfirmInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -4521,6 +4541,44 @@
           }
         },
         "summary": "approvals.reject"
+      }
+    },
+    "/v1/auth/email/resend": {
+      "post": {
+        "operationId": "auth.email_resend",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendEmailInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.email_resend"
       }
     },
     "/v1/auth/email/verify": {

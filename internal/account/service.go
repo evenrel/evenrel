@@ -18,7 +18,6 @@ import (
 	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/ids"
 	"github.com/plystra/auth/internal/mail"
-	"github.com/plystra/auth/internal/secret"
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/session"
 	"github.com/plystra/auth/internal/space"
@@ -164,15 +163,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 			}
 		}
 		if requireEmailVerification {
-			verification, verificationHash, err := opaqueToken("ev_")
-			if err != nil {
-				return err
-			}
-			expiresAt := time.Now().UTC().Add(24 * time.Hour)
-			if err := q.CreateEmailVerificationToken(ctx, db.CreateEmailVerificationTokenParams{ID: string(ids.New[ids.ID]("evt")), UserID: u.ID, TokenHash: verificationHash, ExpiresAt: pgTime(expiresAt)}); err != nil {
-				return err
-			}
-			if err := s.Mailer.EnqueueVerificationTx(ctx, q, email, secret.New(verification), expiresAt); err != nil {
+			if err := s.enqueueEmailVerificationTx(ctx, q, u.ID, email); err != nil {
 				return err
 			}
 		}

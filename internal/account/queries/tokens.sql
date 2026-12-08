@@ -2,10 +2,15 @@
 INSERT INTO email_verification_tokens (id, user_id, token_hash, expires_at) VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(token_hash), sqlc.arg(expires_at));
 
 -- name: ConsumeEmailVerificationToken :one
-UPDATE email_verification_tokens SET consumed_at = now() WHERE token_hash = sqlc.arg(token_hash) AND consumed_at IS NULL AND expires_at > now() RETURNING user_id;
+UPDATE email_verification_tokens SET consumed_at = clock_timestamp()
+WHERE token_hash = sqlc.arg(token_hash) AND consumed_at IS NULL AND expires_at > clock_timestamp() RETURNING user_id;
 
 -- name: GetEmailVerificationTokenUser :one
 SELECT user_id FROM email_verification_tokens WHERE token_hash = sqlc.arg(token_hash) AND consumed_at IS NULL AND expires_at > now();
+
+-- name: ExpirePendingEmailVerificationTokens :exec
+UPDATE email_verification_tokens SET expires_at = clock_timestamp()
+WHERE user_id = sqlc.arg(user_id) AND consumed_at IS NULL AND expires_at > clock_timestamp();
 
 -- name: CreatePasswordResetToken :exec
 INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at) VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(token_hash), sqlc.arg(expires_at));

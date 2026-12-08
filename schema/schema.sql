@@ -2211,3 +2211,7 @@ CREATE TABLE oidc_workspace_bootstraps (
 
 GRANT SELECT, INSERT ON oidc_workspace_bootstraps TO plystra_auth_app;
 REVOKE UPDATE, DELETE ON oidc_workspace_bootstraps FROM plystra_auth_app;
+
+CREATE INDEX email_verification_tokens_pending_user_idx
+    ON email_verification_tokens (user_id, expires_at)
+    WHERE consumed_at IS NULL;

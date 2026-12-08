@@ -41,24 +41,78 @@ func (s *Service) CreatePendingInvitedUserTx(ctx context.Context, q *db.Queries,
 	if err != nil {
 		return User{}, err
 	}
-	verification, verificationHash, err := opaqueToken("ev_")
-	if err != nil {
-		return User{}, err
-	}
-	expiresAt := time.Now().UTC().Add(24 * time.Hour)
-	if err := q.CreateEmailVerificationToken(ctx, db.CreateEmailVerificationTokenParams{
-		ID: string(ids.New[ids.ID]("evt")), UserID: u.ID,
-		TokenHash: verificationHash, ExpiresAt: pgTime(expiresAt),
-	}); err != nil {
-		return User{}, err
-	}
-	if err := s.Mailer.EnqueueVerificationTx(ctx, q, email, secret.New(verification), expiresAt); err != nil {
+	if err := s.enqueueEmailVerificationTx(ctx, q, u.ID, email); err != nil {
 		return User{}, err
 	}
 	if err := audit.Write(ctx, q, "public", u.ID, "auth.register", u.ID, "success"); err != nil {
 		return User{}, err
 	}
 	return toPublicUser(u.ID, u.Email, false, u.Status, u.CreatedAt.Time), nil
+}
+
+func (s *Service) enqueueEmailVerificationTx(ctx context.Context, q *db.Queries, userID, email string) error {
+	verification, verificationHash, err := opaqueToken("ev_")
+	if err != nil {
+		return err
+	}
+	expiresAt := time.Now().UTC().Add(24 * time.Hour)
+	if err := q.CreateEmailVerificationToken(ctx, db.CreateEmailVerificationTokenParams{
+		ID: string(ids.New[ids.ID]("evt")), UserID: userID,
+		TokenHash: verificationHash, ExpiresAt: pgTime(expiresAt),
+	}); err != nil {
+		return err
+	}
+	return s.Mailer.EnqueueVerificationTx(ctx, q, email, secret.New(verification), expiresAt)
+}
+
+// ResendEmailVerification replaces the link for a pending account after password proof.
+// An ineligible account or incorrect password produces the same public result.
+func (s *Service) ResendEmailVerification(ctx context.Context, email, password string, ip net.IP) error {
+	email = strings.TrimSpace(strings.ToLower(email))
+	if !validEmail(email) || password == "" || len(password) > security.MaxPasswordBytes {
+		return apierr.New("invalid_request", "a valid email and password are required")
+	}
+	if s.Mailer == nil {
+		return apierr.New("UNAVAILABLE", "email verification delivery is unavailable")
+	}
+	if err := s.allowLoginRateLimits(ctx, email, ip); err != nil {
+		return err
+	}
+	user, err := s.Store.Queries().GetUserByEmail(ctx, db.GetUserByEmailParams{EmailNormalized: email})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Do equivalent password work before returning the generic acknowledgement.
+		_, err = s.Passwords.Hash(password)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if !s.Passwords.Verify(password, user.PasswordHash) || user.Status != "pending" || user.EmailVerifiedAt.Valid || user.PasswordResetRequiredAt.Valid {
+		return nil
+	}
+	if err := s.allowRateLimit(ctx, "verify:resend:account", user.ID, 3, time.Hour); err != nil {
+		return err
+	}
+	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		current, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: user.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if current.Status != "pending" || current.EmailVerifiedAt.Valid || current.PasswordResetRequiredAt.Valid ||
+			current.EmailNormalized != email || current.PasswordHash != user.PasswordHash {
+			return nil
+		}
+		if err := q.ExpirePendingEmailVerificationTokens(ctx, db.ExpirePendingEmailVerificationTokensParams{UserID: current.ID}); err != nil {
+			return err
+		}
+		if err := s.enqueueEmailVerificationTx(ctx, q, current.ID, current.Email); err != nil {
+			return err
+		}
+		return audit.Write(ctx, q, "public", current.ID, "auth.email.resend", current.ID, "success")
+	})
 }
 func (s *Service) CreateEmailVerification(ctx context.Context, userID string) (string, error) {
 	raw, hash, e := opaqueToken("ev_")
@@ -78,7 +132,8 @@ func (s *Service) VerifyEmail(ctx context.Context, raw string, ips ...net.IP) er
 		return err
 	}
 	accountID := "token:" + base64.RawURLEncoding.EncodeToString(sum[:])
-	if userID, err := s.Store.Queries().GetEmailVerificationTokenUser(ctx, db.GetEmailVerificationTokenUserParams{TokenHash: sum[:]}); err == nil {
+	userID, err := s.Store.Queries().GetEmailVerificationTokenUser(ctx, db.GetEmailVerificationTokenUserParams{TokenHash: sum[:]})
+	if err == nil {
 		accountID = "account:" + userID
 		if err := s.allowRateLimit(ctx, "verify:account", userID, 10, time.Hour); err != nil {
 			return err
@@ -89,13 +144,21 @@ func (s *Service) VerifyEmail(ctx context.Context, raw string, ips ...net.IP) er
 	if err := s.allowRateLimit(ctx, "verify:pair", ip+":"+accountID, 5, time.Hour); err != nil {
 		return err
 	}
-	var userID string
+	if userID == "" {
+		return apierr.New("invalid_grant", "verification token is invalid or expired")
+	}
 	e := s.Store.InTx(ctx, func(q *db.Queries) error {
-		v, e := q.ConsumeEmailVerificationToken(ctx, db.ConsumeEmailVerificationTokenParams{TokenHash: sum[:]})
+		// Resend and verification both lock the account before touching its tokens.
+		user, e := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: userID})
 		if e != nil {
 			return e
 		}
-		userID = v
+		if user.Status != "pending" {
+			return pgx.ErrNoRows
+		}
+		if _, e := q.ConsumeEmailVerificationToken(ctx, db.ConsumeEmailVerificationTokenParams{TokenHash: sum[:]}); e != nil {
+			return e
+		}
 		if _, e = q.MarkEmailVerified(ctx, db.MarkEmailVerifiedParams{ID: userID}); e != nil {
 			return e
 		}
