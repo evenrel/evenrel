@@ -265,7 +265,7 @@ func serve(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("configure SMTP delivery: %w", err)
 		}
-		mailSvc, err = mail.New(secret.New(dataKey), st.Jobs, sender, mail.AccountPresentation{
+		mailSvc, err = mail.NewWithAccountPresentation(secret.New(dataKey), st.Jobs, sender, mail.AccountPresentation{
 			Name: c.AccountName, VerifyEmailURL: c.EmailVerifyURL, ResetPasswordURL: c.PasswordResetURL,
 		})
 		if err != nil {

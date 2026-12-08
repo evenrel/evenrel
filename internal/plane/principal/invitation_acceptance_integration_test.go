@@ -118,7 +118,7 @@ func TestNewUserInvitationRegistrationAndVerificationThroughPrincipalHTTP(t *tes
 		t.Fatal(err)
 	}
 	sender := &invitationMailSender{body: make(chan string, 1)}
-	mailer, err := mail.New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, mail.AccountPresentation{})
+	mailer, err := mail.New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender)
 	if err != nil {
 		t.Fatal(err)
 	}

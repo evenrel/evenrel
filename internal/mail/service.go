@@ -41,7 +41,11 @@ type delivery struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func New(dataKey secret.String, jobClient *jobs.Client, sender Sender, presentation AccountPresentation) (*Service, error) {
+func New(dataKey secret.String, jobClient *jobs.Client, sender Sender) (*Service, error) {
+	return NewWithAccountPresentation(dataKey, jobClient, sender, AccountPresentation{})
+}
+
+func NewWithAccountPresentation(dataKey secret.String, jobClient *jobs.Client, sender Sender, presentation AccountPresentation) (*Service, error) {
 	if len(dataKey.Value()) != 32 || jobClient == nil || sender == nil {
 		return nil, errors.New("mail delivery requires a 32-byte data key, jobs, and SMTP sender")
 	}

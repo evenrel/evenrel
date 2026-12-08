@@ -59,7 +59,7 @@ func TestVerificationMailIsEncryptedInRiverAndDelivered(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	sender := &captureSender{sent: make(chan sentMessage, 1)}
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{})
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestVerificationMailJobRollsBackWithBusinessTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, &captureSender{sent: make(chan sentMessage, 1)}, AccountPresentation{})
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, &captureSender{sent: make(chan sentMessage, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestPasswordResetMailIsEncryptedAndDelivered(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	sender := &captureSender{sent: make(chan sentMessage, 1)}
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{})
+	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestAccountMailUsesConfiguredLinksAndName(t *testing.T) {
 	}
 	t.Cleanup(st.Close)
 	sender := &captureSender{sent: make(chan sentMessage, 1)}
-	svc, err := New(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{
+	svc, err := NewWithAccountPresentation(secret.New(strings.Repeat("d", 32)), st.Jobs, sender, AccountPresentation{
 		Name:             "Example Workspace",
 		VerifyEmailURL:   "https://accounts.example.test/verify-email",
 		ResetPasswordURL: "https://accounts.example.test/reset-password",

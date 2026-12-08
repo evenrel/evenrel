@@ -1065,7 +1065,7 @@ func (testMailSender) Send(context.Context, string, string, string) error { retu
 
 func newTestMailer(t *testing.T, st *store.Store) *mail.Service {
 	t.Helper()
-	mailer, err := mail.New(secret.New(strings.Repeat("d", 32)), st.Jobs, testMailSender{}, mail.AccountPresentation{})
+	mailer, err := mail.New(secret.New(strings.Repeat("d", 32)), st.Jobs, testMailSender{})
 	if err != nil {
 		t.Fatal(err)
 	}
