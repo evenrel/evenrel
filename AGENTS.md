@@ -1,6 +1,6 @@
-# Plystra Auth implementation rules
+# EvenRel implementation rules
 
-This repository implements Plystra Auth, including the Go service, CLI, and same-origin hosted authentication in `web/hosted/`. Read `../auth-docs/tech-stack.md` before changing architecture. The public management contracts are the principal and operations APIs. The source for self-hosted console guidance is `skills/plystra-auth-admin/`. The managed Auth administration frontend belongs to `plystra/cloud-web`. See the delivery decision in `../auth-docs/decisions.md`.
+This repository implements EvenRel, including the Go service, CLI, and same-origin hosted authentication in `web/hosted/`. Read `../auth-docs/tech-stack.md` before changing architecture. The public management contracts are the principal and operations APIs. The source for self-hosted console guidance is `skills/plystra-auth-admin/`. The managed EvenRel administration frontend belongs to `plystra/cloud-web`. See the delivery decision in `../auth-docs/decisions.md`.
 
 - Go 1.26+, PostgreSQL 17+, pgx v5, Huma v2, sqlc, goose v3, River, jwx v3, and `caarlos0/env/v11` are the fixed stack.
 - SQL migrations are the schema source of truth. Queries live in `internal/<domain>/queries/*.sql` and generated sqlc output is never edited.

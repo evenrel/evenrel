@@ -36,7 +36,7 @@ import (
 func TestPasskeyEnrollmentHTTPValidatesOriginSessionAndOneTimeChallenge(t *testing.T) {
 	ctx := context.Background()
 	st, authz, actor, _, sessions, signer := newPrincipalFixture(t)
-	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "Plystra Auth", RPOrigins: []string{"https://auth.test"}})
+	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "EvenRel", RPOrigins: []string{"https://auth.test"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestPasskeyEnrollmentHTTPValidatesOriginSessionAndOneTimeChallenge(t *testi
 func TestPasskeyEnrollmentRejectsWrongOriginAndExpiredChallenge(t *testing.T) {
 	ctx := context.Background()
 	st, authz, actor, _, sessions, signer := newPrincipalFixture(t)
-	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "Plystra Auth", RPOrigins: []string{"https://auth.test"}})
+	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "EvenRel", RPOrigins: []string{"https://auth.test"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestPasskeyEnrollmentRejectsWrongOriginAndExpiredChallenge(t *testing.T) {
 func TestPasskeyEnrollmentConcurrentFinishAndAuditRollback(t *testing.T) {
 	ctx := context.Background()
 	st, _, actor, _, sessions, _ := newPrincipalFixture(t)
-	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "Plystra Auth", RPOrigins: []string{"https://auth.test"}})
+	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "EvenRel", RPOrigins: []string{"https://auth.test"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestPasskeyEnrollmentConcurrentFinishAndAuditRollback(t *testing.T) {
 func TestPasskeyFirstFactorSignInRejectsClonesAndPreservesAMR(t *testing.T) {
 	ctx := context.Background()
 	st, authz, actor, _, sessions, signer := newPrincipalFixture(t)
-	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "Plystra Auth", RPOrigins: []string{"https://auth.test"}})
+	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "EvenRel", RPOrigins: []string{"https://auth.test"}})
 	if err != nil {
 		t.Fatal(err)
 	}

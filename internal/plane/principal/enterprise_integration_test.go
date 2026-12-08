@@ -419,7 +419,7 @@ func TestForcedSSODomainRejectsOutstandingAuthenticatorAttempts(t *testing.T) {
 	ctx := t.Context()
 	st, authz, owner, spaceID, sessions, _ := newPrincipalFixture(t)
 	const userID, email, password = "usr_principal_actor", "principal-actor@example.test", "fixture-only-password"
-	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "Plystra Auth", RPOrigins: []string{"https://auth.test"}})
+	web, err := webauthn.New(&webauthn.Config{RPID: "auth.test", RPDisplayName: "EvenRel", RPOrigins: []string{"https://auth.test"}})
 	if err != nil {
 		t.Fatal(err)
 	}
