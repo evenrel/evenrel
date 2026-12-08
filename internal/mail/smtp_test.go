@@ -13,7 +13,7 @@ func TestSMTPImplicitTLSBeginsBeforeServerGreeting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	deadline := time.Now().Add(5 * time.Second)
 	if err := listener.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestSMTPImplicitTLSBeginsBeforeServerGreeting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetReadDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
