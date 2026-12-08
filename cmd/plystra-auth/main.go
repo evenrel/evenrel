@@ -259,8 +259,12 @@ func serve(ctx context.Context) error {
 	var mailSvc *mail.Service
 	if c.SMTPHost != "" {
 		sender, err := mail.NewSMTPTransport(mail.SMTPConfig{
-			Host: c.SMTPHost, Port: c.SMTPPort, From: c.SMTPFrom,
-			Username: c.SMTPUsername, Password: secret.New(c.SMTPPassword),
+			Host:        c.SMTPHost,
+			Port:        c.SMTPPort,
+			ImplicitTLS: c.SMTPImplicitTLS,
+			From:        c.SMTPFrom,
+			Username:    c.SMTPUsername,
+			Password:    secret.New(c.SMTPPassword),
 		})
 		if err != nil {
 			return fmt.Errorf("configure SMTP delivery: %w", err)

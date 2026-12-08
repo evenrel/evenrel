@@ -33,6 +33,7 @@ type Config struct {
 	SigningKeyEncryptionKey  string        `env:"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY,required"`
 	SMTPHost                 string        `env:"PLYSTRA_AUTH_SMTP_HOST"`
 	SMTPPort                 int           `env:"PLYSTRA_AUTH_SMTP_PORT" envDefault:"587"`
+	SMTPImplicitTLS          bool          `env:"PLYSTRA_AUTH_SMTP_IMPLICIT_TLS"`
 	SMTPFrom                 string        `env:"PLYSTRA_AUTH_SMTP_FROM"`
 	SMTPUsername             string        `env:"PLYSTRA_AUTH_SMTP_USERNAME"`
 	SMTPPassword             string        `env:"PLYSTRA_AUTH_SMTP_PASSWORD"`

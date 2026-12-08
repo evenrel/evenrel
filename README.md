@@ -460,7 +460,9 @@ PLYSTRA_AUTH_PASSWORD_RESET_URL=https://accounts.example.test/reset-password
 ```
 
 The name appears in verification and recovery mail and on new TOTP authenticator entries.
-SMTP delivery uses the separately configured `PLYSTRA_AUTH_SMTP_FROM` address and STARTTLS.
+SMTP uses the separately configured `PLYSTRA_AUTH_SMTP_FROM` address and requires TLS.
+The default uses STARTTLS. For an implicit TLS endpoint, set
+`PLYSTRA_AUTH_SMTP_IMPLICIT_TLS=true` and the provider's port, commonly `465`.
 Each account page must use an absolute HTTPS URL with a host and without user info, query,
 or fragment. The service appends the one-time token as `#token=…`. The application reads the
 fragment and submits the token using the public principal API at `/v1/auth/email/verify` or

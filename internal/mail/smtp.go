@@ -12,11 +12,12 @@ import (
 )
 
 type SMTPConfig struct {
-	Host     string
-	Port     int
-	Username string
-	Password secret.String
-	From     string
+	Host        string
+	Port        int
+	ImplicitTLS bool
+	Username    string
+	Password    secret.String
+	From        string
 }
 
 type SMTPTransport struct{ config SMTPConfig }
@@ -38,8 +39,12 @@ func (s *SMTPTransport) Send(ctx context.Context, to, subject, body string) erro
 	}
 	options := []gomail.Option{
 		gomail.WithPort(s.config.Port),
-		gomail.WithTLSPortPolicy(gomail.TLSMandatory),
 		gomail.WithTimeout(10 * time.Second),
+	}
+	if s.config.ImplicitTLS {
+		options = append(options, gomail.WithSSL())
+	} else {
+		options = append(options, gomail.WithTLSPortPolicy(gomail.TLSMandatory))
 	}
 	if s.config.Username != "" {
 		options = append(options,
