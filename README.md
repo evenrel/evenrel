@@ -20,6 +20,9 @@ with the Skill. airily.io delivers the official managed EvenRel administration U
 through `plystra/cloud-web`. Deployment operations use the target Auth instance's Operator
 session, while Space governance uses its current Member session.
 
+The hosted EvenRel wordmark bundles Noto Sans under the SIL Open Font License.
+The principal listener serves the notice at `/oidc/assets/noto-sans-OFL.txt`. [Font notice](web/hosted/public/assets/noto-sans-OFL.txt)
+
 ## Run locally
 
 With Docker Compose, run this command from the repository root.

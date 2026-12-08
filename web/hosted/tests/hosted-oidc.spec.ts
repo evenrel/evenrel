@@ -16,9 +16,25 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   expect(headers?.["cache-control"]).toBe("no-store");
   expect(headers?.["vary"]?.toLowerCase()).toContain("accept");
   expect(headers?.["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(headers?.["content-security-policy"]).toContain("font-src 'self'");
   expect(headers?.["content-security-policy"]).not.toContain("unsafe-inline");
   await expect(page).toHaveTitle("Sign in · EvenRel");
   await expect(page.getByRole("region", { name: "EvenRel sign-in" })).toBeVisible();
+  const wordmark = page.getByText("EvenRel", { exact: true });
+  await expect(wordmark).toBeVisible();
+  await expect(wordmark).toHaveCSS("font-family", /\bNoto Sans\b/);
+  await expect(wordmark).toHaveCSS("font-weight", "900");
+  const wordmarkFont = await page.evaluate(async () => {
+    const faces = await document.fonts.load('900 1em "Noto Sans"', "EvenRel");
+    if (!faces.some(face => face.weight === "900" && face.status === "loaded")) return null;
+    return performance.getEntriesByType("resource")
+      .map(entry => new URL(entry.name))
+      .find(url => url.origin === location.origin && /^\/oidc\/assets\/noto-sans-latin-900-normal-[\w-]+\.woff2$/.test(url.pathname))?.href ?? null;
+  });
+  expect(wordmarkFont).not.toBeNull();
+  expect((await page.request.get(wordmarkFont!)).headers()["content-type"]).toBe("font/woff2");
+  const notice = await page.request.get(new URL("/oidc/assets/noto-sans-OFL.txt", page.url()).href);
+  expect(await notice.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.getByText("Example Relying Party")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create an account" })).toHaveCount(0);

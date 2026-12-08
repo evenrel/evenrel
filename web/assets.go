@@ -26,6 +26,10 @@ var Assets = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		contentType = "text/javascript; charset=utf-8"
 	case strings.HasSuffix(asset, ".css"):
 		contentType = "text/css; charset=utf-8"
+	case strings.HasSuffix(asset, ".woff2"):
+		contentType = "font/woff2"
+	case asset == "noto-sans-OFL.txt":
+		contentType = "text/plain; charset=utf-8"
 	default:
 		http.NotFound(w, r)
 		return
