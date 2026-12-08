@@ -566,8 +566,8 @@ type topLevelSpaceCreation struct {
 }
 
 // CreateBootstrapSpaceTx creates an independent Space for the user whose live
-// session has already authorized workspace bootstrap in this transaction.
-func (s *Service) CreateBootstrapSpaceTx(ctx context.Context, q *db.Queries, userID, applicationID string, ownerPermissions []string) (Space, Member, error) {
+// identity proof has already authorized workspace bootstrap in this transaction.
+func (s *Service) CreateBootstrapSpaceTx(ctx context.Context, q *db.Queries, userID, applicationID, name string, ownerPermissions []string) (Space, Member, error) {
 	permissions := slices.Clone(administratorPermissions)
 	for _, key := range ownerPermissions {
 		permission, err := q.GetPermissionByKey(ctx, db.GetPermissionByKeyParams{Key: key})
@@ -590,7 +590,7 @@ func (s *Service) CreateBootstrapSpaceTx(ctx context.Context, q *db.Queries, use
 	}
 	return createTopLevelSpaceTx(ctx, q, topLevelSpaceCreation{
 		userID: userID, grantedBy: "system", actorType: "human", actorID: userID, applicationID: applicationID,
-		name: "Personal", slug: "workspace-" + strings.ToLower(strings.TrimPrefix(string(ids.New[ids.ID]("ws")), "ws_")),
+		name: name, slug: "workspace-" + strings.ToLower(strings.TrimPrefix(string(ids.New[ids.ID]("ws")), "ws_")),
 		permissions: permissions,
 	})
 }

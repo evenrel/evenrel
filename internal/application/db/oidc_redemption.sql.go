@@ -56,6 +56,23 @@ func (q *Queries) ConsumeOIDCLoginCode(ctx context.Context, arg ConsumeOIDCLogin
 	return i, err
 }
 
+const countAdditionalWorkspaceBootstraps = `-- name: CountAdditionalWorkspaceBootstraps :one
+SELECT count(*) FROM oidc_workspace_bootstraps
+WHERE application_id = $1 AND user_id = $2 AND workspace_key <> ''
+`
+
+type CountAdditionalWorkspaceBootstrapsParams struct {
+	ApplicationID string `json:"application_id"`
+	UserID        string `json:"user_id"`
+}
+
+func (q *Queries) CountAdditionalWorkspaceBootstraps(ctx context.Context, arg CountAdditionalWorkspaceBootstrapsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAdditionalWorkspaceBootstraps, arg.ApplicationID, arg.UserID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createOIDCUserInfoToken = `-- name: CreateOIDCUserInfoToken :exec
 INSERT INTO oidc_userinfo_tokens (code_id, token_hash, expires_at)
 VALUES ($1, $2, $3)
@@ -73,8 +90,8 @@ func (q *Queries) CreateOIDCUserInfoToken(ctx context.Context, arg CreateOIDCUse
 }
 
 const createWorkspaceBootstrap = `-- name: CreateWorkspaceBootstrap :exec
-INSERT INTO oidc_workspace_bootstraps (application_id, user_id, space_id, member_id, installation_id)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO oidc_workspace_bootstraps (application_id, user_id, space_id, member_id, installation_id, workspace_key)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type CreateWorkspaceBootstrapParams struct {
@@ -83,6 +100,7 @@ type CreateWorkspaceBootstrapParams struct {
 	SpaceID        string `json:"space_id"`
 	MemberID       string `json:"member_id"`
 	InstallationID string `json:"installation_id"`
+	WorkspaceKey   string `json:"workspace_key"`
 }
 
 func (q *Queries) CreateWorkspaceBootstrap(ctx context.Context, arg CreateWorkspaceBootstrapParams) error {
@@ -92,6 +110,7 @@ func (q *Queries) CreateWorkspaceBootstrap(ctx context.Context, arg CreateWorksp
 		arg.SpaceID,
 		arg.MemberID,
 		arg.InstallationID,
+		arg.WorkspaceKey,
 	)
 	return err
 }
@@ -197,11 +216,13 @@ SELECT b.space_id, b.member_id, EXISTS (
 ) AS active
 FROM oidc_workspace_bootstraps b
 WHERE b.application_id = $1 AND b.user_id = $2
+  AND b.workspace_key = $3
 `
 
 type GetWorkspaceBootstrapParams struct {
 	ApplicationID string `json:"application_id"`
 	UserID        string `json:"user_id"`
+	WorkspaceKey  string `json:"workspace_key"`
 }
 
 type GetWorkspaceBootstrapRow struct {
@@ -211,7 +232,7 @@ type GetWorkspaceBootstrapRow struct {
 }
 
 func (q *Queries) GetWorkspaceBootstrap(ctx context.Context, arg GetWorkspaceBootstrapParams) (GetWorkspaceBootstrapRow, error) {
-	row := q.db.QueryRow(ctx, getWorkspaceBootstrap, arg.ApplicationID, arg.UserID)
+	row := q.db.QueryRow(ctx, getWorkspaceBootstrap, arg.ApplicationID, arg.UserID, arg.WorkspaceKey)
 	var i GetWorkspaceBootstrapRow
 	err := row.Scan(&i.SpaceID, &i.MemberID, &i.Active)
 	return i, err

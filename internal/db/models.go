@@ -507,6 +507,7 @@ type OidcWorkspaceBootstrap struct {
 	SpaceID        string `json:"space_id"`
 	MemberID       string `json:"member_id"`
 	InstallationID string `json:"installation_id"`
+	WorkspaceKey   string `json:"workspace_key"`
 }
 
 type Operator struct {

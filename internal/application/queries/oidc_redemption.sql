@@ -72,8 +72,13 @@ SELECT b.space_id, b.member_id, EXISTS (
       AND (um.expires_at IS NULL OR um.expires_at > statement_timestamp())
 ) AS active
 FROM oidc_workspace_bootstraps b
-WHERE b.application_id = sqlc.arg(application_id) AND b.user_id = sqlc.arg(user_id);
+WHERE b.application_id = sqlc.arg(application_id) AND b.user_id = sqlc.arg(user_id)
+  AND b.workspace_key = sqlc.arg(workspace_key);
+
+-- name: CountAdditionalWorkspaceBootstraps :one
+SELECT count(*) FROM oidc_workspace_bootstraps
+WHERE application_id = sqlc.arg(application_id) AND user_id = sqlc.arg(user_id) AND workspace_key <> '';
 
 -- name: CreateWorkspaceBootstrap :exec
-INSERT INTO oidc_workspace_bootstraps (application_id, user_id, space_id, member_id, installation_id)
-VALUES (sqlc.arg(application_id), sqlc.arg(user_id), sqlc.arg(space_id), sqlc.arg(member_id), sqlc.arg(installation_id));
+INSERT INTO oidc_workspace_bootstraps (application_id, user_id, space_id, member_id, installation_id, workspace_key)
+VALUES (sqlc.arg(application_id), sqlc.arg(user_id), sqlc.arg(space_id), sqlc.arg(member_id), sqlc.arg(installation_id), sqlc.arg(workspace_key));

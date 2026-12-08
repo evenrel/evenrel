@@ -18,6 +18,8 @@ const WorkspaceBootstrapScope = "workspace_bootstrap"
 type WorkspaceBootstrapPolicy struct {
 	ApplicationID    string
 	OwnerPermissions []string
+	VerifyEmail      bool
+	AdditionalLimit  int
 }
 
 func (p WorkspaceBootstrapPolicy) AllowsClient(client OAuthClient) bool {
@@ -26,29 +28,46 @@ func (p WorkspaceBootstrapPolicy) AllowsClient(client OAuthClient) bool {
 }
 
 type WorkspaceBootstrapResult struct {
-	UserID   string `json:"user_id"`
-	SpaceID  string `json:"space_id"`
-	MemberID string `json:"member_id"`
+	UserID       string `json:"user_id"`
+	SpaceID      string `json:"space_id"`
+	MemberID     string `json:"member_id"`
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
 
 // BootstrapWorkspaceTx provisions a Space from the deployment policy after the
-// protocol handler authenticates the configured client and locks the user's live session.
-func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, client OAuthClient, userID string) (WorkspaceBootstrapResult, error) {
+// caller has authenticated the configured client and locked the verified user.
+func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, client OAuthClient, userID, workspaceKey string) (WorkspaceBootstrapResult, error) {
 	if !s.WorkspaceBootstrap.AllowsClient(client) {
 		return WorkspaceBootstrapResult{}, apierr.New("invalid_client", "client is not authorized for workspace bootstrap")
 	}
-	previous, err := q.GetWorkspaceBootstrap(ctx, db.GetWorkspaceBootstrapParams{ApplicationID: client.ID, UserID: userID})
+	if workspaceKey != "" && s.WorkspaceBootstrap.AdditionalLimit <= 0 {
+		return WorkspaceBootstrapResult{}, apierr.New("access_denied", "additional workspace bootstrap is unavailable")
+	}
+	previous, err := q.GetWorkspaceBootstrap(ctx, db.GetWorkspaceBootstrapParams{
+		ApplicationID: client.ID, UserID: userID, WorkspaceKey: workspaceKey,
+	})
 	if err == nil {
 		if !previous.Active {
 			return WorkspaceBootstrapResult{}, apierr.New("access_denied", "the workspace membership or installation is no longer active")
 		}
-		return WorkspaceBootstrapResult{UserID: userID, SpaceID: previous.SpaceID, MemberID: previous.MemberID}, nil
+		return WorkspaceBootstrapResult{UserID: userID, SpaceID: previous.SpaceID, MemberID: previous.MemberID, WorkspaceKey: workspaceKey}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return WorkspaceBootstrapResult{}, err
 	}
 
-	space, member, err := s.Authorization.CreateBootstrapSpaceTx(ctx, q, userID, client.ID, s.WorkspaceBootstrap.OwnerPermissions)
+	name := "Personal"
+	if workspaceKey != "" {
+		count, err := q.CountAdditionalWorkspaceBootstraps(ctx, db.CountAdditionalWorkspaceBootstrapsParams{ApplicationID: client.ID, UserID: userID})
+		if err != nil {
+			return WorkspaceBootstrapResult{}, err
+		}
+		if count >= int64(s.WorkspaceBootstrap.AdditionalLimit) {
+			return WorkspaceBootstrapResult{}, apierr.New("access_denied", "additional workspace bootstrap limit reached")
+		}
+		name = "Workspace"
+	}
+	space, member, err := s.Authorization.CreateBootstrapSpaceTx(ctx, q, userID, client.ID, name, s.WorkspaceBootstrap.OwnerPermissions)
 	if err != nil {
 		return WorkspaceBootstrapResult{}, err
 	}
@@ -58,6 +77,7 @@ func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, clien
 	}
 	if err := q.CreateWorkspaceBootstrap(ctx, db.CreateWorkspaceBootstrapParams{
 		ApplicationID: client.ID, UserID: userID, SpaceID: space.ID, MemberID: member.ID, InstallationID: installation.ID,
+		WorkspaceKey: workspaceKey,
 	}); err != nil {
 		return WorkspaceBootstrapResult{}, err
 	}
@@ -69,7 +89,7 @@ func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, clien
 	}); err != nil {
 		return WorkspaceBootstrapResult{}, err
 	}
-	return WorkspaceBootstrapResult{UserID: userID, SpaceID: space.ID, MemberID: member.ID}, nil
+	return WorkspaceBootstrapResult{UserID: userID, SpaceID: space.ID, MemberID: member.ID, WorkspaceKey: workspaceKey}, nil
 }
 
 func installWorkspaceApplicationTx(ctx context.Context, q *db.Queries, applicationID, spaceID string) (db.ApplicationInstallation, error) {

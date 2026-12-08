@@ -46,6 +46,9 @@ type Config struct {
 	ShutdownTimeout          time.Duration `env:"PLYSTRA_AUTH_SHUTDOWN_TIMEOUT" envDefault:"10s"`
 	Environment              string        `env:"PLYSTRA_AUTH_ENVIRONMENT" envDefault:"development"`
 
+	WorkspaceBootstrapVerifyEmail     bool `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_VERIFY_EMAIL"`
+	WorkspaceBootstrapAdditionalLimit int  `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT"`
+
 	TrustedPrincipalProxies []netip.Prefix `env:"PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS"`
 }
 
@@ -106,6 +109,12 @@ func (c Config) Validate() error {
 	}
 	if (c.WorkspaceBootstrapApp == "") != (len(c.WorkspaceBootstrapGrants) == 0) {
 		return errors.New("workspace bootstrap application and owner permissions must be configured together")
+	}
+	if c.WorkspaceBootstrapAdditionalLimit < 0 {
+		return errors.New("workspace bootstrap additional limit must be nonnegative")
+	}
+	if c.WorkspaceBootstrapApp == "" && (c.WorkspaceBootstrapVerifyEmail || c.WorkspaceBootstrapAdditionalLimit > 0) {
+		return errors.New("workspace bootstrap extensions require a configured application and owner permissions")
 	}
 	if c.WorkspaceBootstrapApp != "" {
 		if !strings.HasPrefix(c.WorkspaceBootstrapApp, "app_") || len(c.WorkspaceBootstrapApp) != 30 || len(c.WorkspaceBootstrapGrants) > 16 {

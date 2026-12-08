@@ -40,6 +40,8 @@ type humanRP struct {
 	provider      *oidc.Provider
 	config        oauth2.Config
 	session       session.Tokens
+	accounts      *account.Service
+	sessions      *session.Service
 	signer        *security.Signer
 	applicationID string
 	factorSecret  secret.String
@@ -72,6 +74,11 @@ func newHumanRPWithWorkforce(t *testing.T, managed bool, upstream *http.Client) 
 
 func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, callback string) *humanRP {
 	t.Helper()
+	return newHumanRPWithBootstrapPolicy(t, managed, upstream, callback, application.WorkspaceBootstrapPolicy{})
+}
+
+func newHumanRPWithBootstrapPolicy(t *testing.T, managed bool, upstream *http.Client, callback string, policy application.WorkspaceBootstrapPolicy) *humanRP {
+	t.Helper()
 	ctx := t.Context()
 	database, err := protocolDB.Clone(ctx)
 	if err != nil {
@@ -95,14 +102,29 @@ func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, c
 	const client = "https://rp.example.test/client"
 	password := "test value:+%"
 	key := []byte(strings.Repeat("k", 32))
-	if !managed {
+	if policy.ApplicationID != "" {
+		password = "ply_ocs_" + oauth2.GenerateVerifier()
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO permissions (id,key,description,principal_kinds,delegable)
+			VALUES ('prm_test_workspace_read','test.workspace:read','Read a test workspace','["human"]',true)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id,oauth_client_secret_hash,redirect_uris,
+			human_oidc_enabled,visibility,review_status,token_endpoint_auth_method,manifest_permissions)
+			VALUES ($1,$2,'Test Workspace RP',$3,$4,jsonb_build_array($5::text),true,'public','approved','client_secret_basic','["auth.authz:check"]')`,
+			policy.ApplicationID, space.ID, client, application.HMACClientSecretHash(key, password), callback); err != nil {
+			t.Fatal(err)
+		}
+	} else if !managed {
 		if _, err := st.Pool.Exec(ctx, `INSERT INTO applications(id,space_id,name,client_id,client_secret_hash,redirect_uris,human_oidc_enabled)
 			VALUES ('app_human_rp',$1,'Test RP',$2,$3,jsonb_build_array($4::text),true)`, space.ID, client, application.HMACClientSecretHash(key, password), callback); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var mux http.ServeMux
-	apps := &application.Service{Store: st, HMACKeys: [][]byte{key}}
+	apps := &application.Service{Store: st, HMACKeys: [][]byte{key}, WorkspaceBootstrap: policy}
+	if policy.ApplicationID != "" {
+		apps.Authorization = authz
+	}
 	sessions := &session.Service{Store: st, HMACKeys: [][]byte{key}, Settings: func(context.Context) (session.Settings, error) {
 		return session.Settings{AccessTTL: 5 * time.Minute, RefreshTTL: time.Hour, RefreshIdleTTL: time.Hour}, nil
 	}}
@@ -127,6 +149,11 @@ func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, c
 		authz.StepUp, apps.Authorization, apps.StepUp = sessions, authz, sessions
 	}
 	accounts := &account.Service{Store: st, Sessions: sessions, Passwords: security.DefaultPasswordHasher(), Authorization: authz}
+	var bootstrapAccounts *account.Service
+	if policy.ApplicationID != "" {
+		accounts.Limiter = &store.RateLimiter{Store: st}
+		bootstrapAccounts = accounts
+	}
 	var workforce *enterprise.Service
 	if upstream != nil {
 		workforce = &enterprise.Service{Store: st, Authorization: authz, Sessions: sessions, StepUp: sessions, DataKey: secret.New(strings.Repeat("d", 32)), Passwords: accounts.Passwords, HTTPClient: upstream, Issuer: issuer}
@@ -135,7 +162,7 @@ func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, c
 	}
 	api := &principal.API{HostedOrigin: issuer, Accounts: accounts, Authorization: authz, Applications: apps, Sessions: sessions, Signer: sessions.Signer, Factors: sessions.Factors, Enterprise: workforce}
 	api.Register(humago.New(&mux, route.HumaConfig("RP publisher", "1")))
-	(HTTP{Issuer: issuer, HostedOrigin: issuer, Applications: apps, Sessions: sessions, Enterprise: workforce}).Register(&mux)
+	(HTTP{Issuer: issuer, HostedOrigin: issuer, Applications: apps, Accounts: bootstrapAccounts, Sessions: sessions, Enterprise: workforce}).Register(&mux)
 	mux.HandleFunc("GET /.well-known/jwks.json", func(w http.ResponseWriter, _ *http.Request) {
 		keys, err := sessions.Signer.JWKS()
 		if err != nil {
@@ -161,7 +188,7 @@ func newHumanRPWithCallback(t *testing.T, managed bool, upstream *http.Client, c
 	}
 	config := oauth2.Config{ClientID: client, ClientSecret: password, RedirectURL: callback, Endpoint: provider.Endpoint()}
 	config.Endpoint.AuthStyle = oauth2.AuthStyleInHeader
-	rp := &humanRP{st: st, database: database, host: host, provider: provider, config: config, session: tokens, signer: sessions.Signer, workforce: workforce}
+	rp := &humanRP{st: st, database: database, host: host, provider: provider, config: config, session: tokens, accounts: accounts, sessions: sessions, signer: sessions.Signer, workforce: workforce}
 	if managed {
 		if _, err := st.Pool.Exec(ctx, `INSERT INTO authorization_grants (id,space_id,permission_keys,grantee_member_id,scope,anchor_space_id,granted_by)
 			VALUES ('grt_rp_publisher',$1,'["auth.applications:manage"]',$2,'space',$1,$2)`, space.ID, publisher.ID); err != nil {

@@ -124,60 +124,93 @@ func (s *Service) CreateEmailVerification(ctx context.Context, userID string) (s
 	})
 	return raw, e
 }
+
+// EmailVerification carries proof that passed the shared email verification rate limits.
+// Completion must still lock the account and consume the unexpired token.
+type EmailVerification struct {
+	userID string
+	hash   [sha256.Size]byte
+}
+
 func (s *Service) VerifyEmail(ctx context.Context, raw string, ips ...net.IP) error {
+	verification, err := s.PrepareEmailVerification(ctx, raw, firstIP(ips))
+	if err != nil {
+		return err
+	}
+	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		_, err := s.VerifyEmailTx(ctx, q, verification)
+		return err
+	})
+}
+
+func (s *Service) PrepareEmailVerification(ctx context.Context, raw string, clientIP net.IP) (EmailVerification, error) {
 	raw = strings.TrimSpace(raw)
 	sum := sha256.Sum256([]byte(raw))
-	ip := rateIdentity(firstIP(ips))
+	ip := rateIdentity(clientIP)
 	if err := s.allowRateLimit(ctx, "verify:ip", ip, 30, time.Hour); err != nil {
-		return err
+		return EmailVerification{}, err
 	}
 	accountID := "token:" + base64.RawURLEncoding.EncodeToString(sum[:])
 	userID, err := s.Store.Queries().GetEmailVerificationTokenUser(ctx, db.GetEmailVerificationTokenUserParams{TokenHash: sum[:]})
 	if err == nil {
 		accountID = "account:" + userID
 		if err := s.allowRateLimit(ctx, "verify:account", userID, 10, time.Hour); err != nil {
+			return EmailVerification{}, err
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return EmailVerification{}, err
+	}
+	if err := s.allowRateLimit(ctx, "verify:pair", ip+":"+accountID, 5, time.Hour); err != nil {
+		return EmailVerification{}, err
+	}
+	if userID == "" {
+		return EmailVerification{}, invalidEmailVerification()
+	}
+	return EmailVerification{userID: userID, hash: sum}, nil
+}
+
+func (s *Service) VerifyEmailTx(ctx context.Context, q *db.Queries, verification EmailVerification) (string, error) {
+	if err := s.consumeEmailVerificationTx(ctx, q, verification); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", invalidEmailVerification()
+		}
+		return "", err
+	}
+	return verification.userID, nil
+}
+
+func (s *Service) consumeEmailVerificationTx(ctx context.Context, q *db.Queries, verification EmailVerification) error {
+	userID := verification.userID
+	// Resend and verification both lock the account before touching its tokens.
+	user, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: userID})
+	if err != nil {
+		return err
+	}
+	if user.Status != "pending" {
+		return pgx.ErrNoRows
+	}
+	if _, err := q.ConsumeEmailVerificationToken(ctx, db.ConsumeEmailVerificationTokenParams{TokenHash: verification.hash[:]}); err != nil {
+		return err
+	}
+	if _, err := q.MarkEmailVerified(ctx, db.MarkEmailVerifiedParams{ID: userID}); err != nil {
+		return err
+	}
+	if s.Invitations != nil {
+		if err := s.Invitations.FinalizeVerifiedUserTx(ctx, q, userID); err != nil {
 			return err
 		}
+	} else if _, err := q.GetPendingInvitationForUser(ctx, db.GetPendingInvitationForUserParams{UserID: userID}); err == nil {
+		return apierr.New("UNAVAILABLE", "invitation acceptance is unavailable")
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err := s.allowRateLimit(ctx, "verify:pair", ip+":"+accountID, 5, time.Hour); err != nil {
-		return err
-	}
-	if userID == "" {
-		return apierr.New("invalid_grant", "verification token is invalid or expired")
-	}
-	e := s.Store.InTx(ctx, func(q *db.Queries) error {
-		// Resend and verification both lock the account before touching its tokens.
-		user, e := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: userID})
-		if e != nil {
-			return e
-		}
-		if user.Status != "pending" {
-			return pgx.ErrNoRows
-		}
-		if _, e := q.ConsumeEmailVerificationToken(ctx, db.ConsumeEmailVerificationTokenParams{TokenHash: sum[:]}); e != nil {
-			return e
-		}
-		if _, e = q.MarkEmailVerified(ctx, db.MarkEmailVerifiedParams{ID: userID}); e != nil {
-			return e
-		}
-		if s.Invitations != nil {
-			if err := s.Invitations.FinalizeVerifiedUserTx(ctx, q, userID); err != nil {
-				return err
-			}
-		} else if _, err := q.GetPendingInvitationForUser(ctx, db.GetPendingInvitationForUserParams{UserID: userID}); err == nil {
-			return apierr.New("UNAVAILABLE", "invitation acceptance is unavailable")
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		return audit.Write(ctx, q, "public", userID, "auth.email.verify", userID, "success")
-	})
-	if errors.Is(e, pgx.ErrNoRows) {
-		return apierr.New("invalid_grant", "verification token is invalid or expired")
-	}
-	return e
+	return audit.Write(ctx, q, "public", userID, "auth.email.verify", userID, "success")
 }
+
+func invalidEmailVerification() error {
+	return apierr.New("invalid_grant", "verification token is invalid or expired")
+}
+
 func (s *Service) RequestPasswordReset(ctx context.Context, email string, ips ...net.IP) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	ip := rateIdentity(firstIP(ips))

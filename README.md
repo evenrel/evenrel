@@ -448,6 +448,21 @@ delegable business permissions for the human owner. The application manifest inc
 `auth.authz:check` and the user approves the `workspace_bootstrap` scope. Load the settings
 by restarting the deployment. The resulting Space belongs to the verified user, and the
 system installation grants the configured application authorization checks within it.
+
+With `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_VERIFY_EMAIL=true`, the configured application
+can submit a one-time `verification_token` to `POST /oauth/workspaces/bootstrap` with
+`client_secret_basic`. Verification and the default workspace commit together. The response
+contains the workspace receipt and the recipient signs in through the regular account flow.
+The application can recover the default receipt with a valid, consented OIDC access token.
+
+To enable additional workspaces, set `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT`
+to a positive per-user limit. Apply the current database migration before enabling this
+setting. The application submits the usual `access_token` and a stable 32-character
+lowercase hexadecimal `workspace_key`. A replay retains the original workspace. The
+receipt and its capacity usage are retained after the installation or membership ends.
+Once keyed receipts exist, use a revision that supports receipt keys for an in-place
+rollout. Older revisions select the default receipt by application and user alone.
+
 The HTTP Compose default supports the authorization JSON API. API clients can request JSON
 explicitly and submit their authenticated consent to `POST /oauth/authorize` with a user access token.
 

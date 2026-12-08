@@ -2227,3 +2227,12 @@ CREATE TABLE totp_enrollments (
 );
 
 CREATE INDEX totp_enrollments_session_idx ON totp_enrollments (session_id);
+
+
+-- The empty key preserves the default receipt for each application and user.
+ALTER TABLE oidc_workspace_bootstraps
+    ADD COLUMN workspace_key text NOT NULL DEFAULT ''
+        CONSTRAINT oidc_workspace_bootstraps_workspace_key_check
+        CHECK (workspace_key = '' OR workspace_key ~ '^[a-f0-9]{32}$'),
+    DROP CONSTRAINT oidc_workspace_bootstraps_pkey,
+    ADD PRIMARY KEY (application_id, user_id, workspace_key);

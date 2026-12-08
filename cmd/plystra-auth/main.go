@@ -304,7 +304,10 @@ func serve(ctx context.Context) error {
 	factorSvc.StepUp = sessionSvc
 	accounts := &account.Service{Store: st, Passwords: security.DefaultPasswordHasher(), Sessions: sessionSvc, Settings: settings, Limiter: limiter, Authorization: authorizationSvc, Mailer: mailSvc}
 	apps := &application.Service{Store: st, Authorization: authorizationSvc, StepUp: sessionSvc, HMACKeys: parseKeys(c.SessionHMACKeys),
-		WorkspaceBootstrap: application.WorkspaceBootstrapPolicy{ApplicationID: c.WorkspaceBootstrapApp, OwnerPermissions: c.WorkspaceBootstrapGrants},
+		WorkspaceBootstrap: application.WorkspaceBootstrapPolicy{
+			ApplicationID: c.WorkspaceBootstrapApp, OwnerPermissions: c.WorkspaceBootstrapGrants,
+			VerifyEmail: c.WorkspaceBootstrapVerifyEmail, AdditionalLimit: c.WorkspaceBootstrapAdditionalLimit,
+		},
 	}
 	if err := apps.UpgradeLegacyKeyHashes(ctx); err != nil {
 		return fmt.Errorf("upgrade application API key hashes: %w", err)

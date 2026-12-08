@@ -14,6 +14,7 @@ import (
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/member"
+	"github.com/plystra/auth/internal/requestinfo"
 )
 
 func (h HTTP) bootstrapWorkspace(w http.ResponseWriter, r *http.Request) {
@@ -34,13 +35,28 @@ func (h HTTP) bootstrapWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access := r.PostForm.Get("access_token")
-	if len(r.PostForm) != 1 || len(access) != len(userInfoPrefix)+43 || !strings.HasPrefix(access, userInfoPrefix) {
-		writeError(apierr.New("invalid_request", "supply one access_token in the form body"))
-		return
-	}
-	if _, err := base64.RawURLEncoding.Strict().DecodeString(access[len(userInfoPrefix):]); err != nil {
-		writeError(apierr.New("invalid_request", "the access_token syntax is invalid"))
-		return
+	verification := r.PostForm.Get("verification_token")
+	workspaceKey := r.PostForm.Get("workspace_key")
+	if r.PostForm.Has("verification_token") {
+		if len(r.PostForm) != 1 || !validBootstrapToken(verification, "ev_") {
+			writeError(apierr.New("invalid_request", "supply only a valid verification_token"))
+			return
+		}
+	} else {
+		wantFields := 1
+		if r.PostForm.Has("workspace_key") {
+			wantFields++
+			if len(workspaceKey) != 32 || strings.ContainsFunc(workspaceKey, func(c rune) bool {
+				return (c < '0' || c > '9') && (c < 'a' || c > 'f')
+			}) {
+				writeError(apierr.New("invalid_request", "workspace_key must be 32 lowercase hexadecimal characters"))
+				return
+			}
+		}
+		if len(r.PostForm) != wantFields || !validBootstrapToken(access, userInfoPrefix) {
+			writeError(apierr.New("invalid_request", "supply a valid access_token and an optional workspace_key"))
+			return
+		}
 	}
 	credentials, err := oauthClientCredentials(r, true)
 	if err != nil {
@@ -51,7 +67,12 @@ func (h HTTP) bootstrapWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeError(apierr.New("invalid_client", "workspace bootstrap requires client_secret_basic"))
 		return
 	}
-	result, err := h.authorizedWorkspaceBootstrap(r.Context(), credentials, sha256.Sum256([]byte(access)))
+	var result application.WorkspaceBootstrapResult
+	if verification != "" {
+		result, err = h.verifyEmailAndBootstrapWorkspace(r.Context(), credentials, verification)
+	} else {
+		result, err = h.authorizedWorkspaceBootstrap(r.Context(), credentials, sha256.Sum256([]byte(access)), workspaceKey)
+	}
 	if err != nil {
 		writeError(err)
 		return
@@ -59,15 +80,31 @@ func (h HTTP) bootstrapWorkspace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (h HTTP) authorizedWorkspaceBootstrap(ctx context.Context, credentials clientCredentials, tokenHash [32]byte) (application.WorkspaceBootstrapResult, error) {
+func validBootstrapToken(raw, prefix string) bool {
+	if len(raw) != len(prefix)+43 || !strings.HasPrefix(raw, prefix) {
+		return false
+	}
+	value, err := base64.RawURLEncoding.Strict().DecodeString(raw[len(prefix):])
+	return err == nil && len(value) == sha256.Size
+}
+
+func (h HTTP) authenticateWorkspaceBootstrapClientTx(ctx context.Context, q *db.Queries, credentials clientCredentials) (application.OAuthClient, error) {
+	client, err := h.Applications.AuthenticateOAuthClientMethodTx(ctx, q, credentials.id, credentials.secret.Value(), credentials.method)
+	if err != nil {
+		return application.OAuthClient{}, err
+	}
+	if !h.Applications.WorkspaceBootstrap.AllowsClient(client) {
+		return application.OAuthClient{}, apierr.New("invalid_client", "client is not authorized for workspace bootstrap")
+	}
+	return client, nil
+}
+
+func (h HTTP) authorizedWorkspaceBootstrap(ctx context.Context, credentials clientCredentials, tokenHash [32]byte, workspaceKey string) (application.WorkspaceBootstrapResult, error) {
 	var result application.WorkspaceBootstrapResult
 	err := h.Applications.Store.InTx(ctx, func(q *db.Queries) error {
-		client, err := h.Applications.AuthenticateOAuthClientMethodTx(ctx, q, credentials.id, credentials.secret.Value(), credentials.method)
+		client, err := h.authenticateWorkspaceBootstrapClientTx(ctx, q, credentials)
 		if err != nil {
 			return err
-		}
-		if !h.Applications.WorkspaceBootstrap.AllowsClient(client) {
-			return apierr.New("invalid_client", "client is not authorized for workspace bootstrap")
 		}
 		ref, err := q.GetWorkspaceBootstrapSession(ctx, db.GetWorkspaceBootstrapSessionParams{ApplicationID: client.ID, TokenHash: tokenHash[:]})
 		if err != nil {
@@ -91,12 +128,47 @@ func (h HTTP) authorizedWorkspaceBootstrap(ctx context.Context, credentials clie
 		if !live.EmailVerifiedAt.Valid || !slices.Contains(strings.Fields(live.Scope), application.WorkspaceBootstrapScope) {
 			return apierr.New("access_denied", "workspace bootstrap requires a verified email and consent")
 		}
-		result, err = h.Applications.BootstrapWorkspaceTx(ctx, q, client, live.UserID)
+		result, err = h.Applications.BootstrapWorkspaceTx(ctx, q, client, live.UserID, workspaceKey)
 		if err != nil {
 			return err
 		}
 		_, err = q.LockWorkspaceBootstrapToken(ctx, params)
 		return workspaceSessionError(err)
+	})
+	if err != nil {
+		return application.WorkspaceBootstrapResult{}, err
+	}
+	return result, nil
+}
+
+func (h HTTP) verifyEmailAndBootstrapWorkspace(ctx context.Context, credentials clientCredentials, token string) (application.WorkspaceBootstrapResult, error) {
+	if !h.Applications.WorkspaceBootstrap.VerifyEmail || h.Accounts == nil {
+		return application.WorkspaceBootstrapResult{}, apierr.New("access_denied", "email verification workspace bootstrap is unavailable")
+	}
+	// Rate limit effects are committed independently of verification success.
+	// Authenticate before touching those limits, then recheck the client under lock.
+	if err := h.Applications.Store.InTx(ctx, func(q *db.Queries) error {
+		_, err := h.authenticateWorkspaceBootstrapClientTx(ctx, q, credentials)
+		return err
+	}); err != nil {
+		return application.WorkspaceBootstrapResult{}, err
+	}
+	verification, err := h.Accounts.PrepareEmailVerification(ctx, token, requestinfo.ClientIP(ctx))
+	if err != nil {
+		return application.WorkspaceBootstrapResult{}, err
+	}
+	var result application.WorkspaceBootstrapResult
+	err = h.Applications.Store.InTx(ctx, func(q *db.Queries) error {
+		client, err := h.authenticateWorkspaceBootstrapClientTx(ctx, q, credentials)
+		if err != nil {
+			return err
+		}
+		userID, err := h.Accounts.VerifyEmailTx(ctx, q, verification)
+		if err != nil {
+			return err
+		}
+		result, err = h.Applications.BootstrapWorkspaceTx(ctx, q, client, userID, "")
+		return err
 	})
 	if err != nil {
 		return application.WorkspaceBootstrapResult{}, err
