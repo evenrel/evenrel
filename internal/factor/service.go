@@ -161,13 +161,20 @@ func (s *Service) BeginTOTPTx(ctx context.Context, q *db.Queries, userID, email 
 
 func (s *Service) beginTOTPWithQueries(ctx context.Context, q *db.Queries, userID, name, raw, uri string, blob []byte) (Enrollment, error) {
 	id := ids.New[ids.FactorID]("fac")
-	if _, err := q.CreateFactor(ctx, db.CreateFactorParams{ID: string(id), UserID: userID, Kind: "totp", Name: name, SecretCiphertext: blob}); err != nil {
+	if err := createTOTPFactor(ctx, q, string(id), userID, name, blob); err != nil {
 		return Enrollment{}, err
 	}
-	if err := q.InvalidatePasswordStepUpForUser(ctx, db.InvalidatePasswordStepUpForUserParams{UserID: userID}); err != nil {
+	if err := q.DeleteTOTPEnrollment(ctx, db.DeleteTOTPEnrollmentParams{UserID: userID}); err != nil {
 		return Enrollment{}, err
 	}
 	return Enrollment{FactorID: string(id), Secret: secret.New(raw), URI: uri}, nil
+}
+
+func createTOTPFactor(ctx context.Context, q *db.Queries, id, userID, name string, blob []byte) error {
+	if _, err := q.CreateFactor(ctx, db.CreateFactorParams{ID: id, UserID: userID, Kind: "totp", Name: name, SecretCiphertext: blob}); err != nil {
+		return err
+	}
+	return q.InvalidatePasswordStepUpForUser(ctx, db.InvalidatePasswordStepUpForUserParams{UserID: userID})
 }
 
 // DeleteForUser removes one factor after the interaction plane has bound and
@@ -179,6 +186,9 @@ func (s *Service) DeleteForUser(ctx context.Context, userID, factorID string) er
 		return apierr.New("VALIDATION_FAILED", "factor_id is invalid")
 	}
 	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		if _, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: userID}); err != nil {
+			return err
+		}
 		row, err := q.LockFactorForUser(ctx, db.LockFactorForUserParams{ID: factorID, UserID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apierr.New("NOT_FOUND", "factor was not found")
@@ -196,6 +206,11 @@ func (s *Service) DeleteForUser(ctx context.Context, userID, factorID string) er
 		}
 		if err := q.DeleteFactor(ctx, db.DeleteFactorParams{ID: factorID, UserID: userID}); err != nil {
 			return err
+		}
+		if row.Kind == "totp" {
+			if err := q.DeleteTOTPEnrollment(ctx, db.DeleteTOTPEnrollmentParams{UserID: userID}); err != nil {
+				return err
+			}
 		}
 		return audit.Write(ctx, q, "user", userID, "factor.delete", row.ID, "success")
 	})

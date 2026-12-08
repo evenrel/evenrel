@@ -783,6 +783,15 @@ type SsoState struct {
 	LinkConnectionUpdatedAt pgtype.Timestamptz `json:"link_connection_updated_at"`
 }
 
+type TotpEnrollment struct {
+	UserID           string             `json:"user_id"`
+	ID               string             `json:"id"`
+	SessionID        string             `json:"session_id"`
+	Name             string             `json:"name"`
+	SecretCiphertext []byte             `json:"secret_ciphertext"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+}
+
 type User struct {
 	ID                      string             `json:"id"`
 	Email                   string             `json:"email"`

@@ -2215,3 +2215,15 @@ REVOKE UPDATE, DELETE ON oidc_workspace_bootstraps FROM plystra_auth_app;
 CREATE INDEX email_verification_tokens_pending_user_idx
     ON email_verification_tokens (user_id, expires_at)
     WHERE consumed_at IS NULL;
+
+
+CREATE TABLE totp_enrollments (
+    user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    id text NOT NULL UNIQUE CHECK (id LIKE 'fac_%'),
+    session_id text NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    name text NOT NULL CHECK (octet_length(name) BETWEEN 1 AND 100),
+    secret_ciphertext bytea,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX totp_enrollments_session_idx ON totp_enrollments (session_id);

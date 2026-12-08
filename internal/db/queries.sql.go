@@ -278,6 +278,28 @@ func (q *Queries) CompleteIdempotencyKey(ctx context.Context, arg CompleteIdempo
 	return result.RowsAffected(), nil
 }
 
+const confirmTOTPEnrollment = `-- name: ConfirmTOTPEnrollment :execrows
+UPDATE totp_enrollments SET secret_ciphertext = NULL
+WHERE totp_enrollments.user_id = $1 AND totp_enrollments.expires_at > clock_timestamp()
+  AND EXISTS (
+      SELECT 1 FROM sessions
+      WHERE sessions.id = totp_enrollments.session_id
+        AND revoked_at IS NULL AND sessions.expires_at > clock_timestamp()
+  )
+`
+
+type ConfirmTOTPEnrollmentParams struct {
+	UserID string `json:"user_id"`
+}
+
+func (q *Queries) ConfirmTOTPEnrollment(ctx context.Context, arg ConfirmTOTPEnrollmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, confirmTOTPEnrollment, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const consumeBackupCode = `-- name: ConsumeBackupCode :exec
 UPDATE factors SET last_used_at = now()
 WHERE id = $1 AND user_id = $2 AND kind = 'backup_code' AND last_used_at IS NULL
@@ -1057,6 +1079,19 @@ func (q *Queries) DeleteFactor(ctx context.Context, arg DeleteFactorParams) erro
 	return err
 }
 
+const deleteTOTPEnrollment = `-- name: DeleteTOTPEnrollment :exec
+DELETE FROM totp_enrollments WHERE user_id = $1
+`
+
+type DeleteTOTPEnrollmentParams struct {
+	UserID string `json:"user_id"`
+}
+
+func (q *Queries) DeleteTOTPEnrollment(ctx context.Context, arg DeleteTOTPEnrollmentParams) error {
+	_, err := q.db.Exec(ctx, deleteTOTPEnrollment, arg.UserID)
+	return err
+}
+
 const findAssertedHumanMembersInSpace = `-- name: FindAssertedHumanMembersInSpace :many
 SELECT m.id
 FROM members m
@@ -1265,6 +1300,30 @@ func (q *Queries) GetAgentsGroupByOwner(ctx context.Context, arg GetAgentsGroupB
 		&i.Status,
 		&i.CreatedAt,
 	)
+	return i, err
+}
+
+const getCurrentTOTPEnrollment = `-- name: GetCurrentTOTPEnrollment :one
+SELECT name, secret_ciphertext FROM totp_enrollments
+WHERE user_id = $1 AND id = $2 AND session_id = $3
+  AND expires_at > clock_timestamp()
+`
+
+type GetCurrentTOTPEnrollmentParams struct {
+	UserID    string `json:"user_id"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+}
+
+type GetCurrentTOTPEnrollmentRow struct {
+	Name             string `json:"name"`
+	SecretCiphertext []byte `json:"secret_ciphertext"`
+}
+
+func (q *Queries) GetCurrentTOTPEnrollment(ctx context.Context, arg GetCurrentTOTPEnrollmentParams) (GetCurrentTOTPEnrollmentRow, error) {
+	row := q.db.QueryRow(ctx, getCurrentTOTPEnrollment, arg.UserID, arg.ID, arg.SessionID)
+	var i GetCurrentTOTPEnrollmentRow
+	err := row.Scan(&i.Name, &i.SecretCiphertext)
 	return i, err
 }
 
@@ -3436,6 +3495,40 @@ func (q *Queries) MemberApplicationIsActive(ctx context.Context, arg MemberAppli
 	var active pgtype.Bool
 	err := row.Scan(&active)
 	return active, err
+}
+
+const putTOTPEnrollment = `-- name: PutTOTPEnrollment :one
+INSERT INTO totp_enrollments (user_id, id, session_id, name, secret_ciphertext, expires_at)
+VALUES ($1, $2, $3, $4,
+        $5, clock_timestamp() + interval '5 minutes')
+ON CONFLICT (user_id) DO UPDATE
+SET id = EXCLUDED.id,
+    session_id = EXCLUDED.session_id,
+    name = EXCLUDED.name,
+    secret_ciphertext = EXCLUDED.secret_ciphertext,
+    expires_at = EXCLUDED.expires_at
+RETURNING expires_at
+`
+
+type PutTOTPEnrollmentParams struct {
+	UserID           string `json:"user_id"`
+	ID               string `json:"id"`
+	SessionID        string `json:"session_id"`
+	Name             string `json:"name"`
+	SecretCiphertext []byte `json:"secret_ciphertext"`
+}
+
+func (q *Queries) PutTOTPEnrollment(ctx context.Context, arg PutTOTPEnrollmentParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, putTOTPEnrollment,
+		arg.UserID,
+		arg.ID,
+		arg.SessionID,
+		arg.Name,
+		arg.SecretCiphertext,
+	)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const removeAgentGroupSubtree = `-- name: RemoveAgentGroupSubtree :exec

@@ -193,7 +193,7 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/DataStruct4"
+            "$ref": "#/components/schemas/DataStruct5"
           }
         },
         "required": [
@@ -1447,6 +1447,31 @@
       "DataStruct2": {
         "additionalProperties": false,
         "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "otpauth_uri": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "string"
+          },
+          "setup_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_id",
+          "secret",
+          "otpauth_uri",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "DataStruct3": {
+        "additionalProperties": false,
+        "properties": {
           "deleted": {
             "type": "boolean"
           }
@@ -1456,7 +1481,7 @@
         ],
         "type": "object"
       },
-      "DataStruct3": {
+      "DataStruct4": {
         "additionalProperties": false,
         "properties": {
           "revoked": {
@@ -1468,7 +1493,7 @@
         ],
         "type": "object"
       },
-      "DataStruct4": {
+      "DataStruct5": {
         "additionalProperties": false,
         "properties": {
           "agent_key": {
@@ -1480,7 +1505,7 @@
         ],
         "type": "object"
       },
-      "DataStruct5": {
+      "DataStruct6": {
         "additionalProperties": false,
         "properties": {
           "linked": {
@@ -1937,7 +1962,7 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/DataStruct2"
+            "$ref": "#/components/schemas/DataStruct3"
           }
         },
         "required": [
@@ -2365,7 +2390,7 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/DataStruct3"
+            "$ref": "#/components/schemas/DataStruct4"
           }
         },
         "required": [
@@ -3703,7 +3728,7 @@
         "additionalProperties": false,
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/DataStruct5"
+            "$ref": "#/components/schemas/DataStruct6"
           }
         },
         "required": [
@@ -3816,6 +3841,50 @@
           "kind",
           "name",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "TOTPConfirmationInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^[0-9]{6}$",
+            "type": "string"
+          },
+          "setup_id": {
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "setup_id",
+          "code"
+        ],
+        "type": "object"
+      },
+      "TOTPEnrollmentInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "TOTPEnrollmentOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DataStruct2"
+          }
+        },
+        "required": [
+          "data"
         ],
         "type": "object"
       },
@@ -5935,6 +6004,100 @@
           }
         },
         "summary": "auth.factors.create"
+      }
+    },
+    "/v1/me/factors/totp/confirm": {
+      "post": {
+        "operationId": "auth.factors.totp.confirm",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TOTPConfirmationInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactorCreateOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.factors.totp.confirm"
+      }
+    },
+    "/v1/me/factors/totp/setup": {
+      "post": {
+        "operationId": "auth.factors.totp.setup",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TOTPEnrollmentInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TOTPEnrollmentOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.factors.totp.setup"
       }
     },
     "/v1/me/factors/{id}": {

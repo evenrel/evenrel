@@ -256,6 +256,8 @@ func (a *API) Register(api huma.API) {
 	route.Register(api, route.NewSpec("auth.me_members", "GET", "/v1/me/members", route.Principal, "", []route.Subject{route.User}), a.meMembers)
 	route.Register(api, route.NewSpec("auth.factors.list", "GET", "/v1/me/factors", route.Principal, "", []route.Subject{route.User}), a.listFactors)
 	route.Register(api, route.NewSpec("auth.factors.create", "POST", "/v1/me/factors", route.Principal, "", []route.Subject{route.User}, route.WithStepUp()), a.createFactor)
+	route.Register(api, route.NewSpec("auth.factors.totp.setup", "POST", "/v1/me/factors/totp/setup", route.Principal, "", []route.Subject{route.User}, route.WithStepUp()), a.prepareTOTPEnrollment)
+	route.Register(api, route.NewSpec("auth.factors.totp.confirm", "POST", "/v1/me/factors/totp/confirm", route.Principal, "", []route.Subject{route.User}), a.confirmTOTPEnrollment)
 	route.Register(api, route.NewSpec("auth.factors.delete", "DELETE", "/v1/me/factors/{id}", route.Principal, "", []route.Subject{route.User}, route.WithStepUp()), a.deleteFactor)
 	route.Register(api, route.NewSpec("auth.me_member_remove", "DELETE", "/v1/me/member", route.Principal, "self:read", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.removeCurrentMember)
 	route.Register(api, route.NewSpec("auth.sign_out", "POST", "/v1/auth/sign-out", route.Principal, "", []route.Subject{route.User}), a.logout)

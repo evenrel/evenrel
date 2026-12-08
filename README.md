@@ -456,6 +456,13 @@ account password to `POST /v1/auth/email/resend`. It acknowledges the request an
 queues a new link for an unverified pending account after checking its password.
 The new delivery and the expiration of older links commit together.
 
+Account settings can ask users to confirm a new authenticator before enabling it.
+Complete step-up for `me.factors.create` with `{ "kind": "totp", "name": "…" }`.
+Post that name to `/v1/me/factors/totp/setup` to receive the one-time setup key
+and its five-minute setup identifier. Submit the identifier and an authenticator
+code to `/v1/me/factors/totp/confirm` in the same session. A user can return to
+account settings later and start again if they close the setup screen.
+
 These settings apply to the identity deployment. The default display name is EvenRel. For
 each message whose URL is unset, mail includes the token for manual entry. A deployment's
 OIDC issuer and WebAuthn relying party use their existing configuration.
