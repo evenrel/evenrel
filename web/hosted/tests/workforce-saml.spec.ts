@@ -1,10 +1,5 @@
 import { expect, test } from "@playwright/test";
-
-function fixture(name: string): string {
-  const value = process.env["PLYSTRA_TEST_WORKFORCE_" + name];
-  if (!value) throw new Error("Missing workforce browser fixture: " + name);
-  return value;
-}
+import { fixture, submitWorkforceEmail } from "./workforce";
 
 test("signs in at Keycloak with SAML and resumes the original Auth consent", async ({ page, browser }) => {
   const issuer = new URL(fixture("URL")).origin;
@@ -15,10 +10,9 @@ test("signs in at Keycloak with SAML and resumes the original Auth consent", asy
   page.on("pageerror", error => pageErrors.push(error));
   const authorizationPage = await page.goto(fixture("URL"));
   expect(authorizationPage?.headers()["content-security-policy"]).toContain("form-action https:");
-  await page.getByLabel("Email address").fill(fixture("EMAIL"));
   const upstreamNavigation = page.waitForRequest(request =>
     request.isNavigationRequest() && request.url().split("?")[0] === upstream.href, { timeout: 10_000 });
-  await page.getByRole("button", { name: "Continue" }).click();
+  await submitWorkforceEmail(page, "workforce-optional-desktop.png");
   const navigation = await upstreamNavigation;
   expect(navigation.method()).toBe(fixture("SAML_METHOD"));
   expect(((await navigation.allHeaders()).cookie ?? "").includes("__Host-plystra-oidc")).toBe(false);

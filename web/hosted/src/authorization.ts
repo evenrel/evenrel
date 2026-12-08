@@ -66,15 +66,25 @@ export async function verifyEmail(token: string): Promise<void> {
   throw new Error("We could not verify your email. Try again.");
 }
 
-export async function identify(id: string, email: string): Promise<Interaction> {
-  const { data, response } = await api.POST("/v1/auth/oidc-interactions/{id}/identify", {
+export async function identify(id: string, email: string, method: "password" | "sso"): Promise<Interaction> {
+  const { data, error, response } = await api.POST("/v1/auth/oidc-interactions/{id}/identify", {
     params: { path: { id } },
-    body: { email, method: "password" },
+    body: { email, method },
   });
   if (!data) {
-    throw new Error(response.status === 429
-      ? "Too many attempts. Wait a moment and try again."
-      : "This sign-in could not continue. Check your email address or restart from your application.");
+    if (response.status === 429) {
+      throw new Error("Too many attempts. Wait a moment and try again.");
+    }
+    if (method === "sso") {
+      const problem = error && "error" in error ? error.error : error;
+      if (problem && typeof problem === "object" && "code" in problem && problem.code === "login_required") {
+        throw new Error("Organization sign-in is unavailable for this email address. Check the address or choose Continue.");
+      }
+      if (response.status === 503) {
+        throw new Error("Organization sign-in is temporarily unavailable. Try again or contact your IT administrator.");
+      }
+    }
+    throw new Error("This sign-in could not continue. Check your email address or restart from your application.");
   }
   return data.data;
 }
