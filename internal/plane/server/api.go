@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/plystra/auth/internal/agent"
@@ -194,6 +196,16 @@ type resolvedSubject struct {
 	Scopes  []string
 }
 
+type lockedAgentSubject struct {
+	subject   resolvedSubject
+	expiresAt time.Time
+}
+
+type batchAgentKeys struct {
+	queries *db.Queries
+	locked  map[[sha256.Size]byte]lockedAgentSubject
+}
+
 func (a *API) Register(api huma.API) {
 	// Discovery requires key authentication in the handlers, but no member permission.
 	route.Register(api, route.NewSpec("key.whoami", "GET", "/server/v1/key", route.Server, "", []route.Subject{route.Public}), a.whoami)
@@ -265,14 +277,12 @@ func (a *API) batchCheck(ctx context.Context, in *BatchCheckInput) (*BatchCheckO
 	out.Body.Data = make([]CheckDecision, 0, len(in.Body.Requests))
 	ctx = store.WithTransactionScope(ctx)
 	err = a.Applications.Store.InTx(ctx, func(q *db.Queries) error {
+		var agentKeys *batchAgentKeys
+		if a.Agents != nil {
+			agentKeys = &batchAgentKeys{queries: q, locked: make(map[[sha256.Size]byte]lockedAgentSubject)}
+		}
 		for _, body := range in.Body.Requests {
-			var subjectQueries *db.Queries
-			if strings.HasPrefix(body.Subject.Token, "ply_ag_") {
-				// A credential error aborts the whole batch. Use the enclosing
-				// transaction to hold this item's credential and member locks.
-				subjectQueries = q
-			}
-			decision, checkErr := a.checkWithKey(ctx, subjectQueries, key, body)
+			decision, checkErr := a.checkWithKey(ctx, agentKeys, key, body)
 			if checkErr != nil {
 				return checkErr
 			}
@@ -315,8 +325,8 @@ func (a *API) explain(ctx context.Context, in *CheckInput) (*ExplainOutput, erro
 	return out, nil
 }
 
-func (a *API) checkWithKey(ctx context.Context, subjectQueries *db.Queries, key application.Key, body CheckBody) (*CheckOutput, error) {
-	evaluation, err := a.evaluateWithKey(ctx, subjectQueries, key, body, "auth.authz:check", true)
+func (a *API) checkWithKey(ctx context.Context, agentKeys *batchAgentKeys, key application.Key, body CheckBody) (*CheckOutput, error) {
+	evaluation, err := a.evaluateWithKey(ctx, agentKeys, key, body, "auth.authz:check", true)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +341,7 @@ type authorizationEvaluation struct {
 	userID        string
 }
 
-func (a *API) evaluateWithKey(ctx context.Context, subjectQueries *db.Queries, key application.Key, body CheckBody, requiredScope string, consumeApproval bool) (authorizationEvaluation, error) {
+func (a *API) evaluateWithKey(ctx context.Context, agentKeys *batchAgentKeys, key application.Key, body CheckBody, requiredScope string, consumeApproval bool) (authorizationEvaluation, error) {
 	if len(body.Grants) > 0 || len(body.Roles) > 0 || len(body.Subject.unknown) > 0 {
 		return authorizationEvaluation{}, apierr.New("INLINE_GRANTS_NOT_ALLOWED", "authorization facts must come from Auth state, not the request")
 	}
@@ -354,7 +364,7 @@ func (a *API) evaluateWithKey(ctx context.Context, subjectQueries *db.Queries, k
 			return authorizationEvaluation{}, apierr.New("PERMISSION_DENIED", "API key is not scoped for this operation.")
 		}
 		var err error
-		resolved, err = a.resolveSubjectWithQueries(ctx, subjectQueries, key, body.Subject, "")
+		resolved, err = a.resolveCheckSubject(ctx, agentKeys, key, body.Subject, "")
 		if err != nil {
 			return authorizationEvaluation{}, err
 		}
@@ -375,7 +385,7 @@ func (a *API) evaluateWithKey(ctx context.Context, subjectQueries *db.Queries, k
 	if accountAssertion {
 		resolved.UserID = body.Subject.UserID
 	} else if resolved.ID == "" {
-		resolved, err = a.resolveSubjectWithQueries(ctx, subjectQueries, key, body.Subject, spaceID)
+		resolved, err = a.resolveCheckSubject(ctx, agentKeys, key, body.Subject, spaceID)
 		if err != nil {
 			return authorizationEvaluation{}, err
 		}
@@ -446,7 +456,29 @@ func (a *API) keyOperationDecision(ctx context.Context, key application.Key, per
 	})
 }
 
-// Mutations and native Agent keys in a batch can supply transaction queries.
+func (a *API) resolveCheckSubject(ctx context.Context, agentKeys *batchAgentKeys, key application.Key, subject CheckSubject, spaceID string) (resolvedSubject, error) {
+	if agentKeys == nil || !strings.HasPrefix(subject.Token, "ply_ag_") {
+		return a.resolveSubjectWithQueries(ctx, nil, key, subject, spaceID)
+	}
+	digest := sha256.Sum256([]byte(strings.TrimSpace(subject.Token)))
+	if locked, ok := agentKeys.locked[digest]; ok {
+		// Credential and member locks are held until the batch ends. The
+		// usage timestamp uses the transaction clock. Expiry follows wall time.
+		if !locked.expiresAt.After(time.Now().UTC()) {
+			return resolvedSubject{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
+		}
+		return locked.subject, nil
+	}
+	credential, err := a.Agents.AuthenticateKeyTx(ctx, agentKeys.queries, subject.Token)
+	if err != nil {
+		return resolvedSubject{}, err
+	}
+	resolved := resolvedSubject{ID: credential.MemberID, Type: "agent", SpaceID: credential.SpaceID}
+	agentKeys.locked[digest] = lockedAgentSubject{subject: resolved, expiresAt: credential.ExpiresAt}
+	return resolved, nil
+}
+
+// Mutations can supply transaction queries to keep credential locks until commit.
 // For standalone checks, only a native Agent key needs a transaction.
 func (a *API) resolveSubjectWithQueries(ctx context.Context, q *db.Queries, key application.Key, subject CheckSubject, spaceID string) (resolvedSubject, error) {
 	if strings.HasPrefix(subject.Token, "ply_ag_") && a.Agents != nil {

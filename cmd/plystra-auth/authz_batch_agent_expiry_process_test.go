@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -49,6 +50,19 @@ func TestAuthzBatchRechecksNativeAgentExpiryBetweenItems(t *testing.T) {
 	second.Action = performanceAction
 	second.Resource.ID = "batch-agent-expiry-second"
 
+	initial := second
+	initial.Resource.ID = "batch-agent-original-key"
+	mismatch := second
+	mismatch.Resource.ID = "batch-agent-mismatched-key"
+	prefix, _, ok := strings.Cut(agentKey, ".")
+	if !ok {
+		t.Fatal("the issued Agent key has no prefix")
+	}
+	mismatch.Subject.Token = prefix + ".unissued-credential"
+	rejected := f.request(f.serverURL, http.MethodPost, "/server/v1/authz/batch-check", applicationKey, "application/json", "",
+		server.BatchCheckBody{Requests: []server.CheckBody{initial, mismatch}}, http.StatusUnauthorized)
+	assertRejectedBatchCredential(t, rejected.body)
+
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
 	done := make(chan struct{})
 	var barrierErr error
@@ -69,15 +83,7 @@ func TestAuthzBatchRechecksNativeAgentExpiryBetweenItems(t *testing.T) {
 	if barrierErr != nil {
 		t.Fatal("batch did not reach the first item's audit before expiry", barrierErr)
 	}
-	var body struct {
-		Data  json.RawMessage `json:"data"`
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if json.Unmarshal(response.body, &body) != nil || body.Error.Code != "UNAUTHENTICATED" || len(body.Data) != 0 {
-		t.Fatal("the batch did not reject the expired credential without returning partial results")
-	}
+	assertRejectedBatchCredential(t, response.body)
 	events := publicProcessData[[]audit.Event](t, f.request(f.opsURL, http.MethodGet, "/ops/v1/audit-logs?action=authz.check&request_id="+requestID,
 		f.operatorToken, "", "", nil, http.StatusOK))
 	if len(events) != 0 {
@@ -87,6 +93,19 @@ func TestAuthzBatchRechecksNativeAgentExpiryBetweenItems(t *testing.T) {
 	if err := db.QueryRow(t.Context(), `SELECT last_used_at IS NULL FROM agent_credentials WHERE member_id = $1 AND kind = 'key'`, agentID).
 		Scan(&usageUnchanged); err != nil || !usageUnchanged {
 		t.Fatal("the failed batch committed the first item's credential usage")
+	}
+}
+
+func assertRejectedBatchCredential(t *testing.T, response []byte) {
+	t.Helper()
+	var body struct {
+		Data  json.RawMessage `json:"data"`
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(response, &body) != nil || body.Error.Code != "UNAUTHENTICATED" || len(body.Data) != 0 {
+		t.Fatal("the batch must reject the credential and return no partial decisions")
 	}
 }
 
