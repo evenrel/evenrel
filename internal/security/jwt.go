@@ -79,7 +79,11 @@ type Signer struct {
 	keys    map[string]signingKey
 }
 
-const encryptedSigningKeyPEMType = "PLYSTRA AUTH ENCRYPTED SIGNING KEY"
+const (
+	encryptedSigningKeyPEMType = "EVENREL ENCRYPTED SIGNING KEY"
+	// Earlier releases wrote the same AES-GCM payload under a different PEM label.
+	legacyEncryptedSigningKeyPEMType = "PLYSTRA " + "AUTH ENCRYPTED SIGNING KEY"
+)
 
 // NewSigner loads an ES256 private key from an AES-GCM encrypted PEM file.
 // The encryption key is deliberately separate from the data key used for
@@ -93,7 +97,7 @@ func NewSigner(pemFile, issuer string, encryptionKey []byte) (*Signer, error) {
 		return nil, fmt.Errorf("signing key: %w", err)
 	}
 	block, _ := pem.Decode(data)
-	if block == nil || block.Type != encryptedSigningKeyPEMType {
+	if block == nil || (block.Type != encryptedSigningKeyPEMType && block.Type != legacyEncryptedSigningKeyPEMType) {
 		return nil, errors.New("signing key must be an encrypted PEM")
 	}
 	plain, err := decryptSigningKey(block.Bytes, encryptionKey, nil)

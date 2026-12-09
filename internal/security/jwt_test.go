@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func TestNewSignerDecryptsEncryptedPEMAndRejectsWrongKey(t *testing.T) {
+func TestNewSignerLoadsBothEncryptedPEMLabelsAndRejectsWrongKey(t *testing.T) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +43,18 @@ func TestNewSignerDecryptsEncryptedPEMAndRejectsWrongKey(t *testing.T) {
 	}
 	if _, err := NewSigner(path, "https://auth.test", []byte(strings.Repeat("x", 32))); err == nil {
 		t.Fatal("signing key decrypted with the wrong encryption key")
+	}
+	legacyBlock, _ := pem.Decode(pemData)
+	legacyBlock.Type = "PLYSTRA " + "AUTH ENCRYPTED SIGNING KEY"
+	if err := os.WriteFile(path, pem.EncodeToMemory(legacyBlock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacySigner, err := NewSigner(path, signer.Issuer(), encryptionKey)
+	if err != nil {
+		t.Fatalf("load signing key from an earlier version: %v", err)
+	}
+	if _, err := legacySigner.Verify(token, now, "app_test"); err != nil {
+		t.Fatalf("signing key loaded from an earlier version rejected the token: %v", err)
 	}
 }
 

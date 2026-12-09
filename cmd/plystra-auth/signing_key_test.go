@@ -38,7 +38,7 @@ func TestSigningKeyGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	block, rest := pem.Decode(out)
-	if block == nil || block.Type != "PLYSTRA AUTH ENCRYPTED SIGNING KEY" || len(rest) != 0 {
+	if block == nil || block.Type != "EVENREL ENCRYPTED SIGNING KEY" || len(rest) != 0 {
 		t.Fatal("expected only an encrypted signing seed on stdout")
 	}
 	file := filepath.Join(t.TempDir(), "signing.pem")
