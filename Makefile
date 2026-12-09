@@ -32,10 +32,10 @@ check: gen
 check-race: check-race-workspace check-race-scim
 
 check-race-workspace:
-	$(GO) test -p=3 -race ./... -timeout=25m -skip "$(SCIM_RACE_TEST)"
+	$(GO) test -race ./... -p=3 -timeout=25m -skip "$(SCIM_RACE_TEST)"
 
 check-race-scim:
-	$(GO) test -p=1 -race ./cmd/plystra-auth -timeout=25m -run "$(SCIM_RACE_TEST)"
+	$(GO) test -race ./cmd/plystra-auth -p=1 -timeout=25m -run "$(SCIM_RACE_TEST)"
 
 web-check:
 	@$(WEB_CHECK)

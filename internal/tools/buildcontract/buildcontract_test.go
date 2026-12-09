@@ -20,7 +20,12 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 		"git diff --exit-code",
 		"$(MAKE) web-check",
 		"$(GO) tool golangci-lint run",
+		"$(MAKE) -j2 check-race",
+		"check-race: check-race-workspace check-race-scim",
 		"$(GO) test -race ./...",
+		"$(GO) test -race ./cmd/plystra-auth",
+		`-skip "$(SCIM_RACE_TEST)"`,
+		`-run "$(SCIM_RACE_TEST)"`,
 		"$(GO) tool govulncheck ./...",
 	} {
 		if !strings.Contains(makefile, required) {
