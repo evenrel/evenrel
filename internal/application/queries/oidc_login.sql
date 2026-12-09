@@ -30,9 +30,11 @@ WHERE request_hash = sqlc.arg(request_hash) AND application_id = sqlc.arg(applic
 RETURNING id, redirect_uri, state, scope, expires_at, created_at, max_authentication_age;
 
 -- name: GetOIDCSessionAuthenticationEvidence :one
-SELECT authentication_time, session_authentication_time, upstream::boolean AS upstream
-FROM oidc_session_authentication_evidence
-WHERE session_id = sqlc.arg(session_id);
+SELECT e.authentication_time, e.session_authentication_time, e.upstream::boolean AS upstream,
+       s.created_at AS session_created_at
+FROM oidc_session_authentication_evidence e
+JOIN sessions s ON s.id = e.session_id
+WHERE s.id = sqlc.arg(session_id);
 
 -- name: IssueOIDCLoginCode :execrows
 INSERT INTO oidc_login_codes (

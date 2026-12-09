@@ -191,9 +191,11 @@ func (q *Queries) FinishOIDCLoginRequest(ctx context.Context, arg FinishOIDCLogi
 }
 
 const getOIDCSessionAuthenticationEvidence = `-- name: GetOIDCSessionAuthenticationEvidence :one
-SELECT authentication_time, session_authentication_time, upstream::boolean AS upstream
-FROM oidc_session_authentication_evidence
-WHERE session_id = $1
+SELECT e.authentication_time, e.session_authentication_time, e.upstream::boolean AS upstream,
+       s.created_at AS session_created_at
+FROM oidc_session_authentication_evidence e
+JOIN sessions s ON s.id = e.session_id
+WHERE s.id = $1
 `
 
 type GetOIDCSessionAuthenticationEvidenceParams struct {
@@ -204,12 +206,18 @@ type GetOIDCSessionAuthenticationEvidenceRow struct {
 	AuthenticationTime        pgtype.Timestamptz `json:"authentication_time"`
 	SessionAuthenticationTime pgtype.Timestamptz `json:"session_authentication_time"`
 	Upstream                  bool               `json:"upstream"`
+	SessionCreatedAt          pgtype.Timestamptz `json:"session_created_at"`
 }
 
 func (q *Queries) GetOIDCSessionAuthenticationEvidence(ctx context.Context, arg GetOIDCSessionAuthenticationEvidenceParams) (GetOIDCSessionAuthenticationEvidenceRow, error) {
 	row := q.db.QueryRow(ctx, getOIDCSessionAuthenticationEvidence, arg.SessionID)
 	var i GetOIDCSessionAuthenticationEvidenceRow
-	err := row.Scan(&i.AuthenticationTime, &i.SessionAuthenticationTime, &i.Upstream)
+	err := row.Scan(
+		&i.AuthenticationTime,
+		&i.SessionAuthenticationTime,
+		&i.Upstream,
+		&i.SessionCreatedAt,
+	)
 	return i, err
 }
 

@@ -313,6 +313,13 @@ func TestOIDCMaxAgeRequiresFreshAuthenticationAndPreservesBrowserHandoff(t *test
 	verifier, state, nonce := oauth2.GenerateVerifier(), oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 	request := browser.authorization(t, verifier, state, nonce, oauth2.SetAuthURLParam("max_age", "0"))
 	browser.approveAuthorization(t, request.RequestID, http.StatusBadRequest, "login_required")
+	// An authentication timestamp from a faster application clock cannot make an older session fresh.
+	if _, err := rp.st.Pool.Exec(t.Context(), `UPDATE sessions SET auth_time = (
+		SELECT created_at FROM oidc_login_requests
+	) WHERE id = $1`, rp.session.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	browser.approveAuthorization(t, request.RequestID, http.StatusBadRequest, "login_required")
 	path := browser.continueAuthorization(t, request)
 	browser.signIn(t, path, false)
 	decision, _ := browser.request(t, http.MethodPost, path+"/decision", map[string]string{"decision": "approve"}, rp.host.URL, "", http.StatusOK)

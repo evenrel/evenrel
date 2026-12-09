@@ -279,8 +279,10 @@ func (s *Service) decideOIDCLogin(ctx context.Context, sessions *session.Service
 				if err != nil {
 					return err
 				}
+				sessionAfterRequest := evidence.SessionCreatedAt.Time.After(request.CreatedAt.Time) &&
+					!evidence.SessionAuthenticationTime.Time.Before(request.CreatedAt.Time)
 				if !evidence.AuthenticationTime.Valid ||
-					(age.Int32 == 0 && evidence.SessionAuthenticationTime.Time.Before(request.CreatedAt.Time)) ||
+					(age.Int32 == 0 && !sessionAfterRequest) ||
 					!security.OIDCAuthenticationFreshEnough(evidence.AuthenticationTime.Time, request.CreatedAt.Time, age.Int32, evidence.Upstream, time.Now().UTC()) {
 					return apierr.New("login_required", "authenticate again to approve this sign-in")
 				}
