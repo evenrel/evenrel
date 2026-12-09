@@ -125,7 +125,8 @@ func TestAgentsGuideMapsChangesToSourcesAndVerification(t *testing.T) {
 	}
 	source := string(guide)
 	for _, required := range []string{
-		"../auth-docs/tech-stack.md",
+		"https://github.com/plystra/auth-docs/blob/main/tech-stack.md",
+		"../../auth-workspace/auth-docs",
 		"migrations/",
 		"internal/<domain>/queries/",
 		"route.Register",

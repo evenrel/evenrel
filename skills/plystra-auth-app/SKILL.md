@@ -6,10 +6,9 @@ description: Integrate a business application with EvenRel sign-in, session hand
 # Integrate a business application with EvenRel
 
 Use the README and the generated principal and server OpenAPI files from the deployed
-Auth revision. If the Skill was installed separately, open these paths in the matching
-tag or commit of the [public Auth repository](https://github.com/plystra/auth).
-The sample Invoice SaaS uses a
-separate database and calls Auth through its public APIs.
+EvenRel revision. If the Skill was installed separately, open these paths in the matching
+tag or commit of the [EvenRel repository](https://github.com/evenrel/evenrel).
+The Invoice SaaS example uses a separate database and calls EvenRel through its public APIs.
 [Checkout and setup](../../README.md) · [Principal](../../openapi/principal.json) ·
 [Server](../../openapi/server.json) · [Invoice SaaS](../../examples/invoice-saas/README.md)
 
@@ -20,22 +19,22 @@ expected signing keys. Pin the allowed signature algorithm, token type and appli
 audience during access-token verification.
 An Agent token or a human login result has the context defined by its own protocol.
 Use the principal self and member endpoints only where that protocol provides an
-Auth principal session.
+EvenRel principal session.
 
 Keep application API keys and OAuth client secrets in the server environment. Before a
 protected operation, load authoritative resource facts from the application database
 and call `POST /server/v1/authz/check` with the current subject and action. Apply an
 explicit allow to that operation only. On a denial, timeout, malformed response, or
-unavailable Auth, leave the protected action unexecuted. UI visibility and token
+unavailable EvenRel service, leave the protected action unexecuted. UI visibility and token
 validation are additional checks. Recheck authority online when executing the operation.
 
 Use a disposable development instance for checks. Verify a complete sign-in and a
-protected operation, including denied requests, revoked authority, unavailable Auth,
+protected operation, including denied requests, revoked authority, service outages,
 and absent or invalid tokens. Check that application credentials stay out of browser
 assets, logs, and source control. If the integration uses MCP, check before dispatching
 tools. For approval flows, verify that the approved request is the request executed.
 Collect the request and decision identifiers and relevant audit evidence.
 
 For a production change, prepare a reviewable proposal and use the deployment's
-authorized change process. Auth CLI commands and supported options come from the
+authorized change process. EvenRel CLI commands and supported options come from the
 matching runtime. Integration-wide verification tooling has its own acceptance.

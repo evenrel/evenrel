@@ -12,13 +12,12 @@ workforce sign-in and directory provisioning.
 | Task | Entry point |
 | --- | --- |
 | Integrate a business application | Use the application integration Skill for sign-in, session handling and online authorization from the application backend. [Application integration Skill](skills/plystra-auth-app/SKILL.md) |
-| Build a self-hosted Auth management console | Use the management console Skill to connect deployment operations and Space governance to their respective APIs. [Management console Skill](skills/plystra-auth-admin/SKILL.md) |
+| Build a self-hosted EvenRel management console | Use the management console Skill to connect deployment operations and Space governance to their respective APIs. [Management console Skill](skills/plystra-auth-admin/SKILL.md) |
 
-The Auth runtime provides public HTTP APIs, the CLI, and the hosted sign-in and consent
-interaction on the principal listener. Self-hosted teams can build their management UI
-with the Skill. airily.io delivers the official managed EvenRel administration UI
-through `plystra/cloud-web`. Deployment operations use the target Auth instance's Operator
-session, while Space governance uses its current Member session.
+The EvenRel runtime provides public HTTP APIs, a CLI, and hosted sign-in and consent on the
+principal listener. Use the management console Skill to build an administration UI for an
+EvenRel deployment. Deployment operations use an Operator session. Space governance uses
+a Member session from the same deployment.
 
 The hosted EvenRel wordmark bundles Noto Sans under the SIL Open Font License.
 The principal listener serves the notice at `/oidc/assets/noto-sans-OFL.txt`. [Font notice](web/hosted/public/assets/noto-sans-OFL.txt)
@@ -31,7 +30,7 @@ With Docker Compose, run this command from the repository root.
 docker compose -f docker-compose.dev.yml up -d --build
 ```
 
-The development stack starts PostgreSQL 17, applies migrations and starts Auth. It publishes
+The development stack starts PostgreSQL 17, applies migrations and starts EvenRel. It publishes
 four ports on the IPv4 loopback interface and keeps the database in a named volume.
 Once the service is ready, these requests return its readiness status and public signing keys.
 
@@ -56,7 +55,7 @@ development networks that enforce their own listener exposure.
 Run `plystra-auth migrate` in a migration job with the owner-role connection in
 `PLYSTRA_AUTH_MIGRATION_DATABASE_URL`. Keep the owner URL in the migration job's
 secrets. Start `plystra-auth serve` with the runtime URL in `PLYSTRA_AUTH_DATABASE_URL`.
-Auth supports both a direct `plystra_auth_app` login and a dedicated login with
+EvenRel supports both a direct `plystra_auth_app` login and a dedicated login with
 `role=plystra_auth_app` in that URL.
 
 On a shared cluster, provision a separate database and login per instance. Revoke
@@ -65,8 +64,8 @@ the shared application role without `CONNECT`. Grant the dedicated login
 membership in `plystra_auth_app` with `SET TRUE`, `INHERIT FALSE` and `ADMIN FALSE`.
 The dedicated login and shared application role must hold no other role
 memberships and cannot own a database.
-Auth verifies the actual login, effective role and role privileges on every
-new runtime pool connection when only the runtime URL is configured. Auth
+EvenRel verifies the actual login, effective role and role privileges on every
+new runtime pool connection when only the runtime URL is configured. EvenRel
 continues to validate distinct roles when both URLs are configured, as in the
 local Compose workflow.
 
@@ -107,8 +106,8 @@ see the [Invoice SaaS backend](examples/invoice-saas/README.md).
 3. Start the employee's login at `GET /v1/sso/{connection_id}/start` and submit the IdP
    response to the matching callback. The account can renew its session at `/v1/auth/refresh`.
    For the built-in application sign-in page, register the enterprise OIDC callback at
-   `/oidc/upstream` on the exact HTTPS Auth issuer origin. When an employee enters an email from
-   a verified domain that requires this connection, Auth sends the browser to the IdP and then
+   `/oidc/upstream` on the exact HTTPS EvenRel issuer origin. When an employee enters an email from
+   a verified domain that requires this connection, EvenRel sends the browser to the IdP and then
    resumes consent for the original application. Use the same browser tab throughout the prompt.
    The registered connection and the verified upstream credentials determine the signed-in account.
 4. On departure, use SCIM to set `active=false` with the current resource `If-Match` value.
@@ -152,11 +151,11 @@ SCIM GET and `.search` requests use a ten-second context for directory reads and
 `503` when storage is unavailable; clients may retry after the service recovers.
 
 Migration `0068` revokes existing enterprise SSO sessions whose original binding was unrecorded.
-Deploy updated Auth binaries with the migration and plan for those users to sign in again.
+Deploy updated EvenRel binaries with the migration and plan for those users to sign in again.
 
 Register the upstream OIDC client with `client_secret_basic`, or set the connection's
 `token_endpoint_auth_method` to `client_secret_post` if the client was registered for
-POST authentication. Auth checks the selected method against discovery before requesting
+POST authentication. EvenRel checks the selected method against discovery before requesting
 an authorization code or exchanging it. Migration `0085` defaults existing connections
 to Basic. Re-create an existing connection configured to authenticate with POST.
 
@@ -193,7 +192,7 @@ if the scheduled check stops reporting. A healthy run exits `0`.
 For `coverage_ending`, import the replacement metadata before `coverage_until`.
 Confirm a fresh sign-in with the new IdP signer before removing the old certificate.
 `no_current_signer` and `invalid_trust` require immediate investigation. The report
-calculates continuous coverage from the certificates configured in Auth. Confirm
+calculates continuous coverage from the certificates configured in EvenRel. Confirm
 which certificate the IdP actually uses during the rotation.
 
 For Prometheus, enable the Node Exporter textfile collector on a private monitoring
@@ -223,9 +222,9 @@ connection, rotate through the normal SAML metadata flow, and wait for a fresh
 scan to confirm that the alert cleared. [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector) · [Prometheus alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 
 With Docker running, the local monitoring acceptance test starts disposable
-PostgreSQL, Auth, Keycloak, Node Exporter, Prometheus, and Alertmanager. It checks
+PostgreSQL, EvenRel, Keycloak, Node Exporter, Prometheus, and Alertmanager. It checks
 that the coverage warning reaches a local webhook, then imports Keycloak's
-updated metadata through the Auth API and verifies that the webhook receives the
+updated metadata through the EvenRel API and verifies that the webhook receives the
 matching resolved alert. Run the same steps with your deployment's receiver to
 verify delivery to the on-call channel.
 
@@ -248,6 +247,9 @@ directory. Point `PLYSTRA_AUTH_SIGNING_KEY_FILE` at that file.
 )
 ```
 
+`signing-key generate` writes an encrypted PEM labeled `EVENREL ENCRYPTED SIGNING KEY`.
+EvenRel can also load encrypted signing seeds generated by earlier releases.
+
 Run `plystra-auth migrate` before serving. In deployments that configure an encrypted
 ES256 PEM, use the same initial file, issuer and signing-key encryption key on every replica.
 The first successful startup initializes the shared PostgreSQL signing key set. Later starts
@@ -265,7 +267,7 @@ Keep the signing-key encryption key outside PostgreSQL and available to restore 
 ### Measure authorization HTTP latency
 
 Run on an idle development host with Docker. The test provisions its own
-PostgreSQL and Auth processes, account, private application and scoped application
+PostgreSQL and EvenRel processes, account, private application and scoped application
 key through the test harness and public CLI and APIs. It also creates an Agent
 with a read-only grant and uses its Agent key as the subject. Pin the database
 image when comparing runs.
@@ -283,7 +285,7 @@ per second and report their completed count. Keep the database version and
 host resources consistent for comparisons. These measurements use the current
 token-subject business path, which bypasses the subject decision cache.
 
-### Back up Auth and rehearse workforce recovery
+### Back up EvenRel and rehearse workforce recovery
 
 Use a PostgreSQL client that supports the source server version. Configure two libpq services
 with TLS verification and credentials from your secret store. Set `AUTH_BACKUP_SOURCE` to
@@ -308,15 +310,15 @@ pg_dump --dbname="service=$AUTH_BACKUP_SOURCE" --format=custom \
 ln -- "$partial" "$AUTH_BACKUP_FILE"
 ```
 
-Keep the matching Auth build, issuer configuration and IdP trust configuration available
+Keep the matching EvenRel build, issuer configuration and IdP trust configuration available
 for recovery. Retain the original `PLYSTRA_AUTH_DATA_KEY`, `PLYSTRA_AUTH_SESSION_HMAC_KEYS`
 and `PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY` securely. The database holds the encrypted
 persistent signing keys. Preserve `PLYSTRA_AUTH_SIGNING_KEY_FILE` if your deployment uses
 a mounted bootstrap key file.
 
-Restore into the isolated, empty database while Auth and its workers are offline. Restore
+Restore into the isolated, empty database while EvenRel and its workers are offline. Restore
 the whole archive in one transaction and discard the target if any part of the pipeline
-fails. Run Auth at the backed-up version first and use the restricted application role for
+fails. Run EvenRel at the backed-up version first and use the restricted application role for
 the service. Keep the recovery environment private and suppress external job delivery
 during rehearsals.
 
@@ -403,7 +405,7 @@ Run the local rehearsal with Docker and
 `go test -race ./cmd/plystra-auth -run '^TestSCIMDirectoryCredentialRotationAfterRestore$' -count=1`.
 It takes a PostgreSQL logical backup before rotating the source token, restores into another
 PostgreSQL instance and verifies independent credentials, SCIM data and rotation audits
-through the running Auth services.
+through the running EvenRel services.
 
 ### Integrate application sign-in
 
@@ -414,10 +416,10 @@ through the running Auth services.
 2. Load the issuer's OpenID configuration from `/.well-known/openid-configuration`.
    Begin a code request with `scope=openid`, unique state and nonce, and a PKCE S256
    challenge. Navigate the user's browser to the advertised authorization endpoint. With an HTTPS
-   issuer and a build that includes the hosted bundle, Auth prompts for email, password and any
-   enrolled TOTP factor. For a verified domain that requires SSO, Auth sends the user to the
+   issuer and a build that includes the hosted bundle, EvenRel prompts for email, password and any
+   enrolled TOTP factor. For a verified domain that requires SSO, EvenRel sends the user to the
    configured OIDC or SAML provider. When a verified domain offers optional SSO, the user can
-   choose **Sign in with your organization** after entering their email address. Auth resumes the
+   choose **Sign in with your organization** after entering their email address. EvenRel resumes the
    same browser interaction after SSO. The user sees the application name, account and requested
    information before choosing **Allow sign-in** or **Deny**.
 3. Receive the browser at the registered callback. Approval includes the code and original state.

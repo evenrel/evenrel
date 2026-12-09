@@ -1,6 +1,6 @@
 # EvenRel implementation rules
 
-This repository implements EvenRel, including the Go service, CLI, and same-origin hosted authentication in `web/hosted/`. Read `../auth-docs/tech-stack.md` before changing architecture. The public management contracts are the principal and operations APIs. The source for self-hosted console guidance is `skills/plystra-auth-admin/`. The managed EvenRel administration frontend belongs to `plystra/cloud-web`. See the delivery decision in `../auth-docs/decisions.md`.
+This repository implements EvenRel, including the Go service, CLI, and same-origin hosted authentication in `web/hosted/`. Read the [technical stack](https://github.com/plystra/auth-docs/blob/main/tech-stack.md) before changing architecture. In the Plystra workspace, the specification checkout is `../../auth-workspace/auth-docs`. The public management contracts are the principal and operations APIs. See `skills/plystra-auth-admin/` for console integration guidance and the [delivery decisions](https://github.com/plystra/auth-docs/blob/main/decisions.md) for the integration boundaries.
 
 - Go 1.26+, PostgreSQL 17+, pgx v5, Huma v2, sqlc, goose v3, River, jwx v3, and `caarlos0/env/v11` are the fixed stack.
 - SQL migrations are the schema source of truth. Queries live in `internal/<domain>/queries/*.sql` and generated sqlc output is never edited.
@@ -13,7 +13,7 @@ This repository implements EvenRel, including the Go service, CLI, and same-orig
 
 ## Change and verification map
 
-The fixed architecture and its rationale are defined in [`../auth-docs/tech-stack.md`](../auth-docs/tech-stack.md). Keep each change at its documented source of truth and run the corresponding generator or check:
+The technical stack defines the fixed architecture and its rationale. Keep each change at its documented source of truth and run the corresponding generator or check:
 
 | Change | Source of truth | Verify afterward |
 | --- | --- | --- |

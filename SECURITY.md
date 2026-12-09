@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Please report suspected vulnerabilities privately through the GitHub Security
-Advisory for `github.com/plystra/auth`. Do not open a public issue or include
+Advisory for `github.com/evenrel/evenrel`. Do not open a public issue or include
 credentials, production data, or an exploit that would expose another person.
 
 Include the affected version or commit, the deployment surface, a minimal
@@ -23,7 +23,7 @@ confirmed incident.
 
 ## Scope
 
-The Auth service, bundled authentication pages, Go packages, SQL migrations, and
+The EvenRel service, bundled authentication pages, Go packages, SQL migrations, and
 the supported command-line interface are in scope. Third-party dependencies, customer deployments,
 business applications, and infrastructure outside this repository are out of
 scope; reports about them should be sent to their respective maintainers.

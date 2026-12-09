@@ -84,7 +84,7 @@ func FuzzSAMLAssertionVerification(f *testing.F) {
 		SamlSsoBinding:     pgtype.Text{String: metadata.Binding, Valid: true},
 		SamlIdpCertificate: pgtype.Text{String: metadata.Certificate, Valid: true},
 	}
-	for _, value := range []string{"Engineering", "R&D < Platform", "工程部", "role\tlabel\nnext"} {
+	for _, value := range []string{"Engineering", "R&D < Platform", "Plattform \u2013 Z\u00fcrich", "role\tlabel\nnext"} {
 		f.Add(value, true)
 	}
 	f.Add(`<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol"/>`, false)

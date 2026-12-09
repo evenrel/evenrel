@@ -5,11 +5,11 @@ description: Build a management console for a self-hosted EvenRel deployment usi
 
 # Build a self-hosted EvenRel management console
 
-Start with the README and generated OpenAPI from the Auth revision deployed by the
+Start with the README and generated OpenAPI from the EvenRel revision deployed by the
 user. Select the endpoint and its stated operation, accepted subject, permission,
 and proof requirements before designing the workflow. If the Skill was installed
 separately, open these paths in the matching revision of the
-[public Auth repository](https://github.com/plystra/auth).
+[EvenRel repository](https://github.com/evenrel/evenrel).
 [Setup and local ports](../../README.md) · [Operations](../../openapi/ops.json) ·
 [Principal](../../openapi/principal.json) · [Server](../../openapi/server.json)
 
@@ -29,7 +29,7 @@ If a console backend mediates requests, bind the session and destination to the
 verified instance and interaction plane. Keep application keys, confidential client
 secrets, and backend-held Operator credentials on the server. Browser-provided
 instance addresses, role names, and resource identifiers do not grant authority.
-Let Auth decide each operation and show its denial, step-up, or unavailable result.
+Let EvenRel decide each operation and show its denial, step-up, or unavailable result.
 Retry a proof-bound request with the same operation and normalized target. Agent
 approvals, when supported for that operation, are distinct from human step-up.
 
@@ -39,8 +39,8 @@ Space or Group, credentials sent to a different plane, loss of authority, and an
 unavailable instance. Check the intended mutation and audit records after successful
 requests and verify that denied requests leave the target untouched. Test any
 confirmation or escalation with the real authority identifier and bounded proof from
-Auth. Map each displayed action to an endpoint present in the deployed OpenAPI.
+EvenRel. Map each displayed action to an endpoint present in the deployed OpenAPI.
 
 Prepare production changes for an authorized operator to review and confirm through
 the deployment's existing controls. The same-origin hosted sign-in and consent
-interaction continues to use the Auth principal listener.
+interaction uses the EvenRel principal listener.
