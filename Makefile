@@ -1,4 +1,5 @@
 GO ?= go
+SCIM_RACE_TEST = ^TestSCIMDirectoryDeltaThroughPublicProcess$$
 
 ifeq ($(OS),Windows_NT)
 WEB_CHECK = if exist web (cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build)
@@ -7,6 +8,7 @@ WEB_CHECK = if [ -d web ]; then cd web && bun install --frozen-lockfile && bun r
 endif
 
 .PHONY: gen check web-check web-build dev test build migrate openapi
+.PHONY: check-race check-race-workspace check-race-scim
 
 gen:
 	$(GO) tool sqlc generate
@@ -20,10 +22,20 @@ check: gen
 	git diff --exit-code
 	$(MAKE) web-check
 	$(GO) tool golangci-lint run
-	$(GO) test -race ./... -timeout=25m
+	$(MAKE) -j2 check-race
 	$(GO) vet ./...
 	$(GO) tool govulncheck ./...
 	git diff --check
+
+# The public SCIM journey waits for real TOTP steps. Start it alongside the
+# remaining packages so its time budget does not depend on CLI test order.
+check-race: check-race-workspace check-race-scim
+
+check-race-workspace:
+	$(GO) test -p=3 -race ./... -timeout=25m -skip "$(SCIM_RACE_TEST)"
+
+check-race-scim:
+	$(GO) test -p=1 -race ./cmd/plystra-auth -timeout=25m -run "$(SCIM_RACE_TEST)"
 
 web-check:
 	@$(WEB_CHECK)
