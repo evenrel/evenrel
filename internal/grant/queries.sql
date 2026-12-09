@@ -141,6 +141,7 @@ LEFT JOIN groups grant_group ON grant_group.id = ag.grantee_group_id
 WHERE (ag.grantee_member_id = sqlc.arg(member_id) OR mg.group_id IS NOT NULL)
   AND (ag.grantee_group_id IS NULL OR grant_group.status = 'active')
   AND ag.revoked_at IS NULL
+  AND (sqlc.narg(permission_key)::text IS NULL OR p.key = sqlc.narg(permission_key))
 ORDER BY ag.id, p.key;
 
 -- name: GetGrantInSpace :one

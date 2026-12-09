@@ -197,7 +197,7 @@ func (s *Service) checkQueries(ctx context.Context, q *db.Queries, in CheckReque
 			return decision, policyVersion, nil
 		}
 	}
-	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, in.MemberID, member.SpaceID)
+	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, in.MemberID, member.SpaceID, in.Permission)
 	if err != nil {
 		return engine.Decision{}, 0, err
 	}
@@ -311,7 +311,7 @@ func (s *Service) ownerRequestQueries(ctx context.Context, q *db.Queries, member
 		}
 		return nil, err
 	}
-	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, memberID, member.SpaceID)
+	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, memberID, member.SpaceID, in.Permission)
 	if err != nil {
 		return nil, err
 	}
@@ -1993,13 +1993,16 @@ func (s *Service) ListEffectivePermissions(ctx context.Context, memberID string)
 }
 
 func (s *Service) assignmentsQueries(ctx context.Context, q *db.Queries, memberID string) ([]engine.Assignment, int64, error) {
-	return assignmentsQueriesWithMemberSpace(ctx, q, memberID, "")
+	return assignmentsQueriesWithMemberSpace(ctx, q, memberID, "", "")
 }
 
 // A Member keeps its home Space for the lifetime of that identity.
 // Callers that just read the Member can supply it without caching any authority.
-func assignmentsQueriesWithMemberSpace(ctx context.Context, q *db.Queries, memberID, memberSpaceID string) ([]engine.Assignment, int64, error) {
-	rows, err := q.ListMemberAssignments(ctx, db.ListMemberAssignmentsParams{MemberID: pgtype.Text{String: memberID, Valid: true}})
+func assignmentsQueriesWithMemberSpace(ctx context.Context, q *db.Queries, memberID, memberSpaceID, permission string) ([]engine.Assignment, int64, error) {
+	rows, err := q.ListMemberAssignments(ctx, db.ListMemberAssignmentsParams{
+		MemberID:      pgtype.Text{String: memberID, Valid: true},
+		PermissionKey: pgtype.Text{String: permission, Valid: permission != ""},
+	})
 	if err != nil {
 		return nil, 0, err
 	}

@@ -295,13 +295,26 @@ func TestAgentAuthorizationUsesOwnerEnvelope(t *testing.T) {
 	if humanDecision.Effect != engine.Allow || agentDecision.Effect != engine.Allow {
 		t.Fatalf("human and agent decisions differ: human=%+v agent=%+v", humanDecision, agentDecision)
 	}
-	reads := &authorizationMemberReadCounter{DBTX: st.Pool}
+	reads := &authorizationReadCounter{DBTX: st.Pool}
 	uncached, uncachedVersion, err := svc.checkQueries(ctx, db.New(reads), in, 0, false)
 	if err != nil || uncached.Effect != engine.Allow || version == 0 || uncachedVersion != version || !slices.Equal(agentDecision.Trace, uncached.Trace) {
 		t.Fatalf("uncached Agent decision = %+v at version %d, error %v; want standard check at version %d", uncached, uncachedVersion, err, version)
 	}
 	if reads.memberReads != 2 {
 		t.Fatalf("member reads = %d, want one each for the Agent and owner", reads.memberReads)
+	}
+	keys := uniqueSorted(reads.envelopePermissions)
+	if !slices.Equal(keys, []string{in.Permission}) {
+		t.Fatalf("envelope permissions read = %q, want only %q", keys, in.Permission)
+	}
+	assignments, _, err := svc.Assignments(ctx, actor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(assignments, func(a engine.Assignment) bool {
+		return slices.Contains(a.Permissions, "auth.roles:manage")
+	}) {
+		t.Fatal("listing owner assignments omitted an unrelated permission")
 	}
 	if _, err := st.Pool.Exec(ctx, `UPDATE authorization_grants SET revoked_at = now() WHERE grantee_member_id = $1`, actor.ID); err != nil {
 		t.Fatal(err)
@@ -325,14 +338,18 @@ func TestAgentAuthorizationUsesOwnerEnvelope(t *testing.T) {
 	}
 }
 
-type authorizationMemberReadCounter struct {
+type authorizationReadCounter struct {
 	db.DBTX
-	memberReads int
+	memberReads         int
+	envelopePermissions []string
 }
 
-func (c *authorizationMemberReadCounter) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	if strings.HasPrefix(query, "-- name: GetMemberForAuthorization ") {
+func (c *authorizationReadCounter) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
+	switch {
+	case strings.HasPrefix(query, "-- name: GetMemberForAuthorization "):
 		c.memberReads++
+	case strings.HasPrefix(query, "-- name: CheckSpaceEnvelopeLineage "):
+		c.envelopePermissions = append(c.envelopePermissions, args[0].(string))
 	}
 	return c.DBTX.QueryRow(ctx, query, args...)
 }

@@ -2499,7 +2499,7 @@ WITH RECURSIVE member_groups AS (
     JOIN groups g ON g.id = gm.group_id AND g.status = 'active'
     WHERE gm.member_id = $1
     UNION
-    SELECT cohort.id FROM groups cohort WHERE cohort.id = $2 AND cohort.status = 'active'
+    SELECT cohort.id FROM groups cohort WHERE cohort.id = $3 AND cohort.status = 'active'
     UNION
     SELECT g.parent_id
     FROM groups g
@@ -2524,11 +2524,13 @@ LEFT JOIN groups grant_group ON grant_group.id = ag.grantee_group_id
 WHERE (ag.grantee_member_id = $1 OR mg.group_id IS NOT NULL)
   AND (ag.grantee_group_id IS NULL OR grant_group.status = 'active')
   AND ag.revoked_at IS NULL
+  AND ($2::text IS NULL OR p.key = $2)
 ORDER BY ag.id, p.key
 `
 
 type ListMemberAssignmentsParams struct {
 	MemberID      pgtype.Text `json:"member_id"`
+	PermissionKey pgtype.Text `json:"permission_key"`
 	CohortGroupID pgtype.Text `json:"cohort_group_id"`
 }
 
@@ -2551,7 +2553,7 @@ type ListMemberAssignmentsRow struct {
 }
 
 func (q *Queries) ListMemberAssignments(ctx context.Context, arg ListMemberAssignmentsParams) ([]ListMemberAssignmentsRow, error) {
-	rows, err := q.db.Query(ctx, listMemberAssignments, arg.MemberID, arg.CohortGroupID)
+	rows, err := q.db.Query(ctx, listMemberAssignments, arg.MemberID, arg.PermissionKey, arg.CohortGroupID)
 	if err != nil {
 		return nil, err
 	}
