@@ -174,7 +174,7 @@ func operatorCommand() *cobra.Command {
 	bootstrap.Flags().StringVar(&userID, "user-id", "", "existing user ID to promote to the first operator")
 	bootstrap.Flags().StringVar(&email, "email", "", "email for a new first operator account")
 	bootstrap.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read the new operator password from standard input")
-	cmd.AddCommand(bootstrap)
+	cmd.AddCommand(bootstrap, grantWorkspaceOwnerCommand())
 	return cmd
 }
 func readBootstrapPassword(r io.Reader) (string, error) {

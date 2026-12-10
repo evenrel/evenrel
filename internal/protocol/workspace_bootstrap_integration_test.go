@@ -12,6 +12,8 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5"
 	"github.com/plystra/auth/internal/application"
+	"github.com/plystra/auth/internal/authorization"
+	"github.com/plystra/auth/internal/authz/engine"
 	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/route"
 	"golang.org/x/oauth2"
@@ -82,6 +84,59 @@ func TestWorkspaceBootstrapExtensionsDisabledByDefault(t *testing.T) {
 	form.Set("workspace_key", strings.Repeat("a", 32))
 	rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusForbidden, "access_denied")
 	rp.bootstrap(t, rp.config.ClientSecret, url.Values{"verification_token": {"ev_" + strings.Repeat("A", 43)}}, http.StatusForbidden, "access_denied")
+}
+
+func TestWorkspaceBootstrapOwnerGrantIsBoundToTheExistingWorkspace(t *testing.T) {
+	rp := workspaceBootstrapRP(t, false, 1)
+	access := rp.workspaceAccessToken(t, "openid", "email", application.WorkspaceBootstrapScope)
+	form := url.Values{"access_token": {access}}
+	owner := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, "").WorkspaceBootstrapResult
+	form.Set("workspace_key", strings.Repeat("a", 32))
+	other := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, "").WorkspaceBootstrapResult
+	const permission = "test.receipts:read"
+	if _, err := rp.st.Pool.Exec(t.Context(), `INSERT INTO permissions (id,key,description,principal_kinds,delegable)
+		VALUES ('prm_test_receipts_read',$1,'Read test receipts','["human"]',true)`, permission); err != nil {
+		t.Fatal(err)
+	}
+	policy := application.WorkspaceBootstrapPolicy{ApplicationID: "app_human_rp", OwnerPermissions: []string{permission}}
+	grant := func(target application.WorkspaceBootstrapResult, key string) (string, error) {
+		return application.GrantBootstrapOwnerPermissions(t.Context(), rp.st, policy, target, []string{key})
+	}
+	authority := &authorization.Service{Store: rp.st}
+	check := func(target application.WorkspaceBootstrapResult, allowed bool) {
+		t.Helper()
+		decision, _, err := authority.Check(t.Context(), authorization.CheckRequest{
+			MemberID: target.MemberID, Permission: permission, ResourceSpace: target.SpaceID,
+		})
+		if err != nil || (decision.Effect == engine.Allow) != allowed {
+			t.Fatalf("workspace decision = %s, error = %v, expected allow = %t", decision.Effect, err, allowed)
+		}
+	}
+	check(owner, false)
+	mismatched := owner
+	mismatched.SpaceID, mismatched.MemberID = other.SpaceID, other.MemberID
+	if _, err := grant(mismatched, permission); err == nil {
+		t.Fatal("accepted a different workspace without its corresponding receipt key")
+	}
+	if _, err := grant(owner, "test.workspace:read"); err == nil {
+		t.Fatal("accepted a permission outside the configured policy")
+	}
+	id, err := grant(owner, permission)
+	if err != nil || id == "" {
+		t.Fatalf("grant owner permission: %v", err)
+	}
+	if replay, err := grant(owner, permission); err != nil || replay != id {
+		t.Fatalf("grant replay changed the result: %s, %v", replay, err)
+	}
+	check(owner, true)
+	check(other, false)
+	if err := rp.st.Queries().RevokeGrant(t.Context(), db.RevokeGrantParams{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := grant(owner, permission); err == nil {
+		t.Fatal("a grant replay restored revoked permissions")
+	}
+	check(owner, false)
 }
 
 func TestWorkspaceBootstrapVerificationIsAtomicAndOneUse(t *testing.T) {

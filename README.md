@@ -457,6 +457,20 @@ can submit a one-time `verification_token` to `POST /oauth/workspaces/bootstrap`
 contains the workspace receipt and the recipient signs in through the regular account flow.
 The application can recover the default receipt with a valid, consented OIDC access token.
 
+For an existing workspace, an authorized deployment operator can grant additional
+permissions from the configured workspace owner policy through the local CLI.
+
+```sh
+plystra-auth operator grant-workspace-owner \
+  --user-id "$OWNER_USER_ID" --space-id "$OWNER_SPACE_ID" --member-id "$OWNER_MEMBER_ID" \
+  --permission reports:read
+```
+
+Use the existing bootstrap receipt IDs and provide `--workspace-key` for an
+additional workspace. The command records a separate, scoped grant and audit
+event for the original verified owner. Repeating the same grant preserves its
+ID and cannot restore it after revocation.
+
 To enable additional workspaces, set `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT`
 to a positive per-user limit. Apply the current database migration before enabling this
 setting. The application submits the usual `access_token` and a stable 32-character
