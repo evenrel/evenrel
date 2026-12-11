@@ -55,6 +55,13 @@ type Acceptance struct {
 	PendingVerification bool   `json:"pending_verification,omitempty"`
 }
 
+type PendingInvitation struct {
+	ID        string    `json:"id"`
+	SpaceID   string    `json:"space_id"`
+	SpaceName string    `json:"space_name"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Create creates a single-use invitation token. The raw token is returned only
 // to the caller; the database stores its one-way digest.
 func (s *Service) Create(ctx context.Context, in CreateInput) (Invitation, string, error) {
@@ -253,6 +260,35 @@ func (s *Service) RegisterNewUser(ctx context.Context, raw, email, password stri
 	return accepted, err
 }
 
+func (s *Service) CheckSignUpInvitation(ctx context.Context, raw, email string) error {
+	if s == nil || s.Store == nil {
+		return apierr.New("UNAVAILABLE", "invited registration is unavailable")
+	}
+	if len(raw) != 46 || !strings.HasPrefix(raw, "iv_") {
+		return apierr.New("invalid_grant", "invitation token is invalid or expired")
+	}
+	digest := sha256.Sum256([]byte(raw))
+	inv, err := s.Store.Queries().GetInvitationByToken(ctx, db.GetInvitationByTokenParams{TokenHash: digest[:]})
+	return matchSignUpInvitation(inv, email, err)
+}
+
+// CheckSignUpInvitationTx validates registration admission without accepting membership.
+func (s *Service) CheckSignUpInvitationTx(ctx context.Context, q *db.Queries, raw, email string) error {
+	digest := sha256.Sum256([]byte(raw))
+	inv, err := q.GetInvitationForRegistration(ctx, db.GetInvitationForRegistrationParams{TokenHash: digest[:]})
+	if err := matchSignUpInvitation(inv, email, err); err != nil {
+		return err
+	}
+	return activeSpaceTx(ctx, q, inv.SpaceID)
+}
+
+func matchSignUpInvitation(inv db.InvitationToken, email string, err error) error {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (inv.MemberID.Valid || inv.EmailNormalized != email)) {
+		return apierr.New("invalid_grant", "invitation token is invalid or expired")
+	}
+	return err
+}
+
 func (s *Service) FinalizeVerifiedUserTx(ctx context.Context, q *db.Queries, userID string) error {
 	if s == nil || s.Store == nil {
 		return errors.New("invitation store is required")
@@ -291,16 +327,39 @@ func (s *Service) FinalizeVerifiedUserTx(ctx context.Context, q *db.Queries, use
 	return q.DeletePendingInvitationRegistration(ctx, db.DeletePendingInvitationRegistrationParams{UserID: userID})
 }
 
-// AcceptVerifiedUser creates or binds a human member and consumes the invitation
-// in the same transaction.
-func (s *Service) AcceptVerifiedUser(ctx context.Context, raw, userID string) (Acceptance, error) {
-	if s == nil || s.Store == nil {
-		return Acceptance{}, errors.New("invitation store is required")
+func (s *Service) ListPendingForUser(ctx context.Context, userID string) ([]PendingInvitation, error) {
+	rows, err := s.Store.Queries().ListPendingNewMemberInvitationsForUser(ctx, db.ListPendingNewMemberInvitationsForUserParams{UserID: userID})
+	if err != nil {
+		return nil, err
 	}
+	pending := make([]PendingInvitation, 0, len(rows))
+	for _, row := range rows {
+		pending = append(pending, PendingInvitation{ID: row.ID, SpaceID: row.SpaceID, SpaceName: row.SpaceName, ExpiresAt: row.ExpiresAt.Time.UTC()})
+	}
+	return pending, nil
+}
+
+// AcceptVerifiedUser consumes an invitation token and creates or binds its Member.
+func (s *Service) AcceptVerifiedUser(ctx context.Context, raw, userID string) (Acceptance, error) {
 	if len(raw) != 46 || !strings.HasPrefix(raw, "iv_") || userID == "" {
 		return Acceptance{}, apierr.New("invalid_grant", "invitation token is invalid or expired")
 	}
 	sum := sha256.Sum256([]byte(raw))
+	return s.acceptVerifiedUser(ctx, userID, sum[:], "")
+}
+
+// AcceptVerifiedUserByID accepts only invitations that create a new Member.
+func (s *Service) AcceptVerifiedUserByID(ctx context.Context, invitationID, userID string) (Acceptance, error) {
+	if !ids.InvitationID(invitationID).Valid() || userID == "" {
+		return Acceptance{}, apierr.New("invalid_grant", "invitation token is invalid or expired")
+	}
+	return s.acceptVerifiedUser(ctx, userID, nil, invitationID)
+}
+
+func (s *Service) acceptVerifiedUser(ctx context.Context, userID string, tokenHash []byte, invitationID string) (Acceptance, error) {
+	if s == nil || s.Store == nil {
+		return Acceptance{}, errors.New("invitation store is required")
+	}
 	var accepted Acceptance
 	err := s.Store.InTx(ctx, func(q *db.Queries) error {
 		user, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: userID})
@@ -316,7 +375,12 @@ func (s *Service) AcceptVerifiedUser(ctx context.Context, raw, userID string) (A
 		if !user.EmailVerifiedAt.Valid {
 			return apierr.New("EMAIL_VERIFICATION_REQUIRED", "verify your email before accepting the invitation")
 		}
-		inv, err := q.ConsumeInvitationToken(ctx, db.ConsumeInvitationTokenParams{TokenHash: sum[:]})
+		var inv db.InvitationToken
+		if invitationID == "" {
+			inv, err = q.ConsumeInvitationToken(ctx, db.ConsumeInvitationTokenParams{TokenHash: tokenHash})
+		} else {
+			inv, err = q.ConsumeNewMemberInvitationByID(ctx, db.ConsumeNewMemberInvitationByIDParams{ID: invitationID, EmailNormalized: user.EmailNormalized})
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apierr.New("invalid_grant", "invitation token is invalid or expired")
 		}
@@ -360,9 +424,17 @@ func acceptNewMemberTx(ctx context.Context, q *db.Queries, inv db.InvitationToke
 	if err := activeSpaceTx(ctx, q, inv.SpaceID); err != nil {
 		return Acceptance{}, err
 	}
+	profile, err := q.GetUserProfileByID(ctx, db.GetUserProfileByIDParams{ID: userID})
+	if err != nil {
+		return Acceptance{}, err
+	}
+	name := profile.DisplayName
+	if name == "" {
+		name = email
+	}
 	member, err := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{
 		ID: string(ids.New[ids.MemberID]("mem")), SpaceID: inv.SpaceID,
-		Name: email, Type: "human", BindingPolicy: "single",
+		Name: name, Type: "human", BindingPolicy: "single",
 	})
 	if err != nil {
 		return Acceptance{}, err

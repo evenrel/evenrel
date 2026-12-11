@@ -42,11 +42,13 @@ type Service struct {
 	Limiter       *store.RateLimiter
 	Authorization *authorization.Service
 	Mailer        *mail.Service
-	Invitations   InvitationFinalizer
+	Invitations   RegistrationInvitations
 	SignInPolicy  LocalSignInPolicy
 }
 
-type InvitationFinalizer interface {
+type RegistrationInvitations interface {
+	CheckSignUpInvitation(context.Context, string, string) error
+	CheckSignUpInvitationTx(context.Context, *db.Queries, string, string) error
 	FinalizeVerifiedUserTx(context.Context, *db.Queries, string) error
 }
 
@@ -57,6 +59,7 @@ type RegisterInput struct {
 	Email                    string
 	Password                 string
 	RequireEmailVerification bool
+	InvitationToken          string
 }
 
 type ProfileUpdate struct {
@@ -89,8 +92,9 @@ func (s *Service) VerifiedRegistrationAvailable(ctx context.Context) bool {
 	return err == nil && settings.RegistrationMode == "open" && settings.RequireEmailVerification
 }
 
-func (s *Service) checkRegistrationPolicy(settings space.InstanceSettings, requireEmailVerification bool) error {
-	if settings.RegistrationMode != "open" {
+func (s *Service) checkRegistrationPolicy(settings space.InstanceSettings, requireEmailVerification, invited bool) error {
+	allowed := settings.RegistrationMode == "open" || (invited && settings.RegistrationMode == "invite_only")
+	if !allowed {
 		return apierr.New("forbidden", "registration is not open")
 	}
 	if requireEmailVerification && !settings.RequireEmailVerification {
@@ -107,6 +111,10 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 	if !validEmail(email) {
 		return AuthResult{}, apierr.New("invalid_request", "a valid email is required")
 	}
+	invited := in.InvitationToken != ""
+	if invited && s.Invitations == nil {
+		return AuthResult{}, apierr.New("UNAVAILABLE", "invited registration is unavailable")
+	}
 	if s.Limiter != nil {
 		ok, e := s.Limiter.Allow(ctx, "register:"+email, 10, time.Hour)
 		if e != nil {
@@ -120,7 +128,7 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 	if e != nil {
 		return AuthResult{}, e
 	}
-	if err := s.checkRegistrationPolicy(settings, in.RequireEmailVerification); err != nil {
+	if err := s.checkRegistrationPolicy(settings, in.RequireEmailVerification || invited, invited); err != nil {
 		return AuthResult{}, err
 	}
 	if len(in.Password) < settings.PasswordMinLength {
@@ -128,6 +136,11 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 	}
 	if len(in.Password) > security.MaxPasswordBytes {
 		return AuthResult{}, apierr.New("invalid_request", "password exceeds the maximum length")
+	}
+	if invited {
+		if err := s.Invitations.CheckSignUpInvitation(ctx, in.InvitationToken, email); err != nil {
+			return AuthResult{}, err
+		}
 	}
 	hash, e := s.Passwords.Hash(in.Password)
 	if e != nil {
@@ -141,11 +154,16 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 		if err != nil {
 			return err
 		}
-		if err := s.checkRegistrationPolicy(current, in.RequireEmailVerification); err != nil {
+		if err := s.checkRegistrationPolicy(current, in.RequireEmailVerification || invited, invited); err != nil {
 			return err
 		}
 		if len(in.Password) < current.PasswordMinLength {
 			return apierr.New("invalid_request", "password does not meet the configured minimum length")
+		}
+		if invited {
+			if err := s.Invitations.CheckSignUpInvitationTx(ctx, q, in.InvitationToken, email); err != nil {
+				return err
+			}
 		}
 		requireEmailVerification = current.RequireEmailVerification
 		status := "active"

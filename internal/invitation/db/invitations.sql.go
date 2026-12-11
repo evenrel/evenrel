@@ -70,6 +70,36 @@ func (q *Queries) ConsumeInvitationToken(ctx context.Context, arg ConsumeInvitat
 	return i, err
 }
 
+const consumeNewMemberInvitationByID = `-- name: ConsumeNewMemberInvitationByID :one
+UPDATE invitation_tokens SET consumed_at = now()
+WHERE id = $1 AND email_normalized = $2
+  AND member_id IS NULL AND consumed_at IS NULL AND expires_at > now()
+RETURNING id, space_id, email_normalized, member_id, token_hash, expires_at, consumed_at, created_at, inviter_member_id, inviter_user_id
+`
+
+type ConsumeNewMemberInvitationByIDParams struct {
+	ID              string `json:"id"`
+	EmailNormalized string `json:"email_normalized"`
+}
+
+func (q *Queries) ConsumeNewMemberInvitationByID(ctx context.Context, arg ConsumeNewMemberInvitationByIDParams) (InvitationToken, error) {
+	row := q.db.QueryRow(ctx, consumeNewMemberInvitationByID, arg.ID, arg.EmailNormalized)
+	var i InvitationToken
+	err := row.Scan(
+		&i.ID,
+		&i.SpaceID,
+		&i.EmailNormalized,
+		&i.MemberID,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.ConsumedAt,
+		&i.CreatedAt,
+		&i.InviterMemberID,
+		&i.InviterUserID,
+	)
+	return i, err
+}
+
 const createInvitationToken = `-- name: CreateInvitationToken :one
 INSERT INTO invitation_tokens (
     id, space_id, email_normalized, member_id, inviter_member_id, inviter_user_id, token_hash, expires_at
@@ -219,4 +249,52 @@ func (q *Queries) GetPendingInvitationForUser(ctx context.Context, arg GetPendin
 	var invitation_id string
 	err := row.Scan(&invitation_id)
 	return invitation_id, err
+}
+
+const listPendingNewMemberInvitationsForUser = `-- name: ListPendingNewMemberInvitationsForUser :many
+SELECT i.id, i.space_id, s.name AS space_name, i.expires_at
+FROM users u
+JOIN invitation_tokens i ON i.email_normalized = u.email_normalized
+JOIN spaces s ON s.id = i.space_id
+WHERE u.id = $1
+  AND u.status = 'active' AND u.disabled_at IS NULL AND u.email_verified_at IS NOT NULL
+  AND i.member_id IS NULL AND i.consumed_at IS NULL AND i.expires_at > now()
+  AND s.status = 'active'
+ORDER BY i.expires_at, i.id
+`
+
+type ListPendingNewMemberInvitationsForUserParams struct {
+	UserID string `json:"user_id"`
+}
+
+type ListPendingNewMemberInvitationsForUserRow struct {
+	ID        string             `json:"id"`
+	SpaceID   string             `json:"space_id"`
+	SpaceName string             `json:"space_name"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) ListPendingNewMemberInvitationsForUser(ctx context.Context, arg ListPendingNewMemberInvitationsForUserParams) ([]ListPendingNewMemberInvitationsForUserRow, error) {
+	rows, err := q.db.Query(ctx, listPendingNewMemberInvitationsForUser, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPendingNewMemberInvitationsForUserRow{}
+	for rows.Next() {
+		var i ListPendingNewMemberInvitationsForUserRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SpaceID,
+			&i.SpaceName,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

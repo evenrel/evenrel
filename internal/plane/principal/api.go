@@ -42,6 +42,13 @@ type AuthBody struct {
 	RequireEmailVerification bool          `json:"require_email_verification,omitempty" doc:"If true, reject registration unless the deployment requires and can deliver email verification."`
 }
 type AuthInput struct{ Body AuthBody }
+type InvitationSignUpInput struct {
+	Body struct {
+		Email           string        `json:"email"`
+		Password        secret.String `json:"password"`
+		InvitationToken secret.String `json:"invitation_token" doc:"An active new-Member invitation for this email. Registration requires email verification and leaves the invitation available for acceptance by the verified User."`
+	}
+}
 type AuthOutput struct {
 	Body struct {
 		Data account.AuthResult `json:"data"`
@@ -50,14 +57,20 @@ type AuthOutput struct {
 type AcceptInvitationInput struct {
 	Authorization string `header:"Authorization"`
 	Body          struct {
-		Token    secret.String `json:"token"`
-		Email    string        `json:"email,omitempty"`
-		Password secret.String `json:"password,omitempty"`
+		Token        secret.String `json:"token,omitempty"`
+		InvitationID string        `json:"invitation_id,omitempty" maxLength:"128" doc:"Alternative to a token for authenticated acceptance of a new-Member invitation."`
+		Email        string        `json:"email,omitempty"`
+		Password     secret.String `json:"password,omitempty"`
 	}
 }
 type AcceptInvitationOutput struct {
 	Body struct {
 		Data invitation.Acceptance `json:"data"`
+	}
+}
+type PendingInvitationsOutput struct {
+	Body struct {
+		Data []invitation.PendingInvitation `json:"data"`
 	}
 }
 type SignInStartOutput struct {
@@ -237,6 +250,7 @@ type SessionOutput struct {
 
 func (a *API) Register(api huma.API) {
 	route.Register(api, route.NewSpec("auth.sign_up", "POST", "/v1/auth/sign-up", route.Principal, "", []route.Subject{route.Public}), a.register)
+	route.Register(api, route.NewSpec("auth.sign_up_invited", "POST", "/v1/auth/sign-up/invitation", route.Principal, "", []route.Subject{route.Public}), a.registerInvited)
 	route.Register(api, route.NewSpec("invitations.accept", "POST", "/v1/invitations/accept", route.Principal, "", []route.Subject{route.Public, route.User}), a.acceptInvitation)
 	route.Register(api, route.NewSpec("auth.sign_in", "POST", "/v1/auth/sign-in", route.Principal, "", []route.Subject{route.Public}), a.login)
 	route.Register(api, route.NewSpec("auth.sign_in_attempt", "POST", "/v1/auth/sign-in/{attempt_id}", route.Principal, "", []route.Subject{route.Public}), a.loginAttempt)
@@ -246,6 +260,7 @@ func (a *API) Register(api huma.API) {
 	route.Register(api, route.NewSpec("auth.me_update", "PATCH", "/v1/me", route.Principal, "", []route.Subject{route.User}), a.updateMe)
 	route.Register(api, route.NewSpec("auth.me_permissions", "GET", "/v1/me/permissions", route.Principal, "self:read", []route.Subject{route.HumanAgent}), a.mePermissions)
 	route.Register(api, route.NewSpec("auth.me_members", "GET", "/v1/me/members", route.Principal, "", []route.Subject{route.User}), a.meMembers)
+	route.Register(api, route.NewSpec("auth.me_invitations", "GET", "/v1/me/invitations", route.Principal, "", []route.Subject{route.User}), a.meInvitations)
 	route.Register(api, route.NewSpec("auth.factors.list", "GET", "/v1/me/factors", route.Principal, "", []route.Subject{route.User}), a.listFactors)
 	route.Register(api, route.NewSpec("auth.factors.create", "POST", "/v1/me/factors", route.Principal, "", []route.Subject{route.User}, route.WithStepUp()), a.createFactor)
 	route.Register(api, route.NewSpec("auth.factors.totp.setup", "POST", "/v1/me/factors/totp/setup", route.Principal, "", []route.Subject{route.User}, route.WithStepUp()), a.prepareTOTPEnrollment)
@@ -267,9 +282,23 @@ func (a *API) Register(api huma.API) {
 }
 func (a *API) register(ctx context.Context, in *AuthInput) (*AuthOutput, error) {
 	r := in.Body
-	result, e := a.Accounts.Register(ctx, account.RegisterInput{
+	return a.registerAccount(ctx, account.RegisterInput{
 		Email: r.Email, Password: r.Password.Value(), RequireEmailVerification: r.RequireEmailVerification,
-	}, nil, "")
+	})
+}
+
+func (a *API) registerInvited(ctx context.Context, in *InvitationSignUpInput) (*AuthOutput, error) {
+	r := in.Body
+	if r.InvitationToken.Value() == "" {
+		return nil, apierr.New("invalid_grant", "invitation token is invalid or expired")
+	}
+	return a.registerAccount(ctx, account.RegisterInput{
+		Email: r.Email, Password: r.Password.Value(), InvitationToken: r.InvitationToken.Value(),
+	})
+}
+
+func (a *API) registerAccount(ctx context.Context, in account.RegisterInput) (*AuthOutput, error) {
+	result, e := a.Accounts.Register(ctx, in, nil, "")
 	if e != nil {
 		return nil, e
 	}
@@ -281,15 +310,24 @@ func (a *API) acceptInvitation(ctx context.Context, in *AcceptInvitationInput) (
 	if a.Invitations == nil {
 		return nil, apierr.New("UNAVAILABLE", "invitation service is unavailable")
 	}
+	token := in.Body.Token.Value()
+	invitationID := in.Body.InvitationID
+	if token != "" && invitationID != "" {
+		return nil, apierr.New("invalid_request", "supply either a token or an invitation ID")
+	}
 	var accepted invitation.Acceptance
 	var err error
-	if strings.TrimSpace(in.Authorization) == "" {
-		accepted, err = a.Invitations.RegisterNewUser(ctx, in.Body.Token.Value(), in.Body.Email, in.Body.Password.Value())
+	if invitationID == "" && strings.TrimSpace(in.Authorization) == "" {
+		accepted, err = a.Invitations.RegisterNewUser(ctx, token, in.Body.Email, in.Body.Password.Value())
 	} else {
-		var claims security.Claims
-		claims, err = a.userClaims(ctx, in.Authorization)
-		if err == nil {
-			accepted, err = a.Invitations.AcceptVerifiedUser(ctx, in.Body.Token.Value(), claims.Subject)
+		claims, claimsErr := a.userClaims(ctx, in.Authorization)
+		if claimsErr != nil {
+			return nil, claimsErr
+		}
+		if invitationID != "" {
+			accepted, err = a.Invitations.AcceptVerifiedUserByID(ctx, invitationID, claims.Subject)
+		} else {
+			accepted, err = a.Invitations.AcceptVerifiedUser(ctx, token, claims.Subject)
 		}
 	}
 	if err != nil {
@@ -297,6 +335,22 @@ func (a *API) acceptInvitation(ctx context.Context, in *AcceptInvitationInput) (
 	}
 	out := &AcceptInvitationOutput{}
 	out.Body.Data = accepted
+	return out, nil
+}
+func (a *API) meInvitations(ctx context.Context, in *BearerInput) (*PendingInvitationsOutput, error) {
+	claims, err := a.userClaims(ctx, in.Authorization)
+	if err != nil {
+		return nil, err
+	}
+	if a.Invitations == nil {
+		return nil, apierr.New("UNAVAILABLE", "invitation service is unavailable")
+	}
+	pending, err := a.Invitations.ListPendingForUser(ctx, claims.Subject)
+	if err != nil {
+		return nil, err
+	}
+	out := &PendingInvitationsOutput{}
+	out.Body.Data = pending
 	return out, nil
 }
 func (a *API) login(ctx context.Context, in *SignInStartInput) (*SignInStartOutput, error) {

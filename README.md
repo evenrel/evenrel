@@ -19,6 +19,24 @@ principal listener. Use the management console Skill to build an administration 
 EvenRel deployment. Deployment operations use an Operator session. Space governance uses
 a Member session from the same deployment.
 
+An approved confidential application can supply an optional `space_name` with
+the verified user's `access_token` when posting the workspace bootstrap form
+to `/oauth/workspaces/bootstrap`. A request with `space_name` returns the
+stored Space name. Replaying the same workspace receipt preserves that name.
+
+A signed-in User can list new-Member invitations for their verified email with
+`GET /v1/me/invitations`, then accept one with `POST /v1/invitations/accept`
+and an `invitation_id`. Discovery returns Space names and expiry times. Acceptance
+creates and binds a human Member. Space authority is granted separately.
+
+For apps that ask Users to accept the invitation after sign-in, submit
+`email`, `password`, and the new-Member `invitation_token` to
+`POST /v1/auth/sign-up/invitation`. The token must match the email and an active
+Space. The endpoint uses the registration password policy and requires configured
+email verification. After verification, the signed-in User can still list and
+accept the pending invitation. The `open` and `invite_only` registration modes
+support this endpoint.
+
 The hosted EvenRel wordmark bundles Noto Sans under the SIL Open Font License.
 The principal listener serves the notice at `/oidc/assets/noto-sans-OFL.txt`. [Font notice](web/hosted/public/assets/noto-sans-OFL.txt)
 

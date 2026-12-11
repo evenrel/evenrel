@@ -2236,3 +2236,8 @@ ALTER TABLE oidc_workspace_bootstraps
         CHECK (workspace_key = '' OR workspace_key ~ '^[a-f0-9]{32}$'),
     DROP CONSTRAINT oidc_workspace_bootstraps_pkey,
     ADD PRIMARY KEY (application_id, user_id, workspace_key);
+
+
+CREATE INDEX invitation_tokens_pending_new_member_email_idx
+    ON invitation_tokens (email_normalized, expires_at)
+    WHERE member_id IS NULL AND consumed_at IS NULL;

@@ -41,5 +41,22 @@ UPDATE invitation_tokens SET consumed_at = now()
 WHERE id = sqlc.arg(id) AND consumed_at IS NULL AND expires_at > now()
 RETURNING *;
 
+-- name: ListPendingNewMemberInvitationsForUser :many
+SELECT i.id, i.space_id, s.name AS space_name, i.expires_at
+FROM users u
+JOIN invitation_tokens i ON i.email_normalized = u.email_normalized
+JOIN spaces s ON s.id = i.space_id
+WHERE u.id = sqlc.arg(user_id)
+  AND u.status = 'active' AND u.disabled_at IS NULL AND u.email_verified_at IS NOT NULL
+  AND i.member_id IS NULL AND i.consumed_at IS NULL AND i.expires_at > now()
+  AND s.status = 'active'
+ORDER BY i.expires_at, i.id;
+
+-- name: ConsumeNewMemberInvitationByID :one
+UPDATE invitation_tokens SET consumed_at = now()
+WHERE id = sqlc.arg(id) AND email_normalized = sqlc.arg(email_normalized)
+  AND member_id IS NULL AND consumed_at IS NULL AND expires_at > now()
+RETURNING *;
+
 -- name: DeletePendingInvitationRegistration :exec
 DELETE FROM pending_invitation_registrations WHERE user_id = sqlc.arg(user_id);

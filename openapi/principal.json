@@ -7,6 +7,11 @@
           "email": {
             "type": "string"
           },
+          "invitation_id": {
+            "description": "Alternative to a token for authenticated acceptance of a new-Member invitation.",
+            "maxLength": 128,
+            "type": "string"
+          },
           "password": {
             "type": "string"
           },
@@ -14,9 +19,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "token"
-        ],
         "type": "object"
       },
       "AcceptInvitationOutputBody": {
@@ -2345,6 +2347,27 @@
         ],
         "type": "object"
       },
+      "InvitationSignUpInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "invitation_token": {
+            "description": "An active new-Member invitation for this email. Registration requires email verification and leaves the invitation available for acceptance by the verified User.",
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password",
+          "invitation_token"
+        ],
+        "type": "object"
+      },
       "KeyRestriction": {
         "additionalProperties": false,
         "properties": {
@@ -2966,6 +2989,49 @@
           "challenge_id",
           "options",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "PendingInvitation": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "space_id": {
+            "type": "string"
+          },
+          "space_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "space_id",
+          "space_name",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "PendingInvitationsOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/PendingInvitation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data"
         ],
         "type": "object"
       },
@@ -5462,6 +5528,44 @@
         "summary": "auth.sign_up"
       }
     },
+    "/v1/auth/sign-up/invitation": {
+      "post": {
+        "operationId": "auth.sign_up_invited",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationSignUpInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.sign_up_invited"
+      }
+    },
     "/v1/auth/step-up": {
       "post": {
         "operationId": "auth.step_up",
@@ -6129,6 +6233,43 @@
           }
         },
         "summary": "auth.factors.delete"
+      }
+    },
+    "/v1/me/invitations": {
+      "get": {
+        "operationId": "auth.me_invitations",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingInvitationsOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.me_invitations"
       }
     },
     "/v1/me/member": {
