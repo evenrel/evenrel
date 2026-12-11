@@ -78,12 +78,72 @@ func TestWorkspaceBootstrapExtensionsDisabledByDefault(t *testing.T) {
 	access := rp.workspaceAccessToken(t, "openid", "email", application.WorkspaceBootstrapScope)
 	form := url.Values{"access_token": {access}}
 	first := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, "")
-	if retry := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, ""); first.SpaceID == "" || first.MemberID == "" || first.WorkspaceKey != "" || retry != first {
+	if retry := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, ""); first.SpaceID == "" || first.MemberID == "" || first.WorkspaceKey != "" || first.SpaceName != "" || retry != first {
 		t.Fatal("unkeyed workspace bootstrap did not preserve its default receipt")
 	}
 	form.Set("workspace_key", strings.Repeat("a", 32))
 	rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusForbidden, "access_denied")
 	rp.bootstrap(t, rp.config.ClientSecret, url.Values{"verification_token": {"ev_" + strings.Repeat("A", 43)}}, http.StatusForbidden, "access_denied")
+}
+
+func TestWorkspaceBootstrapNamesOnlyNewSpaces(t *testing.T) {
+	rp := workspaceBootstrapRP(t, true, 1)
+	const creatorName = "Space Creator"
+	profileRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, rp.host.URL+"/v1/me",
+		strings.NewReader(fmt.Sprintf(`{"name":%q}`, creatorName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profileRequest.Header.Set("Content-Type", "application/json")
+	profileRequest.Header.Set("Authorization", "Bearer "+rp.session.AccessToken)
+	profileResponse, err := rp.host.Client().Do(profileRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = profileResponse.Body.Close() }()
+	if profileResponse.StatusCode != http.StatusOK {
+		t.Fatalf("update creator profile: status=%d", profileResponse.StatusCode)
+	}
+	access := rp.workspaceAccessToken(t, "openid", "email", application.WorkspaceBootstrapScope)
+	for _, form := range []url.Values{
+		{"access_token": {access}, "space_name": {"  "}},
+		{"access_token": {access}, "space_name": {strings.Repeat("a", 129)}},
+		{"access_token": {access}, "space_name": {"Name\x00"}},
+		{"access_token": {access}, "space_name": {"Name\xff"}},
+		{"access_token": {access}, "space_name": {"First", "Second"}},
+		{"access_token": {access}, "space_name": {"Name"}, "unexpected": {"value"}},
+		{"verification_token": {"ev_" + strings.Repeat("A", 43)}, "space_name": {"Name"}},
+	} {
+		rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusBadRequest, "invalid_request")
+	}
+	for _, input := range []struct {
+		name string
+		key  string
+	}{
+		{name: "My Space"},
+		{name: "Project Space", key: strings.Repeat("a", 32)},
+	} {
+		form := url.Values{"access_token": {access}, "space_name": {" " + input.name + " "}}
+		if input.key != "" {
+			form.Set("workspace_key", input.key)
+		}
+		created := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, "")
+		if created.SpaceID == "" || created.MemberID == "" || created.WorkspaceKey != input.key || created.SpaceName != input.name {
+			t.Fatal("the named Space did not return its receipt")
+		}
+		form.Set("space_name", "Changed name")
+		if retry := rp.bootstrap(t, rp.config.ClientSecret, form, http.StatusOK, ""); retry != created {
+			t.Fatal("changing the name unexpectedly changed the receipt")
+		}
+		space, err := rp.st.Queries().GetSpace(t.Context(), db.GetSpaceParams{ID: created.SpaceID})
+		if err != nil || space.Name != input.name {
+			t.Fatalf("named Space has name %q, want %q: %v", space.Name, input.name, err)
+		}
+		member, err := rp.st.Queries().GetMemberInSpace(t.Context(), db.GetMemberInSpaceParams{ID: created.MemberID, SpaceID: created.SpaceID})
+		if err != nil || member.Name != creatorName {
+			t.Fatalf("creator Member has name %q, want %q: %v", member.Name, creatorName, err)
+		}
+	}
 }
 
 func TestWorkspaceBootstrapOwnerGrantIsBoundToTheExistingWorkspace(t *testing.T) {
@@ -186,6 +246,15 @@ func TestWorkspaceBootstrapVerificationIsAtomicAndOneUse(t *testing.T) {
 	access := verifiedRP.workspaceAccessToken(t, "openid", "email", application.WorkspaceBootstrapScope)
 	if recovered := rp.bootstrap(t, rp.config.ClientSecret, url.Values{"access_token": {access}}, http.StatusOK, ""); recovered != verified {
 		t.Fatal("OIDC retry did not recover the workspace receipt created during verification")
+	}
+	named := verified
+	named.SpaceName = "Personal"
+	if recovered := rp.bootstrap(t, rp.config.ClientSecret, url.Values{"access_token": {access}, "space_name": {"Changed name"}}, http.StatusOK, ""); recovered != named {
+		t.Fatal("a name supplied on replay changed the verification receipt")
+	}
+	space, err := rp.st.Queries().GetSpace(t.Context(), db.GetSpaceParams{ID: verified.SpaceID})
+	if err != nil || space.Name != "Personal" {
+		t.Fatalf("verification Space did not retain its original name: name=%q error=%v", space.Name, err)
 	}
 	key := strings.Repeat("b", 32)
 	first := rp.bootstrap(t, rp.config.ClientSecret, url.Values{"access_token": {access}, "workspace_key": {key}}, http.StatusOK, "")

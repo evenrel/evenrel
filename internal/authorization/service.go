@@ -561,13 +561,17 @@ func (s *Service) createSpace(ctx context.Context, userID, grantedBy, actorType,
 
 type topLevelSpaceCreation struct {
 	userID, grantedBy, actorType, actorID, applicationID string
-	name, slug                                           string
+	name, slug, memberName                               string
 	permissions                                          []string
 }
 
 // CreateBootstrapSpaceTx creates an independent Space for the user whose live
 // identity proof has already authorized workspace bootstrap in this transaction.
 func (s *Service) CreateBootstrapSpaceTx(ctx context.Context, q *db.Queries, userID, applicationID, name string, ownerPermissions []string) (Space, Member, error) {
+	profile, err := q.GetUserProfileByID(ctx, db.GetUserProfileByIDParams{ID: userID})
+	if err != nil {
+		return Space{}, Member{}, err
+	}
 	permissions := slices.Clone(administratorPermissions)
 	for _, key := range ownerPermissions {
 		permission, err := q.GetPermissionByKey(ctx, db.GetPermissionByKeyParams{Key: key})
@@ -591,6 +595,7 @@ func (s *Service) CreateBootstrapSpaceTx(ctx context.Context, q *db.Queries, use
 	return createTopLevelSpaceTx(ctx, q, topLevelSpaceCreation{
 		userID: userID, grantedBy: "system", actorType: "human", actorID: userID, applicationID: applicationID,
 		name: name, slug: "workspace-" + strings.ToLower(strings.TrimPrefix(string(ids.New[ids.ID]("ws")), "ws_")),
+		memberName:  strings.TrimSpace(profile.DisplayName),
 		permissions: permissions,
 	})
 }
@@ -600,8 +605,12 @@ func createTopLevelSpaceTx(ctx context.Context, q *db.Queries, in topLevelSpaceC
 	if err != nil {
 		return Space{}, Member{}, normalizeDBError(err)
 	}
+	memberName := in.memberName
+	if memberName == "" {
+		memberName = in.name
+	}
 	memberRow, err := q.CreateMemberWithPolicy(ctx, db.CreateMemberWithPolicyParams{
-		ID: string(ids.New[ids.MemberID]("mem")), SpaceID: spaceRow.ID, Name: in.name, Type: "human", BindingPolicy: "single",
+		ID: string(ids.New[ids.MemberID]("mem")), SpaceID: spaceRow.ID, Name: memberName, Type: "human", BindingPolicy: "single",
 	})
 	if err != nil {
 		return Space{}, Member{}, err

@@ -32,11 +32,12 @@ type WorkspaceBootstrapResult struct {
 	SpaceID      string `json:"space_id"`
 	MemberID     string `json:"member_id"`
 	WorkspaceKey string `json:"workspace_key,omitempty"`
+	SpaceName    string `json:"space_name,omitempty"`
 }
 
 // BootstrapWorkspaceTx provisions a Space from the deployment policy after the
 // caller has authenticated the configured client and locked the verified user.
-func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, client OAuthClient, userID, workspaceKey string) (WorkspaceBootstrapResult, error) {
+func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, client OAuthClient, userID, workspaceKey, spaceName string) (WorkspaceBootstrapResult, error) {
 	if !s.WorkspaceBootstrap.AllowsClient(client) {
 		return WorkspaceBootstrapResult{}, apierr.New("invalid_client", "client is not authorized for workspace bootstrap")
 	}
@@ -50,7 +51,15 @@ func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, clien
 		if !previous.Active {
 			return WorkspaceBootstrapResult{}, apierr.New("access_denied", "the workspace membership or installation is no longer active")
 		}
-		return WorkspaceBootstrapResult{UserID: userID, SpaceID: previous.SpaceID, MemberID: previous.MemberID, WorkspaceKey: workspaceKey}, nil
+		result := WorkspaceBootstrapResult{UserID: userID, SpaceID: previous.SpaceID, MemberID: previous.MemberID, WorkspaceKey: workspaceKey}
+		if spaceName != "" {
+			space, err := q.GetSpace(ctx, db.GetSpaceParams{ID: previous.SpaceID})
+			if err != nil {
+				return WorkspaceBootstrapResult{}, err
+			}
+			result.SpaceName = space.Name
+		}
+		return result, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return WorkspaceBootstrapResult{}, err
@@ -66,6 +75,9 @@ func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, clien
 			return WorkspaceBootstrapResult{}, apierr.New("access_denied", "additional workspace bootstrap limit reached")
 		}
 		name = "Workspace"
+	}
+	if spaceName != "" {
+		name = spaceName
 	}
 	space, member, err := s.Authorization.CreateBootstrapSpaceTx(ctx, q, userID, client.ID, name, s.WorkspaceBootstrap.OwnerPermissions)
 	if err != nil {
@@ -89,7 +101,7 @@ func (s *Service) BootstrapWorkspaceTx(ctx context.Context, q *db.Queries, clien
 	}); err != nil {
 		return WorkspaceBootstrapResult{}, err
 	}
-	return WorkspaceBootstrapResult{UserID: userID, SpaceID: space.ID, MemberID: member.ID, WorkspaceKey: workspaceKey}, nil
+	return WorkspaceBootstrapResult{UserID: userID, SpaceID: space.ID, MemberID: member.ID, WorkspaceKey: workspaceKey, SpaceName: spaceName}, nil
 }
 
 func installWorkspaceApplicationTx(ctx context.Context, q *db.Queries, applicationID, spaceID string) (db.ApplicationInstallation, error) {
