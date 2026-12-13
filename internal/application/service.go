@@ -42,6 +42,7 @@ type Service struct {
 
 type PublishedApplication struct {
 	ID                         string    `json:"id"`
+	ApplicationETag            string    `json:"application_etag" doc:"Strong validator for this publisher view, including pending permissions. Send unchanged as If-Match when editing."`
 	SpaceID                    string    `json:"space_id"`
 	Name                       string    `json:"name"`
 	ClientID                   string    `json:"client_id"`
@@ -206,7 +207,7 @@ func (s *Service) Register(ctx context.Context, actorMemberID string, in Registe
 		} else {
 			out.ManifestPermissions = permissions
 		}
-		return nil
+		return out.setETag()
 	})
 	if err != nil {
 		return RegisteredApplication{}, err
@@ -248,11 +249,15 @@ func (s *Service) ListPublished(ctx context.Context, actorMemberID, spaceID stri
 					return err
 				}
 			}
-			applications = append(applications, PublishedApplication{ID: row.ID, SpaceID: row.SpaceID,
+			app := PublishedApplication{ID: row.ID, SpaceID: row.SpaceID,
 				Name: row.Name, ClientID: row.ClientID, TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: redirects,
 				ManifestPermissions: permissions, PendingManifestPermissions: pending,
 				Visibility: row.Visibility, ReviewStatus: row.ReviewStatus, Status: row.Status,
-				CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: row.HumanOidcEnabled})
+				CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: row.HumanOidcEnabled}
+			if err := app.setETag(); err != nil {
+				return err
+			}
+			applications = append(applications, app)
 		}
 		return nil
 	})

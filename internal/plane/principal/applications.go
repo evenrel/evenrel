@@ -34,6 +34,8 @@ type registerApplicationInput struct {
 type updateApplicationInput struct {
 	Authorization string `header:"Authorization"`
 	ApplicationID string `path:"app_id"`
+	IfMatch       string `header:"If-Match" doc:"Single application_etag from the publisher view. A stale or malformed value returns 412. Omit for unconditional updates."`
+	match         *string
 	Body          struct {
 		Name                *string   `json:"name,omitempty" maxLength:"120"`
 		RedirectURIs        *[]string `json:"redirect_uris,omitempty" maxItems:"20"`
@@ -75,9 +77,9 @@ type approveInstallationInput struct {
 	match          *string
 }
 
-func installationMatch(ctx huma.Context, header string) *string {
+func applicationMatch(ctx huma.Context, header string) *string {
 	// The ordinary header binding loses empty and repeated fields. Only a
-	// genuinely absent If-Match can request an unconditional approval.
+	// genuinely absent If-Match can request an unconditional change.
 	var count int
 	ctx.EachHeader(func(name, _ string) {
 		if strings.EqualFold(name, "If-Match") {
@@ -93,13 +95,18 @@ func installationMatch(ctx huma.Context, header string) *string {
 	return &header
 }
 
+func (in *updateApplicationInput) Resolve(ctx huma.Context) []error {
+	in.match = applicationMatch(ctx, in.IfMatch)
+	return nil
+}
+
 func (in *installApplicationInput) Resolve(ctx huma.Context) []error {
-	in.match = installationMatch(ctx, in.IfMatch)
+	in.match = applicationMatch(ctx, in.IfMatch)
 	return nil
 }
 
 func (in *approveInstallationInput) Resolve(ctx huma.Context) []error {
-	in.match = installationMatch(ctx, in.IfMatch)
+	in.match = applicationMatch(ctx, in.IfMatch)
 	return nil
 }
 
@@ -541,7 +548,8 @@ func (a *API) updateApplication(ctx context.Context, in *updateApplicationInput)
 		}
 	}
 	updated, err := a.Applications.Update(ctx, actorID, in.ApplicationID, application.UpdateInput{
-		Name: in.Body.Name, RedirectURIs: in.Body.RedirectURIs, ManifestPermissions: in.Body.ManifestPermissions, HumanOIDCEnabled: in.Body.HumanOIDCEnabled,
+		IfMatch: in.match,
+		Name:    in.Body.Name, RedirectURIs: in.Body.RedirectURIs, ManifestPermissions: in.Body.ManifestPermissions, HumanOIDCEnabled: in.Body.HumanOIDCEnabled,
 	})
 	if err != nil {
 		return nil, err

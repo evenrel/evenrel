@@ -3322,6 +3322,10 @@
       "PublishedApplication": {
         "additionalProperties": false,
         "properties": {
+          "application_etag": {
+            "description": "Strong validator for this publisher view, including pending permissions. Send unchanged as If-Match when editing.",
+            "type": "string"
+          },
           "client_id": {
             "type": "string"
           },
@@ -3387,6 +3391,7 @@
         },
         "required": [
           "id",
+          "application_etag",
           "space_id",
           "name",
           "client_id",
@@ -3483,6 +3488,10 @@
       "RegisteredApplication": {
         "additionalProperties": false,
         "properties": {
+          "application_etag": {
+            "description": "Strong validator for this publisher view, including pending permissions. Send unchanged as If-Match when editing.",
+            "type": "string"
+          },
           "client_id": {
             "type": "string"
           },
@@ -3551,6 +3560,7 @@
         },
         "required": [
           "id",
+          "application_etag",
           "space_id",
           "name",
           "client_id",
@@ -4335,6 +4345,15 @@
             "name": "app_id",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Single application_etag from the publisher view. A stale or malformed value returns 412. Omit for unconditional updates.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Single application_etag from the publisher view. A stale or malformed value returns 412. Omit for unconditional updates.",
               "type": "string"
             }
           }

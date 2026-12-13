@@ -22,10 +22,25 @@ import (
 )
 
 type UpdateInput struct {
+	IfMatch             *string
 	Name                *string
 	RedirectURIs        *[]string
 	ManifestPermissions *[]string
 	HumanOIDCEnabled    *bool
+}
+
+// The publisher reviews pending and live permissions together. Hash only
+// the public view, even when registration also returns a one-time secret.
+func (p *PublishedApplication) setETag() error {
+	view := *p
+	view.ApplicationETag = ""
+	view.CreatedAt = view.CreatedAt.UTC()
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	p.ApplicationETag = fmt.Sprintf(`"%x"`, sha256.Sum256(encoded))
+	return nil
 }
 
 func (s *Service) Update(ctx context.Context, actorMemberID, applicationID string, in UpdateInput) (PublishedApplication, error) {
@@ -97,6 +112,15 @@ func (s *Service) Update(ctx context.Context, actorMemberID, applicationID strin
 				return err
 			}
 		}
+		current := PublishedApplication{ID: row.ID, SpaceID: row.SpaceID, Name: row.Name, ClientID: row.ClientID,
+			TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: oldRedirects, ManifestPermissions: oldManifest, Visibility: row.Visibility,
+			PendingManifestPermissions: oldPending, ReviewStatus: row.ReviewStatus, Status: row.Status, CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: row.HumanOidcEnabled}
+		if err := current.setETag(); err != nil {
+			return err
+		}
+		if in.IfMatch != nil && *in.IfMatch != current.ApplicationETag {
+			return apierr.New("PRECONDITION_FAILED", "Reload the application and review its current settings and permissions before saving.")
+		}
 		name, redirects, manifest := row.Name, oldRedirects, oldManifest
 		if row.TokenEndpointAuthMethod == "client_secret_basic" && in.RedirectURIs != nil && len(*in.RedirectURIs) == 0 {
 			return apierr.New("VALIDATION_FAILED", "confidential clients require a registered redirect URI")
@@ -148,9 +172,7 @@ func (s *Service) Update(ctx context.Context, actorMemberID, applicationID strin
 		}
 		if name == row.Name && slices.Equal(redirects, oldRedirects) && slices.Equal(manifest, oldManifest) &&
 			slices.Equal(pending, oldPending) && (pending == nil) == (oldPending == nil) && reviewStatus == row.ReviewStatus && humanOIDC == row.HumanOidcEnabled {
-			out = PublishedApplication{ID: row.ID, SpaceID: row.SpaceID, Name: name, ClientID: row.ClientID,
-				TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: redirects, ManifestPermissions: manifest, Visibility: row.Visibility,
-				PendingManifestPermissions: pending, ReviewStatus: reviewStatus, Status: row.Status, CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: humanOIDC}
+			out = current
 			return nil
 		}
 		manifestJSON, err := json.Marshal(manifest)
@@ -191,7 +213,7 @@ func (s *Service) Update(ctx context.Context, actorMemberID, applicationID strin
 		out = PublishedApplication{ID: updated.ID, SpaceID: updated.SpaceID, Name: updated.Name, ClientID: updated.ClientID,
 			TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: redirects, ManifestPermissions: manifest, Visibility: updated.Visibility,
 			PendingManifestPermissions: pending, ReviewStatus: updated.ReviewStatus, Status: updated.Status, CreatedAt: updated.CreatedAt.Time, HumanOIDCEnabled: updated.HumanOidcEnabled}
-		return nil
+		return out.setETag()
 	})
 	return out, err
 }
