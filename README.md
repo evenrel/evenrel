@@ -740,9 +740,18 @@ one matching denial, its policy version and the recorded owner chain using a
 single GET. The audit does not identify the caller's SDK or prove an allow.
 See [the input example and verification limits](https://github.com/plystra/auth-docs/blob/main/mvp-onboarding.md#64-核对已有的授权拒绝).
 
+After building a browser client, check for plaintext EvenRel application
+keys in its output and the local Git index and tracked files. For this checkout
+run `go run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted`.
+Use a trusted repository root and a relative build directory inside it. This
+read-only check needs Git 2.45 or later. It disables lazy fetching and prints
+neither filenames nor key material. A match or incomplete check exits with
+status 1. Remove any exposed key, rotate it and rebuild. The check excludes
+Git history, untracked files outside the build, and encoded or split secrets.
+
 Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14, Make and Docker. Run `make check`
 from a clean checkout for generated-file consistency, frontend checks and build, lint,
-race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL
+the application key check, race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
 multi-process tests.
 

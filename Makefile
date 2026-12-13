@@ -16,6 +16,7 @@ check: export GOFLAGS += -p=4
 check: gen
 	git diff --exit-code
 	$(MAKE) web-check
+	$(GO) run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted
 	$(MAKE) go-sdk-check
 	$(GO) tool golangci-lint run
 	$(MAKE) -j2 check-race

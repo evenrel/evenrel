@@ -20,6 +20,7 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 		"check: gen",
 		"git diff --exit-code",
 		"$(MAKE) web-check",
+		"$(GO) run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted",
 		"$(MAKE) go-sdk-check",
 		"$(GO) -C sdk/go mod verify",
 		"$(GO) -C sdk/go test -race ./...",
