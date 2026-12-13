@@ -31,6 +31,11 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Set up Python for SDK checks
+        uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.12.5"
+          python-version: "3.12"
       - name: Run checks
         run: make check
       - name: Install Chromium for hosted sign-in

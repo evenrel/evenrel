@@ -723,6 +723,10 @@ OIDC issuer and WebAuthn relying party use their existing configuration.
 
 ## Application backends
 
+The [Python SDK](sdk/python/README.md) offers synchronous and asynchronous
+clients for application access token verification, single checks and batch
+checks. Use `uv sync --locked` in `sdk/python` for local development.
+
 The [JavaScript and TypeScript SDK](sdk/js/README.md) supports application
 access token verification and live single and batch checks on Node and Bun.
 Build it with `cd sdk && bun install --frozen-lockfile && bun run build`.
@@ -773,7 +777,8 @@ neither filenames nor key material. A match or incomplete check exits with
 status 1. Remove any exposed key, rotate it and rebuild. The check excludes
 Git history, untracked files outside the build, and encoded or split secrets.
 
-Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14, Node 24, Make and Docker. Run `make check`
+Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14,
+Node 24, uv 0.12.5, Python 3.12, Make and Docker. Run `make check`
 from a clean checkout for generated-file consistency, frontend checks and build, lint,
 the application key check, race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
@@ -788,9 +793,14 @@ and real authorization checks against a disposable PostgreSQL deployment.
 The `sdk/` workspace has its own `bun.lock`. The SDK's generated server
 types and `dist/` directory are local build output.
 
+Run `make python-sdk-check` for strict type checking, pytest and real
+authorization checks from synchronous and asynchronous Python clients.
+The `sdk/python/` project uses `uv.lock`. Generate Pydantic models through
+`make gen` and keep the generated models with the matching server contract.
+
 Run `make gen` after changing a migration, query or HTTP type. It uses the pinned Go tools
-and Bun to regenerate the database code, schema snapshot, OpenAPI documents,
-hosted principal types and JavaScript SDK server types. Run `(cd web && bun run gen --check)`
+and locked dependencies to regenerate the database code, schema snapshot, OpenAPI documents,
+hosted principal types and backend SDK types. Run `(cd web && bun run gen --check)`
 to verify the generated types against `openapi/principal.json` without rewriting them.
 
 Run `make web-check` to install the locked dependencies, generate the principal types,

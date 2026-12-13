@@ -1,7 +1,7 @@
 GO ?= go
 SCIM_RACE_TEST = ^TestSCIMDirectoryDeltaThroughPublicProcess$$
 
-.PHONY: gen check web-check web-build go-sdk-check js-sdk-check dev test build migrate openapi
+.PHONY: gen check web-check web-build go-sdk-check js-sdk-check python-sdk-check dev test build migrate openapi
 .PHONY: check-race check-race-workspace check-race-scim
 
 gen:
@@ -11,6 +11,7 @@ gen:
 	$(GO) run ./internal/tools/openapi
 	cd web && bun install --frozen-lockfile && bun run gen
 	cd sdk && bun install --frozen-lockfile && bun run gen
+	cd sdk/python && uv run --locked datamodel-codegen --input ../../openapi/server.json --input-file-type openapi --output src/evenrel/_generated.py --output-model-type pydantic_v2.BaseModel --target-python-version 3.11 --disable-timestamp --strict-refs --extra-fields forbid --use-standard-collections --use-union-operator --formatters builtin --use-annotated
 
 # Each test package starts its own PostgreSQL container; cap concurrent startups.
 check: export GOFLAGS += -p=4
@@ -20,6 +21,7 @@ check: gen
 	$(GO) run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted
 	$(MAKE) go-sdk-check
 	$(MAKE) js-sdk-check
+	$(MAKE) python-sdk-check
 	$(GO) tool golangci-lint run
 	$(MAKE) -j2 check-race
 	$(GO) vet ./...
@@ -53,6 +55,10 @@ js-sdk-check:
 	cd sdk && bun install --frozen-lockfile && bun run build && bun run test
 	node --test sdk/js/test/client.test.mjs
 	$(GO) test -race -tags jssdk ./internal/plane/server -run "^TestJavaScriptSDK" -count=1
+
+python-sdk-check:
+	cd sdk/python && uv run --locked pyright && uv run --locked pytest -q
+	$(GO) test -race -tags pysdk ./internal/plane/server -run "^TestPythonSDK" -count=1
 
 dev:
 	docker compose -f docker-compose.dev.yml up --build

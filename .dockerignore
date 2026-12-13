@@ -16,3 +16,7 @@ web/**/playwright-report
 sdk/**/node_modules
 sdk/js/dist
 sdk/js/src/generated
+sdk/python/.venv
+sdk/python/**/__pycache__
+sdk/python/.pytest_cache
+sdk/python/dist
