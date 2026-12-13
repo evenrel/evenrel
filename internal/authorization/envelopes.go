@@ -14,6 +14,7 @@ type envelopeFacts struct {
 	q          *db.Queries
 	spaceCache map[string]bool
 	groupCache map[string]bool
+	preview    *policyPreview
 }
 
 func newEnvelopeFacts(q *db.Queries) *envelopeFacts {
@@ -56,6 +57,13 @@ func (f *envelopeFacts) space(ctx context.Context, spaceID, permission string) (
 	key := spaceID + "\x00" + permission
 	if allowed, ok := f.spaceCache[key]; ok {
 		return allowed, nil
+	}
+	if f.preview != nil && f.preview.included != nil && permission == f.preview.permission {
+		allowed, err := f.preview.permitsSpace(ctx, f.q, spaceID)
+		if err == nil {
+			f.spaceCache[key] = allowed
+		}
+		return allowed, err
 	}
 	lineage, err := f.q.CheckSpaceEnvelopeLineage(ctx, db.CheckSpaceEnvelopeLineageParams{SpaceID: spaceID, PermissionKey: permission})
 	if errors.Is(err, pgx.ErrNoRows) {

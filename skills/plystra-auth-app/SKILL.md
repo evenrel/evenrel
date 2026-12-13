@@ -28,6 +28,13 @@ explicit allow to that operation only. On a denial, timeout, malformed response,
 unavailable EvenRel service, leave the protected action unexecuted. UI visibility and token
 validation are additional checks. Recheck authority online when executing the operation.
 
+To review a proposed change, call `POST /server/v1/authz/simulate` from the backend
+with a Space-level `auth.authz:explain` key and installation. Provide one Member
+or token, an action, the resource with its Space, and ordered changes. Existing role
+and grant references also require `auth.grants:assign`. Inspect both traces, then
+apply approved changes through the management API and run a fresh online check.
+The preview neither consumes approval nor returns an execution decision ID.
+
 Use a disposable development instance for checks. Verify a complete sign-in and a
 protected operation, including denied requests, revoked authority, service outages,
 and absent or invalid tokens. Check that application credentials stay out of browser

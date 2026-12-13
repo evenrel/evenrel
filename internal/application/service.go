@@ -353,6 +353,18 @@ func (s *Service) AuthenticateKey(ctx context.Context, raw string) (Key, error) 
 
 // AuthenticateKeyTx lets a credential check participate in the caller's write transaction.
 func (s *Service) AuthenticateKeyTx(ctx context.Context, q *db.Queries, raw string) (Key, error) {
+	key, err := s.VerifyKeyTx(ctx, q, raw)
+	if err != nil {
+		return Key{}, err
+	}
+	if err := q.TouchAPIKey(ctx, db.TouchAPIKeyParams{ID: key.ID}); err != nil {
+		return Key{}, err
+	}
+	return key, nil
+}
+
+// VerifyKeyTx validates the credential without recording usage in a read-only preview.
+func (s *Service) VerifyKeyTx(ctx context.Context, q *db.Queries, raw string) (Key, error) {
 	if s == nil || len(s.HMACKeys) == 0 {
 		return Key{}, apierr.New("UNAVAILABLE", "application API key authentication is unavailable")
 	}
@@ -417,9 +429,6 @@ func (s *Service) AuthenticateKeyTx(ctx context.Context, q *db.Queries, raw stri
 		if !allowed {
 			return Key{}, apierr.New("unauthorized", "application API key is invalid")
 		}
-	}
-	if e = q.TouchAPIKey(ctx, db.TouchAPIKeyParams{ID: row.ID}); e != nil {
-		return Key{}, e
 	}
 	var scopes []string
 	if err := json.Unmarshal(row.Scopes, &scopes); err != nil {

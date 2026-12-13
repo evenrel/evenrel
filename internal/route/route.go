@@ -310,6 +310,15 @@ func userOnly(subjects []Subject) bool {
 
 type planeKey struct{}
 
+type simulationKey struct{}
+
+const SimulationPath = "/server/v1/authz/simulate"
+
+func IsSimulation(ctx context.Context) bool {
+	simulation, _ := ctx.Value(simulationKey{}).(bool)
+	return simulation
+}
+
 func ContextPlane(ctx context.Context) Plane { p, _ := ctx.Value(planeKey{}).(Plane); return p }
 func WithPlane(ctx context.Context, p Plane) context.Context {
 	return context.WithValue(ctx, planeKey{}, p)
@@ -320,7 +329,7 @@ func isServerDecision(p Plane, r *http.Request) bool {
 		return false
 	}
 	switch r.URL.Path {
-	case "/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect":
+	case "/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", SimulationPath, "/server/v1/tokens/introspect":
 		return true
 	default:
 		return false
@@ -374,6 +383,9 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 			info.ForwardedIP = forwardedClientIP(info.IP, r.Header, trustedProxies)
 		}
 		ctx := requestinfo.With(WithPlane(r.Context(), p), info)
+		if p == Server && r.Method == http.MethodPost && r.URL.Path == SimulationPath {
+			ctx = context.WithValue(ctx, simulationKey{}, true)
+		}
 		directoryID := scimDirectory(p, r)
 		if directoryID != "" && (r.Method == http.MethodGet || isSCIMSearch(p, r)) || isServerDecision(p, r) {
 			// Bound online reads and decisions when storage stops responding.

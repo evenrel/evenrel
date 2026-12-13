@@ -740,6 +740,151 @@
           "space_id"
         ],
         "type": "object"
+      },
+      "SimulateInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationChange"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          },
+          "grants": {},
+          "resource": {
+            "$ref": "#/components/schemas/CheckResource"
+          },
+          "roles": {},
+          "subject": {
+            "$ref": "#/components/schemas/CheckSubject"
+          }
+        },
+        "required": [
+          "changes",
+          "subject",
+          "action",
+          "resource"
+        ],
+        "type": "object"
+      },
+      "SimulateOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SimulationResult"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
+      "SimulatedDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "type": "string"
+          },
+          "deny_code": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "trace": {
+            "items": {
+              "$ref": "#/components/schemas/ExplainStep"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "decision",
+          "summary",
+          "trace"
+        ],
+        "type": "object"
+      },
+      "SimulationChange": {
+        "additionalProperties": false,
+        "properties": {
+          "grant_id": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "included": {
+            "type": "boolean"
+          },
+          "operation": {
+            "enum": [
+              "grant_role",
+              "grant_permission",
+              "revoke_grant",
+              "replace_agent_grants",
+              "set_space_envelope"
+            ],
+            "type": "string"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "type": "array"
+          },
+          "role_id": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "self",
+              "space"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "type": "object"
+      },
+      "SimulationResult": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/SimulatedDecision"
+          },
+          "before": {
+            "$ref": "#/components/schemas/SimulatedDecision"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "grant_scope_added": {
+            "type": "boolean"
+          },
+          "policy_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "before",
+          "after",
+          "changed",
+          "grant_scope_added",
+          "policy_version"
+        ],
+        "type": "object"
       }
     }
   },
@@ -997,6 +1142,56 @@
           }
         },
         "summary": "authz.explain"
+      }
+    },
+    "/server/v1/authz/simulate": {
+      "post": {
+        "operationId": "authz.simulate",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulateOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "authz.simulate"
       }
     },
     "/server/v1/installations": {

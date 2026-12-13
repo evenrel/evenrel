@@ -213,6 +213,7 @@ func (a *API) Register(api huma.API) {
 	route.Register(api, route.NewSpec("authz.check", "POST", "/server/v1/authz/check", route.Server, "auth.authz:check", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.check)
 	route.Register(api, route.NewSpec("authz.batch_check", "POST", "/server/v1/authz/batch-check", route.Server, "auth.authz:check", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck(), route.WithMaxBodyBytes(256*1024)), a.batchCheck)
 	route.Register(api, route.NewSpec("authz.explain", "POST", "/server/v1/authz/explain", route.Server, "auth.authz:explain", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.explain)
+	route.Register(api, route.NewSpec("authz.simulate", "POST", route.SimulationPath, route.Server, "auth.authz:explain", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck(), route.WithConditionalPermission("auth.grants:assign")), a.simulate)
 	route.Register(api, route.NewSpec("tokens.introspect", "POST", "/server/v1/tokens/introspect", route.Server, "auth.tokens:introspect", []route.Subject{route.HumanAgent}), a.introspect)
 	route.Register(api, route.NewSpec("approvals.create", "POST", "/server/v1/approvals", route.Server, "auth.authz:check", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.createApproval)
 	route.Register(api, route.NewSpec("audit.write", "POST", "/server/v1/audit/events", route.Server, "auth.audit:write", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.writeBusinessAudit)

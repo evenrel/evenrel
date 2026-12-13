@@ -477,3 +477,64 @@ func (q *Queries) LockApprovalRequest(ctx context.Context, arg LockApprovalReque
 	)
 	return i, err
 }
+
+const previewApprovedApprovalRequest = `-- name: PreviewApprovedApprovalRequest :one
+SELECT id, agent_member_id, approver_member_id, permission_key, resource_type, resource_id, resource_space_id, resource_group_id, resource_owner_member_id, request_digest, reason, status, expires_at, decided_by_user_id, decided_at, approved_expires_at, consumed_at, created_at, kind, operation, request_details FROM approval_requests
+WHERE agent_member_id = $1
+  AND kind = 'business'
+  AND permission_key = $2
+  AND resource_type = $3
+  AND resource_id = $4
+  AND resource_space_id = $5
+  AND resource_group_id IS NOT DISTINCT FROM $6
+  AND resource_owner_member_id IS NOT DISTINCT FROM $7
+  AND status = 'approved' AND approved_expires_at > clock_timestamp()
+ORDER BY decided_at DESC, id DESC LIMIT 1
+`
+
+type PreviewApprovedApprovalRequestParams struct {
+	AgentMemberID         string      `json:"agent_member_id"`
+	PermissionKey         string      `json:"permission_key"`
+	ResourceType          string      `json:"resource_type"`
+	ResourceID            string      `json:"resource_id"`
+	ResourceSpaceID       string      `json:"resource_space_id"`
+	ResourceGroupID       pgtype.Text `json:"resource_group_id"`
+	ResourceOwnerMemberID pgtype.Text `json:"resource_owner_member_id"`
+}
+
+func (q *Queries) PreviewApprovedApprovalRequest(ctx context.Context, arg PreviewApprovedApprovalRequestParams) (ApprovalRequest, error) {
+	row := q.db.QueryRow(ctx, previewApprovedApprovalRequest,
+		arg.AgentMemberID,
+		arg.PermissionKey,
+		arg.ResourceType,
+		arg.ResourceID,
+		arg.ResourceSpaceID,
+		arg.ResourceGroupID,
+		arg.ResourceOwnerMemberID,
+	)
+	var i ApprovalRequest
+	err := row.Scan(
+		&i.ID,
+		&i.AgentMemberID,
+		&i.ApproverMemberID,
+		&i.PermissionKey,
+		&i.ResourceType,
+		&i.ResourceID,
+		&i.ResourceSpaceID,
+		&i.ResourceGroupID,
+		&i.ResourceOwnerMemberID,
+		&i.RequestDigest,
+		&i.Reason,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.DecidedByUserID,
+		&i.DecidedAt,
+		&i.ApprovedExpiresAt,
+		&i.ConsumedAt,
+		&i.CreatedAt,
+		&i.Kind,
+		&i.Operation,
+		&i.RequestDetails,
+	)
+	return i, err
+}

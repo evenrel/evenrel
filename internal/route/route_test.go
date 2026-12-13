@@ -525,7 +525,7 @@ func TestPrincipalCredentialIssuanceBypassesReplayStore(t *testing.T) {
 
 func TestServerDecisionsRejectIdempotencyKeys(t *testing.T) {
 	for _, path := range []string{
-		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",
+		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/authz/simulate", "/server/v1/tokens/introspect",
 	} {
 		t.Run(path, func(t *testing.T) {
 			manager := &fakeIdempotencyManager{
@@ -560,7 +560,7 @@ func TestServerDecisionsRejectIdempotencyKeys(t *testing.T) {
 
 func TestServerDecisionsBoundStorageBeforeAuthentication(t *testing.T) {
 	for _, path := range []string{
-		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",
+		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/authz/simulate", "/server/v1/tokens/introspect",
 	} {
 		t.Run(path, func(t *testing.T) {
 			called := false
@@ -586,7 +586,7 @@ func TestServerDecisionsBoundStorageBeforeAuthentication(t *testing.T) {
 
 func TestServerDecisionsHonorCallerDeadline(t *testing.T) {
 	for _, path := range []string{
-		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",
+		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/authz/simulate", "/server/v1/tokens/introspect",
 	} {
 		t.Run(path, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)

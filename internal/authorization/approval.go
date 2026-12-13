@@ -71,11 +71,17 @@ func (s *Service) checkBusiness(ctx context.Context, in CheckRequest, resourceTy
 		if err != nil || decision.Code != "APPROVAL_REQUIRED" || resourceType == "" || resourceID == "" {
 			return err
 		}
-		approved, err := q.FindApprovedApprovalRequest(ctx, db.FindApprovedApprovalRequestParams{
+		params := db.FindApprovedApprovalRequestParams{
 			AgentMemberID: in.MemberID, PermissionKey: in.Permission,
 			ResourceType: resourceType, ResourceID: resourceID, ResourceSpaceID: in.ResourceSpace,
 			ResourceGroupID: approvalNullableText(in.ResourceGroup), ResourceOwnerMemberID: approvalNullableText(in.ResourceOwner),
-		})
+		}
+		var approved db.ApprovalRequest
+		if !consume && in.preview != nil {
+			approved, err = q.PreviewApprovedApprovalRequest(ctx, db.PreviewApprovedApprovalRequestParams(params))
+		} else {
+			approved, err = q.FindApprovedApprovalRequest(ctx, params)
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			latest, latestErr := q.FindPendingOrRejectedApprovalRequest(ctx, db.FindPendingOrRejectedApprovalRequestParams{
 				AgentMemberID: in.MemberID, PermissionKey: in.Permission,

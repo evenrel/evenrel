@@ -64,6 +64,14 @@ curl --fail http://127.0.0.1:8080/.well-known/jwks.json
 | 8082 | Operator authentication and deployment policy | [Operations API](openapi/ops.json) |
 | 8090 | Health, readiness and metrics | `/healthz`, `/readyz`, `/metrics` |
 
+Use `POST /server/v1/authz/simulate` to preview a policy change for one
+Member, action and resource in the same Space. Supply the subject, action,
+resource including `space_id`, and 1–32 ordered `changes` from the
+[Server API](openapi/server.json). Both the application key and installation
+need Space-level `auth.authz:explain`. Referencing an existing role or grant
+also requires `auth.grants:assign`. The preview runs in a read-only snapshot
+and leaves approvals available. Only a fresh `authz.check` can authorize execution.
+
 Set `PLYSTRA_AUTH_HEALTH_ADDR=127.0.0.1:8090` on a production host to keep
 health and metrics on loopback. The default `:8090` supports container and
 development networks that enforce their own listener exposure.

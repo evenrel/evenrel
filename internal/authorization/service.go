@@ -69,6 +69,7 @@ type CheckRequest struct {
 	ResourceOwner string
 	TokenScopes   []string
 	approved      bool
+	preview       *policyPreview
 }
 
 // Check is the single authorization decision entry point shared by all
@@ -197,7 +198,7 @@ func (s *Service) checkQueries(ctx context.Context, q *db.Queries, in CheckReque
 			return decision, policyVersion, nil
 		}
 	}
-	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, in.MemberID, member.SpaceID, in.Permission)
+	assignments, err := in.assignments(ctx, q, in.MemberID, member.SpaceID)
 	if err != nil {
 		return engine.Decision{}, 0, err
 	}
@@ -311,7 +312,7 @@ func (s *Service) ownerRequestQueries(ctx context.Context, q *db.Queries, member
 		}
 		return nil, err
 	}
-	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, memberID, member.SpaceID, in.Permission)
+	assignments, err := in.assignments(ctx, q, memberID, member.SpaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -2029,7 +2030,10 @@ func assignmentsQueriesWithMemberSpace(ctx context.Context, q *db.Queries, membe
 }
 
 func assignmentsFromRows(ctx context.Context, q *db.Queries, rows []db.ListMemberAssignmentsRow, subjectID, spaceID string) ([]engine.Assignment, int64, error) {
-	envelopes := newEnvelopeFacts(q)
+	return newEnvelopeFacts(q).assignmentsFromRows(ctx, rows, subjectID, spaceID)
+}
+
+func (envelopes *envelopeFacts) assignmentsFromRows(ctx context.Context, rows []db.ListMemberAssignmentsRow, subjectID, spaceID string) ([]engine.Assignment, int64, error) {
 	type aggregate struct {
 		assignment engine.Assignment
 		seen       map[string]struct{}

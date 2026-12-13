@@ -82,6 +82,19 @@ WHERE agent_member_id = sqlc.arg(agent_member_id)
   AND status = 'approved' AND approved_expires_at > clock_timestamp()
 ORDER BY decided_at DESC, id DESC LIMIT 1 FOR UPDATE;
 
+-- name: PreviewApprovedApprovalRequest :one
+SELECT * FROM approval_requests
+WHERE agent_member_id = sqlc.arg(agent_member_id)
+  AND kind = 'business'
+  AND permission_key = sqlc.arg(permission_key)
+  AND resource_type = sqlc.arg(resource_type)
+  AND resource_id = sqlc.arg(resource_id)
+  AND resource_space_id = sqlc.arg(resource_space_id)
+  AND resource_group_id IS NOT DISTINCT FROM sqlc.narg(resource_group_id)
+  AND resource_owner_member_id IS NOT DISTINCT FROM sqlc.narg(resource_owner_member_id)
+  AND status = 'approved' AND approved_expires_at > clock_timestamp()
+ORDER BY decided_at DESC, id DESC LIMIT 1;
+
 -- name: IsApprovedApprovalRequestCurrent :one
 SELECT EXISTS (
     SELECT 1 FROM approval_requests

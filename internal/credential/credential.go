@@ -59,8 +59,12 @@ func (p ServerParser) Parse(ctx context.Context, authorization string) error {
 	if err := rejectPrefix("server", raw); err != nil {
 		return err
 	}
-	if p.Applications == nil {
+	if p.Applications == nil || p.Applications.Store == nil {
 		return apierr.New("UNAVAILABLE", "application credentials are unavailable")
+	}
+	if route.IsSimulation(ctx) {
+		_, err = p.Applications.VerifyKeyTx(ctx, p.Applications.Store.Queries(), raw)
+		return err
 	}
 	_, err = p.Applications.AuthenticateKey(ctx, raw)
 	return err

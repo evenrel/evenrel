@@ -125,9 +125,16 @@ func TestBusinessApprovalHTTPCreateAndCheckConsumption(t *testing.T) {
 	for range 2 {
 		explain("allow", "")
 	}
+	previewBody := strings.TrimSuffix(checkBody, "}") + `,"changes":[{"operation":"set_space_envelope","included":false}]}`
+	simulation := request("/server/v1/authz/simulate", previewBody)
+	var preview SimulateOutput
+	if simulation.Code != http.StatusOK || json.Unmarshal(simulation.Body.Bytes(), &preview.Body) != nil ||
+		preview.Body.Data.Before.Decision != "allow" || preview.Body.Data.After.DenyCode != "ENVELOPE_EXCLUDED" {
+		t.Fatalf("approved action preview failed with HTTP %d", simulation.Code)
+	}
 	var consumed bool
 	if err := st.Pool.QueryRow(ctx, `SELECT consumed_at IS NOT NULL FROM approval_requests WHERE id = $1`, response.Data.ID).Scan(&consumed); err != nil || consumed {
-		t.Fatalf("explain consumed a business approval: consumed=%v error=%v", consumed, err)
+		t.Fatalf("explanation or simulation consumed a business approval: consumed=%v error=%v", consumed, err)
 	}
 	keyedRequest := httptest.NewRequest(http.MethodPost, "/server/v1/authz/check", strings.NewReader(checkBody))
 	keyedRequest.Header.Set("Authorization", "Bearer "+key)

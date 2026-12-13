@@ -887,35 +887,44 @@ func (s *Service) AuthenticateKey(ctx context.Context, raw string) (Credential, 
 // subtree revocation. Credential usage commits with the caller's operation.
 // Owner validity remains an authorization fact for the shared engine.
 func (s *Service) AuthenticateKeyTx(ctx context.Context, q *db.Queries, raw string) (Credential, error) {
-	parts := strings.SplitN(strings.TrimSpace(raw), ".", 2)
-	if len(parts) != 2 || !strings.HasPrefix(parts[0], "ply_ag_") || parts[1] == "" {
-		return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
-	}
-	identity, err := q.GetAgentCredentialByPrefix(ctx, db.GetAgentCredentialByPrefixParams{Prefix: parts[0]})
+	identity, err := s.VerifyKeyTx(ctx, q, raw)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
-		}
 		return Credential{}, err
-	}
-	if !s.matchesCredentialHash(parts[1], identity.SecretHash) || identity.Kind != "key" {
-		return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
 	}
 	if err := member.LockChainsTx(ctx, q, identity.MemberID); err != nil {
 		return Credential{}, err
 	}
-	row, err := q.LockAgentCredentialByPrefix(ctx, db.LockAgentCredentialByPrefixParams{Prefix: parts[0]})
+	row, err := q.LockAgentCredentialByPrefix(ctx, db.LockAgentCredentialByPrefixParams{Prefix: identity.Prefix})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
 	}
 	if err != nil {
 		return Credential{}, err
 	}
-	if row.Kind != "key" || !s.matchesCredentialHash(parts[1], row.SecretHash) || row.RevokedAt.Valid || !row.ExpiresAt.Time.After(time.Now().UTC()) || row.MemberStatus != "active" {
+	if row.ID != identity.ID || row.MemberID != identity.MemberID || row.Kind != "key" || !hmac.Equal(row.SecretHash, identity.SecretHash) || row.RevokedAt.Valid || !row.ExpiresAt.Time.After(time.Now().UTC()) || row.MemberStatus != "active" {
 		return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
 	}
 	if err := q.TouchAgentCredential(ctx, db.TouchAgentCredentialParams{ID: row.ID}); err != nil {
 		return Credential{}, err
+	}
+	return Credential{ID: row.ID, MemberID: row.MemberID, SpaceID: row.SpaceID, Kind: row.Kind, Prefix: row.Prefix, SecretHash: row.SecretHash, ExpiresAt: row.ExpiresAt.Time, MemberState: row.MemberStatus, HomeGroupID: row.HomeGroupID.String}, nil
+}
+
+// VerifyKeyTx resolves a native Agent credential in a read-only snapshot.
+func (s *Service) VerifyKeyTx(ctx context.Context, q *db.Queries, raw string) (Credential, error) {
+	parts := strings.SplitN(strings.TrimSpace(raw), ".", 2)
+	if len(parts) != 2 || !strings.HasPrefix(parts[0], "ply_ag_") || parts[1] == "" {
+		return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
+	}
+	row, err := q.GetAgentCredentialByPrefix(ctx, db.GetAgentCredentialByPrefixParams{Prefix: parts[0]})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
+		}
+		return Credential{}, err
+	}
+	if row.Kind != "key" || !s.matchesCredentialHash(parts[1], row.SecretHash) || row.RevokedAt.Valid || !row.ExpiresAt.Time.After(time.Now().UTC()) || row.MemberStatus != "active" {
+		return Credential{}, apierr.New("UNAUTHENTICATED", "agent credential is invalid")
 	}
 	return Credential{ID: row.ID, MemberID: row.MemberID, SpaceID: row.SpaceID, Kind: row.Kind, Prefix: row.Prefix, SecretHash: row.SecretHash, ExpiresAt: row.ExpiresAt.Time, MemberState: row.MemberStatus, HomeGroupID: row.HomeGroupID.String}, nil
 }
