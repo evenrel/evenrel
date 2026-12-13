@@ -148,9 +148,9 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 	if withoutProof.Code != http.StatusForbidden || !strings.Contains(withoutProof.Body.String(), "STEP_UP_REQUIRED") {
 		t.Fatalf("approval without step-up = %d %s", withoutProof.Code, withoutProof.Body.String())
 	}
-	stepUp := func(approvalID, operation string) {
+	stepUp := func(token string, key secret.String, approvalID, operation string) {
 		t.Helper()
-		code, err := totp.GenerateCode(enrollment.Secret.Value(), time.Now().UTC())
+		code, err := totp.GenerateCode(key.Value(), time.Now().UTC())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,12 +160,12 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response := request(http.MethodPost, "/v1/auth/step-up", userTokens.AccessToken, string(body))
+		response := request(http.MethodPost, "/v1/auth/step-up", token, string(body))
 		if response.Code != http.StatusOK {
 			t.Fatalf("step-up for %s = %d %s", operation, response.Code, response.Body.String())
 		}
 	}
-	stepUp(first.ID, "approvals.approve")
+	stepUp(userTokens.AccessToken, enrollment.Secret, first.ID, "approvals.approve")
 	wrongRequest := request(http.MethodPost, "/v1/approvals/"+second.ID+"/approve", userTokens.AccessToken, "")
 	if wrongRequest.Code != http.StatusForbidden || !strings.Contains(wrongRequest.Body.String(), "STEP_UP_REQUIRED") {
 		t.Fatalf("step-up accepted different approval = %d %s", wrongRequest.Code, wrongRequest.Body.String())
@@ -234,6 +234,91 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 			t.Fatal("history changed the consumed approval or its audit")
 		}
 	}
+
+	t.Run("shared owner accepts a decision from another active binding", func(t *testing.T) {
+		const creator, reviewer = "usr_principal_actor", "usr_shared_reviewer"
+		const email = "shared-reviewer@example.test"
+		if _, err := st.Pool.Exec(ctx, `INSERT INTO users (id, email, email_normalized, password_hash, status)
+			VALUES ($1, $2, $2, 'test-password-hash', 'active')`, reviewer, email); err != nil {
+			t.Fatal(err)
+		}
+		shared, err := authz.CreateMember(ctx, owner.ID, creator, spaceID, "Shared approver", "human", "shared")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := authz.BindUser(ctx, owner.ID, spaceID, shared.ID, reviewer); err != nil {
+			t.Fatal(err)
+		}
+		delegate, _, err := agents.Create(ctx, agent.CreateInput{
+			OwnerMemberID: shared.ID, CreatedByUser: creator, Name: "shared-approval-agent", ExpiresAt: time.Now().UTC().Add(time.Hour),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{shared.ID, delegate.ID} {
+			seedTestInlineGrant(t, st, spaceID, owner.ID, id, "auth.bindings:manage")
+		}
+		item, err := approvals.CreateBusiness(ctx, "key_principal_approval", delegate.ID,
+			"auth.bindings:manage", approval.Resource{Type: "invoice", ID: "inv_shared", SpaceID: spaceID}, digest[:], "Shared request")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewerFactor, err := factors.BeginTOTP(ctx, reviewer, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		creatorSession, err := sessions.CreateForMember(ctx, creator, shared.ID, nil, "test", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewerSession, err := sessions.CreateForMember(ctx, reviewer, shared.ID, nil, "test", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/v1/approvals/" + item.ID
+		checkDetail := func(token, status string) {
+			t.Helper()
+			response := request(http.MethodGet, path, token, "")
+			var out approvalDetailOutput
+			if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &out.Body) != nil ||
+				out.Body.Data.ID != item.ID || out.Body.Data.Status != status || strings.Contains(response.Body.String(), reviewer) {
+				t.Fatalf("shared history: HTTP %d, status %q", response.Code, out.Body.Data.Status)
+			}
+		}
+		for _, token := range []string{creatorSession.AccessToken, reviewerSession.AccessToken} {
+			inbox := request(http.MethodGet, "/v1/approvals", token, "")
+			if inbox.Code != http.StatusOK || !strings.Contains(inbox.Body.String(), item.ID) {
+				t.Fatalf("shared owner missing from inbox: HTTP %d", inbox.Code)
+			}
+			checkDetail(token, "pending")
+		}
+		stepUp(reviewerSession.AccessToken, reviewerFactor.Secret, item.ID, "approvals.approve")
+		approved := request(http.MethodPost, path+"/approve", reviewerSession.AccessToken, "")
+		if approved.Code != http.StatusOK || !strings.Contains(approved.Body.String(), `"status":"approved"`) {
+			t.Fatalf("approval by another binding: HTTP %d", approved.Code)
+		}
+		checkDetail(creatorSession.AccessToken, "approved")
+		checkDetail(reviewerSession.AccessToken, "approved")
+		seedStepUpProof(t, st, creatorSession.SessionID, "approvals.reject", map[string]any{"approval_id": item.ID})
+		replay := request(http.MethodPost, path+"/reject", creatorSession.AccessToken, "")
+		if replay.Code != http.StatusConflict || !strings.Contains(replay.Body.String(), "CONFLICT") {
+			t.Fatalf("second decision on shared approval: HTTP %d", replay.Code)
+		}
+		var decidedBy string
+		if err := st.Pool.QueryRow(ctx, `SELECT decided_by_user_id FROM approval_requests WHERE id = $1`, item.ID).Scan(&decidedBy); err != nil || decidedBy != reviewer {
+			t.Fatalf("approval not attributed to the deciding user: %v", err)
+		}
+		if err := authz.UnbindUser(ctx, owner.ID, spaceID, shared.ID, reviewer); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{"/v1/approvals", historyPath, path} {
+			out := request(http.MethodGet, target, reviewerSession.AccessToken, "")
+			if out.Code != http.StatusUnauthorized || strings.Contains(out.Body.String(), item.ID) {
+				t.Fatalf("removed binding saw shared approval: HTTP %d", out.Code)
+			}
+		}
+		checkDetail(creatorSession.AccessToken, "approved")
+	})
 
 	t.Run("a local account without enterprise admission cannot approve", func(t *testing.T) {
 		const userID = "usr_principal_actor"
