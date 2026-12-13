@@ -101,14 +101,18 @@ func (s *Service) StepUpFirstTOTP(ctx context.Context, raw string, password secr
 		return apierr.New("USER_ACCOUNT_REQUIRED", "step-up requires a user account")
 	}
 	key := sha256.Sum256([]byte("plystra-auth-first-totp-step-up:" + claims.Subject))
-	allowed, err := (store.RateLimiter{Store: s.Store}).Allow(
+	limiter := &store.RateLimiter{Store: s.Store}
+	if s.Factors != nil && s.Factors.Limiter != nil {
+		limiter = s.Factors.Limiter
+	}
+	allowed, retryAfter, err := limiter.Allow(
 		store.WithoutRequestTransaction(ctx), "stepup:"+base64.RawURLEncoding.EncodeToString(key[:]), 5, 5*time.Minute,
 	)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		return apierr.New("rate_limited", "too many password verification attempts")
+		return apierr.WithRetryAfter(apierr.New("rate_limited", "too many password verification attempts"), retryAfter)
 	}
 	return s.Store.InTx(ctx, func(q *db.Queries) error {
 		user, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: claims.Subject})

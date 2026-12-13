@@ -231,12 +231,12 @@ func (s *Service) bootstrap(ctx context.Context, existingUserID string, newUser 
 func (s *Service) limit(ctx context.Context, kind, value string, count int) error {
 	// Account and IP identifiers are not retained in rate-limit bucket keys.
 	digest := hashWithKey(kind+":"+value, s.HMACKeys[0])
-	ok, err := (store.RateLimiter{Store: s.Store}).Allow(ctx, "ops:"+kind+":"+base64.RawURLEncoding.EncodeToString(digest), count, time.Minute)
+	ok, retryAfter, err := (store.RateLimiter{Store: s.Store}).Allow(ctx, "ops:"+kind+":"+base64.RawURLEncoding.EncodeToString(digest), count, time.Minute)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return apierr.New("RATE_LIMITED", "Too many authentication attempts. Try again later.")
+		return apierr.WithRetryAfter(apierr.New("RATE_LIMITED", "Too many authentication attempts. Try again later."), retryAfter)
 	}
 	return nil
 }

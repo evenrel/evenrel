@@ -4,15 +4,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 type Error struct {
-	Code      string `json:"code"`
-	Message   string `json:"message"`
-	Details   any    `json:"details,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
-	status    int
+	Code       string `json:"code"`
+	Message    string `json:"message"`
+	Details    any    `json:"details,omitempty"`
+	RequestID  string `json:"request_id,omitempty"`
+	status     int
+	retryAfter string
 }
 
 // MarshalJSON keeps errors returned by Huma handlers and errors written by
@@ -34,6 +37,30 @@ func (e *Error) GetStatus() int {
 func New(code, message string) *Error                 { return &Error{Code: code, Message: message} }
 func WithRequestID(e *Error, requestID string) *Error { c := *e; c.RequestID = requestID; return &c }
 func WithStatus(e *Error, status int) *Error          { c := *e; c.status = status; return &c }
+func WithRetryAfter(e *Error, delay time.Duration) *Error {
+	c := *e
+	seconds := max(0, delay/time.Second)
+	if delay%time.Second > 0 {
+		seconds++
+	}
+	c.retryAfter = strconv.FormatInt(int64(seconds), 10)
+	return &c
+}
+
+// GetHeaders is used by Huma. Protocol handlers write their own envelopes.
+func (e *Error) GetHeaders() http.Header {
+	if e.retryAfter == "" || e.GetStatus() != http.StatusTooManyRequests {
+		return nil
+	}
+	return http.Header{"Retry-After": {e.retryAfter}}
+}
+
+func (e *Error) WriteHeaders(w http.ResponseWriter) {
+	for name, values := range e.GetHeaders() {
+		w.Header()[name] = values
+	}
+}
+
 func Status(code string) int {
 	switch strings.ToLower(strings.TrimSpace(code)) {
 	case "request_body_too_large":
@@ -69,6 +96,7 @@ func Status(code string) int {
 	}
 }
 func Write(w http.ResponseWriter, e *Error) {
+	e.WriteHeaders(w)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(e.GetStatus())
 	_ = json.NewEncoder(w).Encode(e)

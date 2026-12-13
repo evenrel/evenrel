@@ -59,12 +59,21 @@ func TestPrincipalCORSUsesExplicitOriginPolicy(t *testing.T) {
 		t.Fatal("principal handler ran for a disallowed origin")
 	}
 
-	preflight := httptest.NewRequest(http.MethodOptions, "http://auth.test/v1/me", nil)
+	preflight := httptest.NewRequest(http.MethodOptions, "http://auth.test/v1/spaces/spc_test/installations/ins_test/approvals", nil)
 	preflight.Header.Set("Origin", "https://app.test")
+	preflight.Header.Set("Access-Control-Request-Method", "PUT")
+	preflight.Header.Set("Access-Control-Request-Headers", "authorization, if-match")
 	preflightResponse := httptest.NewRecorder()
 	handler.ServeHTTP(preflightResponse, preflight)
 	if preflightResponse.Code != http.StatusNoContent || preflightResponse.Header().Get("Access-Control-Allow-Origin") != "https://app.test" || preflightResponse.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("allowed preflight = (%d, %v), want explicit CORS headers", preflightResponse.Code, preflightResponse.Header())
+	}
+	if !strings.Contains(preflightResponse.Header().Get("Access-Control-Allow-Methods"), "PUT") ||
+		!strings.Contains(preflightResponse.Header().Get("Access-Control-Allow-Headers"), "If-Match") || nextCalled {
+		t.Fatal("approved origins cannot preflight conditional installation approval")
+	}
+	if !strings.Contains(preflightResponse.Header().Get("Access-Control-Expose-Headers"), "Retry-After") {
+		t.Fatal("approved origins cannot read Retry-After")
 	}
 
 	allowed := httptest.NewRequest(http.MethodGet, "http://auth.test/v1/me", nil)
@@ -131,12 +140,12 @@ func TestMiddlewarePreservesValidRequestIDAndReplacesOversizedID(t *testing.T) {
 
 func TestPlaneRateLimitsAreIndependentAndExhaustionIsIsolated(t *testing.T) {
 	counts := make(map[string]int)
-	rateLimit := func(_ context.Context, key string, limit int, _ time.Duration) (bool, error) {
+	rateLimit := func(_ context.Context, key string, limit int, _ time.Duration) (bool, time.Duration, error) {
 		counts[key]++
 		if limit == 0 {
 			t.Fatal("plane rate limit was not configured")
 		}
-		return counts[key] <= 1, nil
+		return counts[key] <= 1, 1900 * time.Millisecond, nil
 	}
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	request := func(handler http.Handler) *httptest.ResponseRecorder {
@@ -151,8 +160,8 @@ func TestPlaneRateLimitsAreIndependentAndExhaustionIsIsolated(t *testing.T) {
 	if got := request(principal).Code; got != http.StatusNoContent {
 		t.Fatalf("first principal request = %d, want %d", got, http.StatusNoContent)
 	}
-	if got := request(principal).Code; got != http.StatusTooManyRequests {
-		t.Fatalf("exhausted principal request = %d, want %d", got, http.StatusTooManyRequests)
+	if got := request(principal); got.Code != http.StatusTooManyRequests || got.Header().Get("Retry-After") != "2" {
+		t.Fatalf("exhausted principal request status=%d, retry=%q", got.Code, got.Header().Get("Retry-After"))
 	}
 	if got := request(server).Code; got != http.StatusNoContent {
 		t.Fatalf("server request after principal exhaustion = %d, want %d", got, http.StatusNoContent)
@@ -201,12 +210,12 @@ func TestPrincipalProxyClientAddress(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			})
 			called := false
-			limiter := func(_ context.Context, key string, _ int, _ time.Duration) (bool, error) {
+			limiter := func(_ context.Context, key string, _ int, _ time.Duration) (bool, time.Duration, error) {
 				called = true
 				if key != transportRateLimitKey(tc.plane, net.ParseIP(tc.want)) {
 					t.Error("transport limit used the wrong client address")
 				}
-				return true, nil
+				return true, 0, nil
 			}
 			proxies := trusted
 			if tc.withoutTrust {
@@ -438,12 +447,12 @@ func TestServerDecisionsBoundStorageBeforeAuthentication(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			called := false
-			limit := func(ctx context.Context, _ string, _ int, _ time.Duration) (bool, error) {
+			limit := func(ctx context.Context, _ string, _ int, _ time.Duration) (bool, time.Duration, error) {
 				deadline, ok := ctx.Deadline()
 				if !ok || time.Until(deadline) > 10*time.Second {
 					t.Error("decision rate limit did not receive a bounded context")
 				}
-				return false, context.DeadlineExceeded
+				return false, 0, context.DeadlineExceeded
 			}
 			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
 			handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(Server, next, nil, nil, nil, nil, limit)
@@ -581,12 +590,12 @@ func TestSCIMReadBoundsDatabaseFailureBeforeAuthentication(t *testing.T) {
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			called := false
-			limit := func(ctx context.Context, _ string, _ int, _ time.Duration) (bool, error) {
+			limit := func(ctx context.Context, _ string, _ int, _ time.Duration) (bool, time.Duration, error) {
 				deadline, ok := ctx.Deadline()
 				if !ok || time.Until(deadline) > 10*time.Second {
 					t.Error("SCIM rate limit did not receive a bounded context")
 				}
-				return false, context.DeadlineExceeded
+				return false, 0, context.DeadlineExceeded
 			}
 			next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
 			handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(Principal, next, nil, nil, nil, nil, limit)
@@ -633,7 +642,9 @@ func TestSCIMReadDeadlineHonorsCallerAndReachesHandler(t *testing.T) {
 }
 
 func TestSCIMTransportRateLimitUsesSCIMError(t *testing.T) {
-	limit := func(context.Context, string, int, time.Duration) (bool, error) { return false, nil }
+	limit := func(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
+		return false, 22 * time.Second, nil
+	}
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("rate-limited request reached its handler") })
 	handler := MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(Principal, next, nil, nil, nil, nil, limit)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
@@ -641,6 +652,7 @@ func TestSCIMTransportRateLimitUsesSCIMError(t *testing.T) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusTooManyRequests || response.Header().Get("Content-Type") != "application/scim+json" ||
+			response.Header().Get("Retry-After") != "22" ||
 			!strings.Contains(response.Body.String(), `"status":"429"`) {
 			t.Fatal("SCIM rate limiting did not return a SCIM error")
 		}

@@ -6,7 +6,31 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/plystra/auth/internal/apierr"
 )
+
+func TestRateLimitPreservesProtocolErrorShapes(t *testing.T) {
+	err := apierr.WithRetryAfter(apierr.New("rate_limited", "wait"), 1250*time.Millisecond)
+	for _, tc := range []struct {
+		name  string
+		write func(http.ResponseWriter, error)
+		body  string
+	}{
+		{"protocol", writeProtocolErr, `{"error":{"code":"rate_limited","message":"wait"}}`},
+		{"oauth", writeStandardOAuthError, `{"error":"rate_limited","error_description":"wait"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			tc.write(response, err)
+			if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "2" ||
+				strings.TrimSpace(response.Body.String()) != tc.body {
+				t.Fatalf("status=%d headers=%v body=%s", response.Code, response.Header(), response.Body.String())
+			}
+		})
+	}
+}
 
 func TestWellKnownMetadataEndpoints(t *testing.T) {
 	var mux http.ServeMux

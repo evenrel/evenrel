@@ -176,12 +176,12 @@ func (s *Service) RegisterNewUser(ctx context.Context, raw, email, password stri
 		return Acceptance{}, err
 	}
 	if s.Accounts.Limiter != nil {
-		allowed, err := s.Accounts.Limiter.Allow(ctx, "register:"+normalized, 10, time.Hour)
+		allowed, retryAfter, err := s.Accounts.Limiter.Allow(ctx, "register:"+normalized, 10, time.Hour)
 		if err != nil {
 			return Acceptance{}, err
 		}
 		if !allowed {
-			return Acceptance{}, apierr.New("rate_limited", "too many registration attempts")
+			return Acceptance{}, apierr.WithRetryAfter(apierr.New("rate_limited", "too many registration attempts"), retryAfter)
 		}
 	}
 	sum := sha256.Sum256([]byte(raw))

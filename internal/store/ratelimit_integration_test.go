@@ -42,6 +42,42 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+func TestRateLimitDelayUsesChargedWindowAfterWait(t *testing.T) {
+	ctx := context.Background()
+	database, err := rateLimitDB.Clone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close(context.Background()) })
+	st, err := store.Open(ctx, database.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	end := time.Date(2026, time.January, 1, 12, 5, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		start, finish time.Time
+		allowed       bool
+		wait          time.Duration
+	}{
+		{end.Add(-time.Minute), end.Add(-time.Minute), true, 0},
+		{end.Add(-5 * time.Second), end.Add(-2300 * time.Millisecond), false, 2300 * time.Millisecond},
+		{end.Add(-time.Second), end.Add(time.Second), false, 0},
+		{end.Add(time.Second), end.Add(time.Second), true, 0},
+	} {
+		now := tc.start
+		limiter := store.RateLimiter{Store: st, Now: func() time.Time {
+			value := now
+			now = tc.finish
+			return value
+		}}
+		allowed, delay, err := limiter.Allow(ctx, "fixed-window", 1, 5*time.Minute)
+		if err != nil || allowed != tc.allowed || delay != tc.wait {
+			t.Fatalf("when charged at %v and finished at %v: allowed=%v delay=%s err=%v", tc.start, tc.finish, allowed, delay, err)
+		}
+	}
+}
+
 func TestRateLimitBucketIsSharedAcrossStoresAndDoesNotLoseConcurrentCounts(t *testing.T) {
 	ctx := context.Background()
 	database, err := rateLimitDB.Clone(ctx)
@@ -59,7 +95,8 @@ func TestRateLimitBucketIsSharedAcrossStoresAndDoesNotLoseConcurrentCounts(t *te
 		t.Fatal(err)
 	}
 	t.Cleanup(second.Close)
-	limiters := [2]store.RateLimiter{{Store: first}, {Store: second}}
+	fixedTime := func() time.Time { return time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC) }
+	limiters := [2]store.RateLimiter{{Store: first, Now: fixedTime}, {Store: second, Now: fixedTime}}
 	const attempts = 40
 	const limit = 12
 	start := make(chan struct{})
@@ -71,7 +108,7 @@ func TestRateLimitBucketIsSharedAcrossStoresAndDoesNotLoseConcurrentCounts(t *te
 		go func(limiter store.RateLimiter) {
 			defer group.Done()
 			<-start
-			allowed, err := limiter.Allow(ctx, "shared-login-limit", limit, time.Hour)
+			allowed, _, err := limiter.Allow(ctx, "shared-login-limit", limit, time.Hour)
 			if err != nil {
 				errors <- err
 				return
@@ -127,7 +164,7 @@ func TestIdempotencyTransactionCommitsBusinessAndResponseTogether(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := limiter.Allow(txCtx, "idempotent-business", 1, time.Hour); err != nil {
+	if _, _, err := limiter.Allow(txCtx, "idempotent-business", 1, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Complete(txCtx, reserved.ID, idempotency.Response{StatusCode: 201, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`{"ok":true}`)}); err != nil {
@@ -166,7 +203,7 @@ func TestIdempotencyTransactionCommitsBusinessAndResponseTogether(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := limiter.Allow(rollbackCtx, "rolled-back-business", 1, time.Hour); err != nil {
+	if _, _, err := limiter.Allow(rollbackCtx, "rolled-back-business", 1, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := rollbackTx.Rollback(ctx); err != nil {
@@ -218,7 +255,7 @@ func TestIdempotencyRequestSavepointRollsBackFailedBusinessCallback(t *testing.T
 	// A nested business transaction is rolled back to its savepoint when the
 	// enclosing operation reports an error.
 	if err := st.InTx(txCtx, func(_ *db.Queries) error {
-		if _, err := limiter.Allow(txCtx, "failed-business", 1, time.Hour); err != nil {
+		if _, _, err := limiter.Allow(txCtx, "failed-business", 1, time.Hour); err != nil {
 			return err
 		}
 		return errors.New("business failure")
@@ -255,18 +292,18 @@ func TestTransactionScopeSharesSavepointsAndKeepsIndependentCounters(t *testing.
 	limiter := &store.RateLimiter{Store: st}
 	scoped := store.WithTransactionScope(ctx)
 	err = st.InTx(scoped, func(_ *db.Queries) error {
-		if _, err := limiter.Allow(scoped, "scope-committed", 1, time.Hour); err != nil {
+		if _, _, err := limiter.Allow(scoped, "scope-committed", 1, time.Hour); err != nil {
 			return err
 		}
 		if err := st.InTx(scoped, func(_ *db.Queries) error {
-			if _, err := limiter.Allow(scoped, "scope-savepoint", 1, time.Hour); err != nil {
+			if _, _, err := limiter.Allow(scoped, "scope-savepoint", 1, time.Hour); err != nil {
 				return err
 			}
 			return errors.New("rollback nested operation")
 		}); err == nil {
 			return errors.New("nested operation unexpectedly succeeded")
 		}
-		_, err := limiter.Allow(store.WithoutRequestTransaction(scoped), "scope-independent", 1, time.Hour)
+		_, _, err := limiter.Allow(store.WithoutRequestTransaction(scoped), "scope-independent", 1, time.Hour)
 		return err
 	})
 	if err != nil {
@@ -277,10 +314,10 @@ func TestTransactionScopeSharesSavepointsAndKeepsIndependentCounters(t *testing.
 	}
 	rolledBack := store.WithTransactionScope(ctx)
 	err = st.InTx(rolledBack, func(_ *db.Queries) error {
-		if _, err := limiter.Allow(rolledBack, "scope-rolled-back", 1, time.Hour); err != nil {
+		if _, _, err := limiter.Allow(rolledBack, "scope-rolled-back", 1, time.Hour); err != nil {
 			return err
 		}
-		if _, err := limiter.Allow(store.WithoutRequestTransaction(rolledBack), "scope-independent-rollback", 1, time.Hour); err != nil {
+		if _, _, err := limiter.Allow(store.WithoutRequestTransaction(rolledBack), "scope-independent-rollback", 1, time.Hour); err != nil {
 			return err
 		}
 		return errors.New("rollback outer operation")

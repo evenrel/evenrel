@@ -13,7 +13,9 @@ type RateLimiter struct {
 	Now   func() time.Time
 }
 
-func (r RateLimiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
+// Allow returns the time left in the charged window on denial. A transaction
+// can finish after that window closes, so a denied call can have zero delay.
+func (r RateLimiter) Allow(ctx context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
 	now := time.Now
 	if r.Now != nil {
 		now = r.Now
@@ -27,5 +29,11 @@ func (r RateLimiter) Allow(ctx context.Context, key string, limit int, window ti
 		}
 		return e
 	})
-	return int(count) <= limit, err
+	if err != nil {
+		return false, 0, err
+	}
+	if int(count) <= limit {
+		return true, 0, nil
+	}
+	return false, max(0, start.Add(window).Sub(now())), nil
 }

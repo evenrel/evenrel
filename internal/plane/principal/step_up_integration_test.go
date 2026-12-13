@@ -18,6 +18,7 @@ import (
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/secret"
 	"github.com/plystra/auth/internal/security"
+	"github.com/plystra/auth/internal/store"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
@@ -384,6 +385,9 @@ func TestPasswordStepUpProofInvalidatedWhenAnotherTOTPIsEnrolled(t *testing.T) {
 func TestFirstTOTPPasswordStepUpLimitsFailuresAcrossRequests(t *testing.T) {
 	ctx := context.Background()
 	st, authz, actor, _, sessions, signer := newPrincipalFixture(t)
+	// Password hashing can straddle the fixed window. Control only the limiter clock.
+	now := time.Date(2026, time.January, 1, 12, 4, 59, 0, time.UTC)
+	sessions.Factors = &factor.Service{Store: st, Limiter: &store.RateLimiter{Store: st, Now: func() time.Time { return now }}}
 	hash, err := security.DefaultPasswordHasher().Hash("a sufficiently long current password")
 	if err != nil {
 		t.Fatal(err)
@@ -407,11 +411,32 @@ func TestFirstTOTPPasswordStepUpLimitsFailuresAcrossRequests(t *testing.T) {
 			assertPrincipalError(t, err, "UNAUTHENTICATED")
 		}
 	}
+	second, err := sessions.CreateForMember(ctx, "usr_principal_actor", actor.ID, nil, "another device", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	step.Authorization = "Bearer " + second.AccessToken
 	step.Body.Password = secret.New("a sufficiently long current password")
 	if _, err := api.stepUp(ctx, step); err == nil {
 		t.Fatal("correct password bypassed the failed-attempt limit")
 	} else {
 		assertPrincipalError(t, err, "rate_limited")
+	}
+	mux := http.NewServeMux()
+	api.Register(humago.New(mux, route.HumaConfig("principal test", "1.0.0")))
+	request := httptest.NewRequest(http.MethodPost, "/v1/auth/step-up",
+		strings.NewReader(`{"password":"a sufficiently long current password","operation":"me.factors.create","request":{"kind":"totp","name":"phone"}}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", step.Authorization)
+	response := httptest.NewRecorder()
+	route.Middleware(route.Principal, mux).ServeHTTP(response, request)
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") != "1" ||
+		!strings.Contains(response.Body.String(), `"code":"rate_limited"`) {
+		t.Fatalf("limited step-up status=%d retry=%q", response.Code, response.Header().Get("Retry-After"))
+	}
+	now = now.Add(time.Second)
+	if _, err := api.stepUp(ctx, step); err != nil {
+		t.Fatalf("first attempt in the next five-minute window: %v", err)
 	}
 }
 

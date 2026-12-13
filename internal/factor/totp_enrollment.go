@@ -79,14 +79,14 @@ func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, userID, sessionID, 
 		return apierr.New("VALIDATION_FAILED", "an authenticator setup and six-digit code are required")
 	}
 	digest := sha256.Sum256([]byte("plystra-auth-confirm-totp:" + userID))
-	allowed, err := (store.RateLimiter{Store: s.Store}).Allow(
+	allowed, retryAfter, err := (store.RateLimiter{Store: s.Store}).Allow(
 		store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute,
 	)
 	if err != nil {
 		return err
 	}
 	if !allowed {
-		return apierr.New("rate_limited", "too many authenticator setup attempts")
+		return apierr.WithRetryAfter(apierr.New("rate_limited", "too many authenticator setup attempts"), retryAfter)
 	}
 	const unavailable = "the authenticator setup expired or was replaced"
 	return s.Store.InTx(ctx, func(q *db.Queries) error {

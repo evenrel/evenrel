@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestStatusUsesStableHTTPSemantics(t *testing.T) {
@@ -58,5 +59,26 @@ func TestWriteUsesExplicitStatusOverride(t *testing.T) {
 	Write(response, WithStatus(New("IDEMPOTENCY_KEY_REUSED", "key was reused"), http.StatusConflict))
 	if response.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusConflict)
+	}
+}
+
+func TestRateLimitDelayIsRoundedUpAndKeptOutOfJSON(t *testing.T) {
+	for _, tc := range []struct {
+		delay time.Duration
+		want  string
+	}{
+		{-time.Second, "0"}, {0, "0"}, {time.Nanosecond, "1"},
+		{2 * time.Second, "2"}, {2*time.Second + 1, "3"}, {time.Hour, "3600"},
+	} {
+		err := WithRetryAfter(New("RATE_LIMITED", "wait"), tc.delay)
+		res := httptest.NewRecorder()
+		Write(res, WithRequestID(err, "req_limit"))
+		if res.Code != http.StatusTooManyRequests || res.Header().Get("Retry-After") != tc.want ||
+			res.Body.String() != `{"error":{"code":"RATE_LIMITED","message":"wait","request_id":"req_limit"}}`+"\n" {
+			t.Fatalf("delay %s: status %d, header %q, body %s", tc.delay, res.Code, res.Header().Get("Retry-After"), res.Body.String())
+		}
+		if WithStatus(err, http.StatusServiceUnavailable).GetHeaders().Get("Retry-After") != "" {
+			t.Fatal("rate limit header leaked to an unrelated response")
+		}
 	}
 }

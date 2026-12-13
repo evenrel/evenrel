@@ -116,12 +116,12 @@ func (s *Service) Register(ctx context.Context, in RegisterInput, ip net.IP, ua 
 		return AuthResult{}, apierr.New("UNAVAILABLE", "invited registration is unavailable")
 	}
 	if s.Limiter != nil {
-		ok, e := s.Limiter.Allow(ctx, "register:"+email, 10, time.Hour)
+		ok, retryAfter, e := s.Limiter.Allow(ctx, "register:"+email, 10, time.Hour)
 		if e != nil {
 			return AuthResult{}, e
 		}
 		if !ok {
-			return AuthResult{}, apierr.New("rate_limited", "too many registration attempts")
+			return AuthResult{}, apierr.WithRetryAfter(apierr.New("rate_limited", "too many registration attempts"), retryAfter)
 		}
 	}
 	settings, e := s.Settings.Get(ctx)
@@ -326,12 +326,12 @@ func (s *Service) allowRateLimit(ctx context.Context, kind, value string, limit 
 		return nil
 	}
 	digest := sha256.Sum256([]byte("plystra-auth-rate:" + kind + ":" + value))
-	ok, err := s.Limiter.Allow(ctx, "auth:"+base64.RawURLEncoding.EncodeToString(digest[:]), limit, window)
+	ok, retryAfter, err := s.Limiter.Allow(ctx, "auth:"+base64.RawURLEncoding.EncodeToString(digest[:]), limit, window)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return apierr.New("rate_limited", "too many authentication attempts")
+		return apierr.WithRetryAfter(apierr.New("rate_limited", "too many authentication attempts"), retryAfter)
 	}
 	return nil
 }

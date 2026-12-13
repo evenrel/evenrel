@@ -223,12 +223,12 @@ func (s *Service) VerifyTOTP(ctx context.Context, userID, factorID, code string)
 		return err
 	}
 	digest := sha256.Sum256([]byte("plystra-auth-totp-failure:" + userID + ":" + factorID))
-	allowed, limitErr := s.Limiter.Allow(store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute)
+	allowed, retryAfter, limitErr := s.Limiter.Allow(store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute)
 	if limitErr != nil {
 		return limitErr
 	}
 	if !allowed {
-		return apierr.New("rate_limited", "too many one-time code attempts")
+		return apierr.WithRetryAfter(apierr.New("rate_limited", "too many one-time code attempts"), retryAfter)
 	}
 	return err
 }
@@ -286,12 +286,12 @@ func (s *Service) VerifyTOTPTxRateLimited(ctx context.Context, q *db.Queries, us
 		return err
 	}
 	digest := sha256.Sum256([]byte("plystra-auth-totp-failure:" + userID + ":" + factorID))
-	allowed, limitErr := s.Limiter.Allow(store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute)
+	allowed, retryAfter, limitErr := s.Limiter.Allow(store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute)
 	if limitErr != nil {
 		return limitErr
 	}
 	if !allowed {
-		return apierr.New("rate_limited", "too many one-time code attempts")
+		return apierr.WithRetryAfter(apierr.New("rate_limited", "too many one-time code attempts"), retryAfter)
 	}
 	return err
 }

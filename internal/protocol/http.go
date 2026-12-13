@@ -1750,6 +1750,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func writeErr(w http.ResponseWriter, e *apierr.Error) {
+	e.WriteHeaders(w)
 	writeJSON(w, apierr.Status(e.Code), map[string]any{"error": map[string]any{"code": e.Code, "message": e.Message}})
 }
 
@@ -1774,6 +1775,7 @@ func writeOAuthEndpointError(w http.ResponseWriter, err error, realm string) {
 	if public.Code == "invalid_client" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="`+realm+`"`)
 	}
+	public.WriteHeaders(w)
 	writeJSON(w, apierr.Status(public.Code), map[string]string{"error": public.Code, "error_description": public.Message})
 }
 

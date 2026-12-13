@@ -170,7 +170,7 @@ func Validate(mux *Mux) error {
 
 type OriginPolicy func(context.Context, string) (bool, error)
 type CredentialFailureAuditor func(context.Context, Plane, string, string) error
-type RateLimitFunc func(context.Context, string, int, time.Duration) (bool, error)
+type RateLimitFunc func(context.Context, string, int, time.Duration) (bool, time.Duration, error)
 
 // PlaneRateLimit returns the default transport budgets. The budgets are
 // intentionally independent so a noisy public request stream cannot consume
@@ -358,9 +358,9 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Request-Id")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, If-Match, X-Request-Id")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id, X-Next-Cursor, Content-Disposition, Retry-After")
 			w.Header().Add("Vary", "Origin")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
@@ -371,7 +371,7 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 			limit, window := PlaneRateLimit(p)
 			if limit > 0 {
 				key := transportRateLimitKey(p, requestinfo.ClientIP(ctx))
-				allowed, err := rateLimit(ctx, key, limit, window)
+				allowed, retryAfter, err := rateLimit(ctx, key, limit, window)
 				if err != nil {
 					if directoryID != "" {
 						WriteSCIMError(w, apierr.New("temporarily_unavailable", "request rate limiting is temporarily unavailable"))
@@ -381,10 +381,11 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 					return
 				}
 				if !allowed {
+					limited := apierr.WithRetryAfter(apierr.New("rate_limited", "too many requests"), retryAfter)
 					if directoryID != "" {
-						WriteSCIMError(w, apierr.New("rate_limited", "too many requests"))
+						WriteSCIMError(w, limited)
 					} else {
-						writeRouteError(w, ctx, apierr.New("rate_limited", "too many requests"))
+						writeRouteError(w, ctx, limited)
 					}
 					return
 				}

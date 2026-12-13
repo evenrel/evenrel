@@ -34,6 +34,7 @@ func WriteSCIMError(w http.ResponseWriter, err error) {
 	case "scim_mutability":
 		status, scimType = http.StatusBadRequest, "mutability"
 	}
+	public.WriteHeaders(w)
 	w.Header().Set("Content-Type", "application/scim+json")
 	w.WriteHeader(status)
 	body := map[string]any{
