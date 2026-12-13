@@ -1025,6 +1025,9 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupFiltered("Groups", "externalId eq "+string(groupExternalIDLiteral), first.ID)
 	lookupRelated("Groups", "members.value", covered.ID, first.ID, second.ID)
 	lookupRelated("Users", "groups.value", first.ID, covered.ID)
+	lookupFiltered("Groups", groupSchema+`:members pr and id eq "`+first.ID+`"`, first.ID)
+	lookupFiltered("Groups", `members.value pr and id eq "`+group.ID+`"`)
+	lookupFiltered("Users", userSchema+`:name.givenName pr and title pr and groups pr and id eq "`+covered.ID+`"`, covered.ID)
 	lookupFiltered("Groups", `displayName eq "FIRST ς TEAM"`, first.ID)
 	lookupFiltered("Groups", `members[value eq "`+covered.ID+`"]`, first.ID, second.ID)
 	lookupFiltered("Users", `groups[value eq "`+first.ID+`"]`, covered.ID)
@@ -1043,10 +1046,12 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupFiltered("Users", `emails[type eq "work" and value eq "new-home@example.test"]`)
 	lookupFiltered("Users", `phoneNumbers[type eq "mobile" and value eq "+1 202 555 0180"]`, covered.ID)
 	uncoveredPresence := userSchema + `:phoneNumbers.value pr and id eq "` + uncovered.ID + `"`
+	uncoveredTypePresence := userSchema + `:phoneNumbers.type pr and id eq "` + uncovered.ID + `"`
 	uncoveredNumber := userSchema + `:phoneNumbers.value eq "+1 202 555 0199" and id eq "` + uncovered.ID + `"`
 	uncoveredType := userSchema + `:phoneNumbers.type eq "work" and id eq "` + uncovered.ID + `"`
 	uncoveredValuePath := userSchema + `:phoneNumbers[type eq "work" and value eq "+1 202 555 0199"] and id eq "` + uncovered.ID + `"`
 	lookupFiltered("Users", uncoveredPresence)
+	lookupFiltered("Users", uncoveredTypePresence)
 	lookupFiltered("Users", uncoveredNumber)
 	lookupFiltered("Users", uncoveredType)
 	lookupFiltered("Users", uncoveredValuePath)
@@ -1058,6 +1063,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		}}},
 	}, http.StatusOK))
 	lookupFiltered("Users", uncoveredPresence, uncovered.ID)
+	lookupFiltered("Users", uncoveredTypePresence, uncovered.ID)
 	lookupFiltered("Users", uncoveredNumber, uncovered.ID)
 	lookupFiltered("Users", uncoveredType, uncovered.ID)
 	lookupFiltered("Users", uncoveredValuePath, uncovered.ID)
@@ -1066,6 +1072,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		"Operations": []map[string]any{{"op": "remove", "path": "phoneNumbers"}},
 	}, http.StatusOK))
 	lookupFiltered("Users", uncoveredPresence)
+	lookupFiltered("Users", uncoveredTypePresence)
 	lookupFiltered("Users", uncoveredNumber)
 	lookupFiltered("Users", uncoveredType)
 	lookupFiltered("Users", uncoveredValuePath)
@@ -1248,6 +1255,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupRelated("Users", "groups.value", first.ID, covered.ID)
 	lookupFiltered("Users", `groups.value eq "`+first.ID+`" and active eq true`)
 	lookupFiltered("Users", `groups.value eq "`+first.ID+`" and active eq false`, covered.ID)
+	lookupFiltered("Users", `groups.value pr and active pr and id eq "`+covered.ID+`"`, covered.ID)
 	step(principalURL, admin, factor, "members.bindings.create", map[string]string{"space_id": spaceID, "member_id": coveredMember, "user_id": workerID})
 	request(principalURL, http.MethodPost, memberPath+"/users", admin, jsonType, "", map[string]string{"user_id": workerID}, http.StatusOK)
 	repeatedOffboarding := scimDeltaProcessResource(t, patchUser(inactive.Meta.Version, []map[string]any{{"op": "replace", "path": "active", "value": false}}, http.StatusOK))
@@ -1319,6 +1327,7 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	lookupRelated("Groups", "members.value", covered.ID, first.ID, second.ID, group.ID)
 	lookupRelated("Users", "groups.value", group.ID, covered.ID)
 	lookupFiltered("Groups", `members.value eq "`+covered.ID+`" and id eq "`+group.ID+`"`, group.ID)
+	lookupFiltered("Groups", `members.value pr and id eq "`+group.ID+`"`, group.ID)
 	coveredAfter := scimDeltaProcessResource(t, request(principalURL, http.MethodGet, scimPath+"/Users/"+covered.ID, directory.Token, "", "", nil, http.StatusOK))
 	if coveredAfter.Meta.Version == coveredBefore.Meta.Version || len(coveredAfter.Groups) != 3 {
 		t.Fatal("covered employee did not record the directory membership and new version")

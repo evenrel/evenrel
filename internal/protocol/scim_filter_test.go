@@ -8,6 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/enterprise"
 )
@@ -26,7 +27,9 @@ func TestSCIMConjunctiveCollectionFilters(t *testing.T) {
 		{"contact types", "userName", `emails.type eq "WORK" and phoneNumbers.type eq "mobile"`, enterprise.SCIMCollectionFilter{EmailType: "WORK", PhoneType: "mobile"}},
 		{"contact valuePath", "userName", `emails[type eq "work" and value eq "ALICE@EXAMPLE.TEST"] and active eq true`, enterprise.SCIMCollectionFilter{EmailPathType: "work", EmailPathValue: "alice@example.test", Active: &enabled}},
 		{"quoted valuePath operator", "userName", `phoneNumbers[value eq "123 and 456" and type eq "work"]`, enterprise.SCIMCollectionFilter{PhonePathType: "work", PhonePathValue: "123 and 456"}},
-		{"contact presence", "userName", `emails.value pr and phoneNumbers.value PR`, enterprise.SCIMCollectionFilter{EmailPresent: true, PhonePresent: true}},
+		{"contact presence", "userName", `emails.value pr and phoneNumbers.value PR`, enterprise.SCIMCollectionFilter{Present: []string{"emails.value", "phonenumbers.value"}}},
+		{"name presence", "userName", `name.GIVENNAME pr and active eq true`, enterprise.SCIMCollectionFilter{Present: []string{"name.givenName"}, Active: &enabled}},
+		{"member presence", "displayName", `members pr and displayName sw "Ops"`, enterprise.SCIMCollectionFilter{Present: []string{"members"}, DisplayNameMatch: "sw", DisplayNameFragment: "Ops"}},
 		{"qualified user", "userName", scimUser + `:id eq "user-1" and ` + scimUser + `:groups.value eq "group-1"`, enterprise.SCIMCollectionFilter{ID: "user-1", GroupResourceID: "group-1"}},
 		{"quoted operator", "userName", `displayName eq "A \"and\" B" and externalId eq "one and two"`, enterprise.SCIMCollectionFilter{DisplayName: `A "and" B`, ExternalID: "one and two"}},
 		{"quoted username", "userName", `userName eq "\"quoted\"@example.test" and active eq true`, enterprise.SCIMCollectionFilter{Name: `"quoted"@example.test`, Active: &enabled}},
@@ -41,7 +44,7 @@ func TestSCIMConjunctiveCollectionFilters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseSCIMCollectionFilter(tc.expression, tc.attribute)
-			if err != nil || !equalSCIMCollectionFilter(got, tc.want) {
+			if err != nil || !cmp.Equal(got, tc.want) {
 				t.Fatalf("conjunction did not preserve all predicates: %v", err)
 			}
 		})
@@ -50,6 +53,12 @@ func TestSCIMConjunctiveCollectionFilters(t *testing.T) {
 		`id eq "x" and id eq "y"`,
 		`active eq true and active eq false`,
 		`title eq "Officer" and TiTLE eq "Auditor"`,
+		`title eq "Officer" and TiTLE pr`,
+		`name.givenName pr and ` + scimUser + `:NAME.GIVENNAME PR`,
+		`groups.value pr and groups[value eq "staff"]`,
+		`members.value pr`,
+		`name pr true`,
+		`phonenumbers.another pr`,
 		`emails.value pr and emails.value eq "a@example.test"`,
 		`phoneNumbers.value pr and phoneNumbers.value pr`,
 		`phoneNumbers.value pr and phoneNumbers.value eq "123"`,
@@ -74,7 +83,7 @@ func TestSCIMConjunctiveCollectionFilters(t *testing.T) {
 	} {
 		filter, err := parseSCIMCollectionFilter(expression, "userName")
 		var public *apierr.Error
-		if filter != (enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
+		if !cmp.Equal(filter, enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
 			t.Fatalf("unsupported conjunction was not rejected: %q", expression)
 		}
 	}
@@ -90,6 +99,9 @@ func TestSCIMSchemaQualifiedCollectionFilters(t *testing.T) {
 		{"userName", scimUser, scimGroup, `userName eq "Alice@Example.Test"`},
 		{"userName", scimUser, scimGroup, `displayName eq "Alice Example"`},
 		{"userName", scimUser, scimGroup, `title eq "Staff Engineer"`},
+		{"userName", scimUser, scimGroup, `name.familyName pr`},
+		{"userName", scimUser, scimGroup, `groups pr`},
+		{"displayName", scimGroup, scimUser, `members.value pr`},
 		{"userName", scimUser, scimGroup, `active eq false`},
 		{"userName", scimUser, scimGroup, `id eq "dusr_01ABC"`},
 		{"userName", scimUser, scimGroup, `externalId eq "Case/Sensitive"`},
@@ -112,7 +124,7 @@ func TestSCIMSchemaQualifiedCollectionFilters(t *testing.T) {
 			}
 			for _, prefix := range []string{tc.schema, strings.ToUpper(tc.schema)} {
 				got, err := parseSCIMCollectionFilter(prefix+":"+tc.expression, tc.nameAttribute)
-				if err != nil || !equalSCIMCollectionFilter(got, want) {
+				if err != nil || !cmp.Equal(got, want) {
 					t.Fatalf("qualified filter did not match the short attribute: %v", err)
 				}
 			}
@@ -139,7 +151,7 @@ func TestSCIMTitleFilterRejectsInvalidInput(t *testing.T) {
 	} {
 		filter, err := parseSCIMCollectionFilter(tc.expression, tc.attribute)
 		var public *apierr.Error
-		if filter != (enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
+		if !cmp.Equal(filter, enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
 			t.Fatalf("expected invalid_filter for %s: %q", tc.attribute, tc.expression)
 		}
 	}
@@ -213,40 +225,32 @@ func fuzzSCIMConjunction(t *testing.T, expression, attribute string, filter ente
 	appendValue("externalId", filter.ExternalID)
 	appendValue("members.value", filter.MemberUserID)
 	appendValue("groups.value", filter.GroupResourceID)
-	if filter.EmailPresent {
-		clauses = append(clauses, "emails.value pr")
-	}
-	if filter.PhonePresent {
-		clauses = append(clauses, "phoneNumbers.value pr")
+	for _, path := range filter.Present {
+		if attribute == "displayName" && scimPresencePath(path, scimGroup) == "" ||
+			attribute == "userName" && scimPresencePath(path, scimUser) == "" {
+			t.Fatal("presence attribute escaped its resource type")
+		}
+		clauses = append(clauses, path+" pr")
 	}
 	if filter.Active != nil {
 		clauses = append(clauses, "active eq "+strconv.FormatBool(*filter.Active))
 	}
 	hasPath := filter.EmailPathType != "" || filter.EmailPathValue != "" || filter.PhonePathType != "" || filter.PhonePathValue != ""
-	if len(clauses) == 0 || len(clauses) == 1 && !hasPath && filter.DisplayNameFragment == "" {
+	if len(clauses) == 0 || len(clauses) == 1 && !hasPath && filter.DisplayNameFragment == "" && len(filter.Present) == 0 {
 		return false
 	}
 	if len(expression) > 512 || attribute == "userName" && filter.MemberUserID != "" ||
-		attribute == "displayName" && (filter.Active != nil || filter.GroupResourceID != "" || filter.Email != "" || filter.EmailType != "" || filter.Phone != "" || filter.PhoneType != "" || filter.DisplayName != "" || filter.Title != "" || filter.EmailPresent || filter.PhonePresent || hasPath) {
+		attribute == "displayName" && (filter.Active != nil || filter.GroupResourceID != "" || filter.Email != "" || filter.EmailType != "" || filter.Phone != "" || filter.PhoneType != "" || filter.DisplayName != "" || filter.Title != "" || hasPath) {
 		t.Fatal("conjunction bypassed its resource type or length bound")
 	}
 	canonical := strings.Join(clauses, " and ")
 	if len(canonical) <= 512 {
 		roundTrip, err := parseSCIMCollectionFilter(canonical, attribute)
-		if err != nil || !equalSCIMCollectionFilter(roundTrip, filter) {
+		if err != nil || !cmp.Equal(roundTrip, filter) {
 			t.Fatal("conjunction did not preserve all predicates")
 		}
 	}
 	return true
-}
-
-func equalSCIMCollectionFilter(a, b enterprise.SCIMCollectionFilter) bool {
-	if a.Active != nil && b.Active != nil {
-		av, bv := *a.Active, *b.Active
-		a.Active, b.Active = nil, nil
-		return av == bv && a == b
-	}
-	return a == b
 }
 
 func FuzzSCIMUserFilter(f *testing.F) {
@@ -260,6 +264,8 @@ func FuzzSCIMUserFilter(f *testing.F) {
 		`emails[type eq "work" and value eq "alice@example.test"] and active eq true`,
 		`phoneNumbers[value eq "123 and 456" and type eq "work"]`,
 		`emails.value pr`,
+		`groups pr and title pr and name.givenName pr`,
+		`displayName pr and phoneNumbers.display pr and active eq true`,
 		`phoneNumbers.value pr and active eq true`,
 		`emails.value pr and phoneNumbers.value pr`,
 		scimUser + `:emails.value eq "Alice@Example.Test"`,
@@ -304,26 +310,15 @@ func FuzzSCIMUserFilter(f *testing.F) {
 		filter, err := parseSCIMCollectionFilter(expression, "userName")
 		if err != nil {
 			var public *apierr.Error
-			if filter != (enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
+			if !cmp.Equal(filter, enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
 				t.Fatal("rejected filters must return only invalid_filter")
 			}
 			return
 		}
-		if len(expression) > 4096 || (filter == (enterprise.SCIMCollectionFilter{})) != (strings.TrimSpace(expression) == "") {
+		if len(expression) > 4096 || cmp.Equal(filter, enterprise.SCIMCollectionFilter{}) != (strings.TrimSpace(expression) == "") {
 			t.Fatal("accepted filter bypassed the expression bound or became unfiltered")
 		}
 		if fuzzSCIMConjunction(t, expression, "userName", filter) {
-			return
-		}
-		if filter.EmailPresent || filter.PhonePresent {
-			canonical := "phoneNumbers.value pr"
-			if filter.EmailPresent {
-				canonical = "emails.value pr"
-			}
-			roundTrip, err := parseSCIMCollectionFilter(canonical, "userName")
-			if err != nil || roundTrip != filter || len(expression) > 512 {
-				t.Fatal("presence filter did not preserve its attribute and bound")
-			}
 			return
 		}
 		if filter.Active != nil {
@@ -344,7 +339,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				return
 			}
 			roundTrip, err := parseSCIMCollectionFilter("id eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("ID filter did not preserve the exact lookup value")
 			}
 			return
@@ -358,7 +353,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				t.Fatal(err)
 			}
 			roundTrip, err := parseSCIMCollectionFilter("externalId eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("externalId filter did not preserve the exact lookup value")
 			}
 			return
@@ -375,7 +370,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				return
 			}
 			roundTrip, err := parseSCIMCollectionFilter("groups.value eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("group filter did not preserve the exact lookup value")
 			}
 			return
@@ -392,7 +387,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				return
 			}
 			roundTrip, err := parseSCIMCollectionFilter("emails.value eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("email filter did not preserve the normalized lookup value")
 			}
 			return
@@ -413,7 +408,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				return
 			}
 			roundTrip, err := parseSCIMCollectionFilter(attribute+" eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("contact type filter did not preserve the lookup value")
 			}
 			return
@@ -430,7 +425,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				return
 			}
 			roundTrip, err := parseSCIMCollectionFilter("phoneNumbers.value eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("phone filter did not preserve the lookup value")
 			}
 			return
@@ -446,7 +441,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 			canonical := "title eq " + string(literal)
 			if len(canonical) <= 512 {
 				roundTrip, err := parseSCIMCollectionFilter(canonical, "userName")
-				if err != nil || roundTrip != filter {
+				if err != nil || !cmp.Equal(roundTrip, filter) {
 					t.Fatal("title filter did not preserve the lookup value")
 				}
 			}
@@ -464,7 +459,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 				return
 			}
 			roundTrip, err := parseSCIMCollectionFilter("displayName eq "+string(literal), "userName")
-			if err != nil || roundTrip != filter {
+			if err != nil || !cmp.Equal(roundTrip, filter) {
 				t.Fatal("display-name filter did not preserve the lookup value")
 			}
 			return
@@ -490,7 +485,7 @@ func FuzzSCIMUserFilter(f *testing.F) {
 			return
 		}
 		roundTrip, err := parseSCIMCollectionFilter(canonical, "userName")
-		if err != nil || roundTrip != filter {
+		if err != nil || !cmp.Equal(roundTrip, filter) {
 			t.Fatal("canonical filter did not preserve the lookup value")
 		}
 	})
@@ -499,6 +494,8 @@ func FuzzSCIMUserFilter(f *testing.F) {
 func FuzzSCIMGroupMemberFilter(f *testing.F) {
 	for _, seed := range []string{
 		`members.value eq "dusr_01ABC"`,
+		`members.value pr`,
+		`displayName pr and members pr`,
 		scimGroup + `:members.value eq "dusr_01ABC"`,
 		scimGroup + `:members[value eq "dusr_01ABC"]`,
 		`members[value eq "x" and value eq "y"]`,
@@ -516,7 +513,7 @@ func FuzzSCIMGroupMemberFilter(f *testing.F) {
 		filter, err := parseSCIMCollectionFilter(expression, "displayName")
 		if err != nil {
 			var public *apierr.Error
-			if filter != (enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
+			if !cmp.Equal(filter, enterprise.SCIMCollectionFilter{}) || !errors.As(err, &public) || public.Code != "invalid_filter" {
 				t.Fatal("rejected filters must return only invalid_filter")
 			}
 			return
@@ -538,7 +535,7 @@ func FuzzSCIMGroupMemberFilter(f *testing.F) {
 			return
 		}
 		roundTrip, err := parseSCIMCollectionFilter("members.value eq "+string(literal), "displayName")
-		if err != nil || roundTrip != filter {
+		if err != nil || !cmp.Equal(roundTrip, filter) {
 			t.Fatal("member filter did not preserve the exact lookup value")
 		}
 	})

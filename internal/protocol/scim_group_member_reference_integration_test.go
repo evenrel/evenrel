@@ -93,6 +93,38 @@ func TestSCIMGroupMemberReferencesFollowAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSCIMRejectsDuplicateMemberFieldsBeforeApplyingChanges(t *testing.T) {
+	f := newSCIMFixture(t)
+	alice, bob := f.user(t, "primary", true), f.user(t, "secondary", true)
+	group := scimResource(t, f.request(t, "POST", "Groups", `{"externalId":"original","displayName":"Original","members":[{"Value":"`+alice.ID+`","TYPE":"User"}]}`, "", 201))
+	path := "Groups/" + group.ID
+	for _, member := range []string{
+		`{"value":"` + alice.ID + `","Value":"` + bob.ID + `"}`,
+		`{"value":"` + alice.ID + `","value":"` + bob.ID + `"}`,
+		`{"value":"` + bob.ID + `","type":"Group","TYPE":"User"}`,
+		`{"value":"` + bob.ID + `","$ref":"Users/` + alice.ID + `","$\u0072ef":"Users/` + bob.ID + `"}`,
+	} {
+		for _, tc := range []struct{ method, path, body, version string }{
+			{"POST", "Groups", `{"externalId":"blocked","displayName":"Blocked","members":[` + member + `]}`, ""},
+			{"PUT", path, `{"externalId":"original","displayName":"Changed","members":[` + member + `]}`, group.Meta.Version},
+			{"PATCH", path, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"members","value":[` + member + `]}]}`, group.Meta.Version},
+		} {
+			res := f.request(t, tc.method, tc.path, tc.body, tc.version, http.StatusBadRequest)
+			if !strings.Contains(res.Body.String(), `"scimType":"invalidSyntax"`) {
+				t.Fatal("duplicate member field did not return invalidSyntax")
+			}
+		}
+	}
+	current := scimResource(t, f.request(t, "GET", path, "", "", 200))
+	if current.Meta != group.Meta || current.DisplayName != group.DisplayName || len(current.Members) != 1 || current.Members[0].Value != alice.ID {
+		t.Fatal("duplicate member field changed resource data or version")
+	}
+	list := f.request(t, "GET", "Groups", "", "", 200)
+	if !strings.Contains(list.Body.String(), `"totalResults":1`) {
+		t.Fatal("duplicate member field created a group")
+	}
+}
+
 func TestSCIMMemberReferenceResolution(t *testing.T) {
 	const directory, user, issuer = "dir_test", "usr_test", "https://identity.example.test"
 	for _, tc := range []struct {

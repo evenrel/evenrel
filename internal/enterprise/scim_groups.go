@@ -38,7 +38,7 @@ func (s *Service) CreateSCIMGroup(ctx context.Context, directoryID string, token
 	var out SCIMGroup
 	err = s.withDirectoryTx(ctx, directory, token, true, func(ctx context.Context, q *db.Queries, directory db.Directory) error {
 		if _, err := q.GetDirectoryGroupByExternalID(ctx, db.GetDirectoryGroupByExternalIDParams{DirectoryID: directory.ID, ExternalID: in.ExternalID}); err == nil {
-			return apierr.New("conflict", "externalId already exists in this directory")
+			return apierr.New("scim_uniqueness", "externalId already exists in this directory")
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -89,7 +89,7 @@ func (s *Service) ListSCIMGroups(ctx context.Context, directoryID string, token 
 		rows, err := q.ListDirectoryGroups(ctx, db.ListDirectoryGroupsParams{
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterDisplayName: displayName, FilterDisplayNameFoldFrom: displayNameFoldFrom, FilterDisplayNameFoldTo: displayNameFoldTo,
 			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
-			FilterExternalID: filter.ExternalID, FilterMemberUserID: filter.MemberUserID,
+			FilterExternalID: filter.ExternalID, FilterMemberUserID: filter.MemberUserID, FilterPresence: filter.Present,
 			OffsetCount: startIndex - 1, LimitCount: count,
 		})
 		if err != nil {
@@ -98,7 +98,7 @@ func (s *Service) ListSCIMGroups(ctx context.Context, directoryID string, token 
 		total, err = q.CountDirectoryGroups(ctx, db.CountDirectoryGroupsParams{
 			DirectoryID: directory.ID, FilterID: filter.ID, FilterDisplayName: displayName, FilterDisplayNameFoldFrom: displayNameFoldFrom, FilterDisplayNameFoldTo: displayNameFoldTo,
 			FilterDisplayNameMatch: filter.DisplayNameMatch, FilterDisplayNameFragment: displayNameFragment, FilterDisplayNameFragmentFoldFrom: displayNameFragmentFoldFrom, FilterDisplayNameFragmentFoldTo: displayNameFragmentFoldTo,
-			FilterExternalID: filter.ExternalID, FilterMemberUserID: filter.MemberUserID,
+			FilterExternalID: filter.ExternalID, FilterMemberUserID: filter.MemberUserID, FilterPresence: filter.Present,
 		})
 		if err != nil {
 			return err
@@ -241,8 +241,11 @@ func (s *Service) mutateSCIMGroup(ctx context.Context, directoryID string, token
 			}
 		}
 		in.DisplayName = strings.TrimSpace(in.DisplayName)
-		if !validSCIMGroupName(in.DisplayName) || len(in.MemberIDs) > 1000 || in.ExternalID != "" && in.ExternalID != row.ExternalID {
-			return apierr.New("invalid_request", "SCIM group fields are invalid or externalId changed")
+		if in.ExternalID != "" && in.ExternalID != row.ExternalID {
+			return apierr.New("scim_mutability", "externalId cannot be changed")
+		}
+		if !validSCIMGroupName(in.DisplayName) || len(in.MemberIDs) > 1000 {
+			return apierr.New("invalid_request", "SCIM group fields are invalid")
 		}
 		if err := s.syncDirectoryMembersTx(ctx, q, directory, row, in.MemberIDs, false); err != nil {
 			return err

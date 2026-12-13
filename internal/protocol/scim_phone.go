@@ -63,9 +63,12 @@ func scimPhoneNumbersPatch(operation, path string, raw any, explicitPath bool) (
 		patch.Fields = fields
 		return patch, err
 	}
+	if !strings.EqualFold(suffix, ".value") {
+		return patch, apierr.New("scim_invalid_path", "SCIM phone number PATCH path is invalid")
+	}
 	value, ok := raw.(string)
-	if !ok || operation == "remove" || !strings.EqualFold(suffix, ".value") {
-		return patch, apierr.New("invalid_request", "SCIM phone number PATCH path or value is invalid")
+	if !ok || operation == "remove" {
+		return patch, apierr.New("invalid_request", "SCIM phone number PATCH value is invalid")
 	}
 	patch.Numbers = []enterprise.SCIMPhoneNumber{{Value: value}}
 	return patch, nil

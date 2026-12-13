@@ -31,10 +31,16 @@ func TestSCIMConjunctiveLookupTracksDirectoryLifecycle(t *testing.T) {
 	}
 	user := func(dir scimFixture, name string) scimTestResource {
 		t.Helper()
-		return create(dir, "Users", map[string]any{
+		profile := map[string]any{
 			"externalId": name, "userName": name + "@scim.test", "displayName": "Operations and Support", "active": true,
 			"emails": []map[string]string{{"value": "shared@scim.test", "type": "work"}},
-		})
+		}
+		if name != "conjunction-bob" {
+			profile["name"] = map[string]string{"givenName": "Alex", "familyName": "Smith"}
+			profile["title"] = "Engineer"
+			profile["phoneNumbers"] = []map[string]any{{"value": "+1 202 555 0180", "primary": true}, {"value": "+1 202 555 0190", "type": "work", "display": "Desk"}}
+		}
+		return create(dir, "Users", profile)
 	}
 	alice, bob, outsider := user(f, "conjunction-alice"), user(f, "conjunction-bob"), user(other, "conjunction-outsider")
 	group := func(dir scimFixture, name string, users ...string) scimTestResource {
@@ -47,6 +53,7 @@ func TestSCIMConjunctiveLookupTracksDirectoryLifecycle(t *testing.T) {
 	}
 	first := group(f, "conjunction-first", alice.ID, bob.ID)
 	second := group(f, "conjunction-second", alice.ID)
+	group(f, "conjunction-empty")
 	foreign := group(other, "conjunction-foreign", outsider.ID)
 
 	lookup := func(dir scimFixture, method, collection, filter string, start, count, total int, want ...string) {
@@ -101,6 +108,16 @@ func TestSCIMConjunctiveLookupTracksDirectoryLifecycle(t *testing.T) {
 		lookup(other, method, "Groups", groupFilter, 1, 100, 0)
 		lookup(other, method, "Groups", `id eq "`+foreign.ID+`" and members.value eq "`+outsider.ID+`"`, 1, 100, 1, foreign.ID)
 		lookup(f, method, "Users", scimUser+`:groups.value eq "`+first.ID+`" and userName eq "conjunction-alice@scim.test"`, 1, 100, 1, alice.ID)
+		lookup(f, method, "Users", "id pr and externalId pr and userName pr and displayName pr and active pr and meta.version pr", 1, 100, 2, alice.ID, bob.ID)
+		lookup(f, method, "Users", scimUser+":TiTle PR and name pr and name.givenName pr and NAME.familyName PR", 1, 100, 1, alice.ID)
+		lookup(f, method, "Users", "name.middleName pr", 1, 100, 0)
+		lookup(f, method, "Users", "emails pr and emails.type pr and emails.value pr", 1, 100, 2, alice.ID, bob.ID)
+		lookup(f, method, "Users", "emails.primary pr", 1, 100, 0)
+		lookup(f, method, "Users", "phoneNumbers pr and phoneNumbers.type pr and phoneNumbers.display pr and phoneNumbers.primary pr", 1, 100, 1, alice.ID)
+		lookup(f, method, "Users", "groups pr and groups.value pr and groups.$ref pr and groups.type pr", 2, 1, 2, ordered[1])
+		lookup(f, method, "Groups", scimGroup+":members pr and members.value pr and members.$ref pr and members.type pr", 1, 100, 2, first.ID, second.ID)
+		lookup(f, method, "Groups", "members pr", 1, 0, 2)
+		lookup(other, method, "Groups", "members.value pr", 1, 100, 1, foreign.ID)
 	}
 	foreignToken := httptest.NewRequest(http.MethodGet, "/scim/v2/"+other.directory.ID+"/Users?filter="+url.QueryEscape(userFilter), nil)
 	foreignToken.Header.Set("Authorization", "Bearer "+f.directory.Token.Value())
@@ -112,6 +129,9 @@ func TestSCIMConjunctiveLookupTracksDirectoryLifecycle(t *testing.T) {
 	for _, bad := range []string{
 		`active eq true and active eq false`, `id eq "x" and userName co "x"`,
 		`id eq "x" or active eq true`, `id eq "x" and ` + scimGroup + `:displayName eq "x"`,
+		`name.unknown pr`, `members pr`, `title pr "value"`, `active pr and active eq false`,
+		`title eq "New" and TITLE pr`, `groups[value eq "id"] and groups.value pr`,
+		`phoneNumbers.type pr and phoneNumbers.type eq "work"`, `displayName co "A" and displayName pr`,
 	} {
 		response := f.request(t, http.MethodGet, "Users?filter="+url.QueryEscape(bad), "", "", http.StatusBadRequest)
 		if !strings.Contains(response.Body.String(), `"scimType":"invalidFilter"`) {
@@ -120,10 +140,15 @@ func TestSCIMConjunctiveLookupTracksDirectoryLifecycle(t *testing.T) {
 	}
 	currentAlice := scimResource(t, f.request(t, http.MethodGet, "Users/"+alice.ID, "", "", http.StatusOK))
 	scimResource(t, f.request(t, http.MethodPatch, "Users/"+alice.ID,
-		scimPatch(map[string]any{"op": "replace", "path": "active", "value": false}), currentAlice.Meta.Version, http.StatusOK))
+		scimPatch(map[string]any{"op": "replace", "path": "active", "value": false},
+			map[string]any{"op": "remove", "path": "name.givenName"},
+			map[string]any{"op": "remove", "path": "title"}), currentAlice.Meta.Version, http.StatusOK))
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		lookup(f, method, "Users", userFilter, 1, 100, 1, bob.ID)
 		lookup(f, method, "Users", `emails.value eq "shared@scim.test" and active eq false`, 1, 100, 1, alice.ID)
+		lookup(f, method, "Users", "title pr", 1, 100, 0)
+		lookup(f, method, "Users", "name.givenName pr", 1, 100, 0)
+		lookup(f, method, "Users", "active pr and name.familyName pr and groups pr", 1, 100, 1, alice.ID)
 		lookup(f, method, "Groups", groupFilter, 1, 100, 1, first.ID)
 	}
 	remove := scimPatch(map[string]any{"op": "remove", "path": `members[value eq "` + alice.ID + `"]`})
@@ -140,6 +165,7 @@ func TestSCIMConjunctiveLookupTracksDirectoryLifecycle(t *testing.T) {
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		lookup(f, method, "Users", userFilter, 1, 100, 0)
 		lookup(f, method, "Groups", groupFilter, 1, 100, 0)
+		lookup(f, method, "Groups", "members pr", 1, 100, 0)
 		lookup(other, method, "Users", userFilter, 1, 100, 1, outsider.ID)
 	}
 	f.store.Close()

@@ -19,6 +19,14 @@ func WriteSCIMError(w http.ResponseWriter, err error) {
 	}
 	status, scimType := public.GetStatus(), ""
 	switch public.Code {
+	case "invalid_request":
+		scimType = "invalidValue"
+	case "scim_invalid_syntax":
+		status, scimType = http.StatusBadRequest, "invalidSyntax"
+	case "scim_invalid_path":
+		status, scimType = http.StatusBadRequest, "invalidPath"
+	case "scim_uniqueness":
+		status, scimType = http.StatusConflict, "uniqueness"
 	case "invalid_filter":
 		status, scimType = http.StatusBadRequest, "invalidFilter"
 	case "scim_no_target":
@@ -28,10 +36,14 @@ func WriteSCIMError(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/scim+json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	body := map[string]any{
 		"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:Error"},
-		"detail":  public.Message, "status": strconv.Itoa(status), "scimType": scimType,
-	})
+		"detail":  public.Message, "status": strconv.Itoa(status),
+	}
+	if scimType != "" {
+		body["scimType"] = scimType
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 func init() {

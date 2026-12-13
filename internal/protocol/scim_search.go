@@ -66,7 +66,7 @@ func decodeSCIMSearch(w http.ResponseWriter, r *http.Request, nameAttribute, sch
 		return scimListQuery{}, err
 	}
 	if len(input.Schemas) != 1 || input.Schemas[0] != scimSearchSchema {
-		return scimListQuery{}, apierr.New("invalid_request", "SCIM search requires the SearchRequest schema")
+		return scimListQuery{}, apierr.New("scim_invalid_syntax", "SCIM search requires the SearchRequest schema")
 	}
 	filter, err := parseSCIMCollectionFilter(input.Filter, nameAttribute)
 	if err != nil {

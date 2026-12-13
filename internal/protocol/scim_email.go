@@ -63,9 +63,12 @@ func scimEmailsPatch(operation, path string, raw any, explicitPath bool) (enterp
 		patch.Fields = fields
 		return patch, err
 	}
+	if !strings.EqualFold(suffix, ".value") {
+		return patch, apierr.New("scim_invalid_path", "SCIM email PATCH path is invalid")
+	}
 	value, ok := raw.(string)
-	if !ok || operation == "remove" || !strings.EqualFold(suffix, ".value") {
-		return patch, apierr.New("invalid_request", "SCIM email PATCH path or value is invalid")
+	if !ok || operation == "remove" {
+		return patch, apierr.New("invalid_request", "SCIM email PATCH value is invalid")
 	}
 	patch.Addresses = []enterprise.SCIMEmail{{Value: value}}
 	return patch, nil

@@ -96,15 +96,32 @@ WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
     WHERE (sqlc.arg(filter_phone_path_type)::text = '' OR translate(phone->>'type', sqlc.arg(filter_phone_path_type_fold_from)::text, sqlc.arg(filter_phone_path_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_type)::text)
       AND (sqlc.arg(filter_phone_path_value)::text = '' OR translate(phone->>'value', sqlc.arg(filter_phone_path_value_fold_from)::text, sqlc.arg(filter_phone_path_value_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_value)::text)
   ))
-  AND (NOT sqlc.arg(filter_email_present)::boolean OR jsonb_array_length(du.scim_emails) > 0)
-  AND (NOT sqlc.arg(filter_phone_present)::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest(sqlc.arg(filter_presence)::text[]) AS requested(path)
+    WHERE NOT CASE
+      WHEN requested.path = 'username' THEN du.user_name <> ''
+      WHEN requested.path = 'displayname' THEN du.display_name <> ''
+      WHEN requested.path = 'title' THEN du.scim_title <> ''
+      WHEN requested.path = 'name' THEN du.scim_name <> '{}'::jsonb
+      WHEN starts_with(requested.path, 'name.') THEN jsonb_exists(du.scim_name, split_part(requested.path, '.', 2))
+      WHEN requested.path IN ('emails', 'emails.value') THEN jsonb_array_length(du.scim_emails) > 0
+      WHEN requested.path IN ('phonenumbers', 'phonenumbers.value') THEN jsonb_array_length(du.scim_phone_numbers) > 0
+      WHEN starts_with(requested.path, 'emails.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      WHEN starts_with(requested.path, 'phonenumbers.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      ELSE true
+    END
+  )
   AND (sqlc.arg(filter_external_id)::text = '' OR du.external_id = sqlc.arg(filter_external_id))
   AND (sqlc.narg(filter_active)::boolean IS NULL OR du.active = sqlc.narg(filter_active))
-  AND (sqlc.arg(filter_group_resource_id)::text = '' OR EXISTS (
+  AND ((sqlc.arg(filter_group_resource_id)::text = '' AND NOT COALESCE(sqlc.arg(filter_presence)::text[] && ARRAY['groups','groups.value','groups.$ref','groups.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_groups dg ON dg.id = dgm.directory_group_id
       AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
-    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = sqlc.arg(filter_group_resource_id)
+    WHERE dgm.member_id = du.member_id AND (sqlc.arg(filter_group_resource_id)::text = '' OR dg.id COLLATE "C" = sqlc.arg(filter_group_resource_id))
   ))
 ORDER BY du.id
 LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
@@ -146,15 +163,32 @@ WHERE du.directory_id = sqlc.arg(directory_id) AND du.deleted_at IS NULL
     WHERE (sqlc.arg(filter_phone_path_type)::text = '' OR translate(phone->>'type', sqlc.arg(filter_phone_path_type_fold_from)::text, sqlc.arg(filter_phone_path_type_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_type)::text)
       AND (sqlc.arg(filter_phone_path_value)::text = '' OR translate(phone->>'value', sqlc.arg(filter_phone_path_value_fold_from)::text, sqlc.arg(filter_phone_path_value_fold_to)::text) COLLATE "C" = sqlc.arg(filter_phone_path_value)::text)
   ))
-  AND (NOT sqlc.arg(filter_email_present)::boolean OR jsonb_array_length(du.scim_emails) > 0)
-  AND (NOT sqlc.arg(filter_phone_present)::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest(sqlc.arg(filter_presence)::text[]) AS requested(path)
+    WHERE NOT CASE
+      WHEN requested.path = 'username' THEN du.user_name <> ''
+      WHEN requested.path = 'displayname' THEN du.display_name <> ''
+      WHEN requested.path = 'title' THEN du.scim_title <> ''
+      WHEN requested.path = 'name' THEN du.scim_name <> '{}'::jsonb
+      WHEN starts_with(requested.path, 'name.') THEN jsonb_exists(du.scim_name, split_part(requested.path, '.', 2))
+      WHEN requested.path IN ('emails', 'emails.value') THEN jsonb_array_length(du.scim_emails) > 0
+      WHEN requested.path IN ('phonenumbers', 'phonenumbers.value') THEN jsonb_array_length(du.scim_phone_numbers) > 0
+      WHEN starts_with(requested.path, 'emails.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      WHEN starts_with(requested.path, 'phonenumbers.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      ELSE true
+    END
+  )
   AND (sqlc.arg(filter_external_id)::text = '' OR du.external_id = sqlc.arg(filter_external_id))
   AND (sqlc.narg(filter_active)::boolean IS NULL OR du.active = sqlc.narg(filter_active))
-  AND (sqlc.arg(filter_group_resource_id)::text = '' OR EXISTS (
+  AND ((sqlc.arg(filter_group_resource_id)::text = '' AND NOT COALESCE(sqlc.arg(filter_presence)::text[] && ARRAY['groups','groups.value','groups.$ref','groups.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_groups dg ON dg.id = dgm.directory_group_id
       AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
-    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = sqlc.arg(filter_group_resource_id)
+    WHERE dgm.member_id = du.member_id AND (sqlc.arg(filter_group_resource_id)::text = '' OR dg.id COLLATE "C" = sqlc.arg(filter_group_resource_id))
   ));
 
 -- name: UpdateDirectoryUser :one
@@ -218,11 +252,12 @@ FROM directory_groups dg WHERE dg.directory_id = sqlc.arg(directory_id) AND dg.d
     ELSE false
   END
   AND (sqlc.arg(filter_external_id)::text = '' OR dg.external_id = sqlc.arg(filter_external_id))
-  AND (sqlc.arg(filter_member_user_id)::text = '' OR EXISTS (
+  AND (NOT COALESCE('displayname' = ANY(sqlc.arg(filter_presence)::text[]), false) OR dg.display_name <> '')
+  AND ((sqlc.arg(filter_member_user_id)::text = '' AND NOT COALESCE(sqlc.arg(filter_presence)::text[] && ARRAY['members','members.value','members.$ref','members.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_users du ON du.member_id = dgm.member_id
       AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
-    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = sqlc.arg(filter_member_user_id)
+    WHERE dgm.directory_group_id = dg.id AND (sqlc.arg(filter_member_user_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_member_user_id))
   ))
 ORDER BY dg.id LIMIT sqlc.arg(limit_count) OFFSET sqlc.arg(offset_count);
 
@@ -238,11 +273,12 @@ SELECT count(*)::bigint FROM directory_groups dg WHERE dg.directory_id = sqlc.ar
     ELSE false
   END
   AND (sqlc.arg(filter_external_id)::text = '' OR dg.external_id = sqlc.arg(filter_external_id))
-  AND (sqlc.arg(filter_member_user_id)::text = '' OR EXISTS (
+  AND (NOT COALESCE('displayname' = ANY(sqlc.arg(filter_presence)::text[]), false) OR dg.display_name <> '')
+  AND ((sqlc.arg(filter_member_user_id)::text = '' AND NOT COALESCE(sqlc.arg(filter_presence)::text[] && ARRAY['members','members.value','members.$ref','members.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_users du ON du.member_id = dgm.member_id
       AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
-    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = sqlc.arg(filter_member_user_id)
+    WHERE dgm.directory_group_id = dg.id AND (sqlc.arg(filter_member_user_id)::text = '' OR du.id COLLATE "C" = sqlc.arg(filter_member_user_id))
   ));
 
 -- name: UpdateDirectoryGroup :one

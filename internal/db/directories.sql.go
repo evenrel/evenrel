@@ -85,26 +85,28 @@ SELECT count(*)::bigint FROM directory_groups dg WHERE dg.directory_id = $1 AND 
     ELSE false
   END
   AND ($10::text = '' OR dg.external_id = $10)
-  AND ($11::text = '' OR EXISTS (
+  AND (NOT COALESCE('displayname' = ANY($11::text[]), false) OR dg.display_name <> '')
+  AND (($12::text = '' AND NOT COALESCE($11::text[] && ARRAY['members','members.value','members.$ref','members.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_users du ON du.member_id = dgm.member_id
       AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
-    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $11
+    WHERE dgm.directory_group_id = dg.id AND ($12::text = '' OR du.id COLLATE "C" = $12)
   ))
 `
 
 type CountDirectoryGroupsParams struct {
-	DirectoryID                       string `json:"directory_id"`
-	FilterID                          string `json:"filter_id"`
-	FilterDisplayName                 string `json:"filter_display_name"`
-	FilterDisplayNameFoldFrom         string `json:"filter_display_name_fold_from"`
-	FilterDisplayNameFoldTo           string `json:"filter_display_name_fold_to"`
-	FilterDisplayNameMatch            string `json:"filter_display_name_match"`
-	FilterDisplayNameFragmentFoldFrom string `json:"filter_display_name_fragment_fold_from"`
-	FilterDisplayNameFragmentFoldTo   string `json:"filter_display_name_fragment_fold_to"`
-	FilterDisplayNameFragment         string `json:"filter_display_name_fragment"`
-	FilterExternalID                  string `json:"filter_external_id"`
-	FilterMemberUserID                string `json:"filter_member_user_id"`
+	DirectoryID                       string   `json:"directory_id"`
+	FilterID                          string   `json:"filter_id"`
+	FilterDisplayName                 string   `json:"filter_display_name"`
+	FilterDisplayNameFoldFrom         string   `json:"filter_display_name_fold_from"`
+	FilterDisplayNameFoldTo           string   `json:"filter_display_name_fold_to"`
+	FilterDisplayNameMatch            string   `json:"filter_display_name_match"`
+	FilterDisplayNameFragmentFoldFrom string   `json:"filter_display_name_fragment_fold_from"`
+	FilterDisplayNameFragmentFoldTo   string   `json:"filter_display_name_fragment_fold_to"`
+	FilterDisplayNameFragment         string   `json:"filter_display_name_fragment"`
+	FilterExternalID                  string   `json:"filter_external_id"`
+	FilterPresence                    []string `json:"filter_presence"`
+	FilterMemberUserID                string   `json:"filter_member_user_id"`
 }
 
 func (q *Queries) CountDirectoryGroups(ctx context.Context, arg CountDirectoryGroupsParams) (int64, error) {
@@ -119,6 +121,7 @@ func (q *Queries) CountDirectoryGroups(ctx context.Context, arg CountDirectoryGr
 		arg.FilterDisplayNameFragmentFoldTo,
 		arg.FilterDisplayNameFragment,
 		arg.FilterExternalID,
+		arg.FilterPresence,
 		arg.FilterMemberUserID,
 	)
 	var column_1 int64
@@ -163,15 +166,32 @@ WHERE du.directory_id = $1 AND du.deleted_at IS NULL
     WHERE ($28::text = '' OR translate(phone->>'type', $30::text, $31::text) COLLATE "C" = $28::text)
       AND ($29::text = '' OR translate(phone->>'value', $32::text, $33::text) COLLATE "C" = $29::text)
   ))
-  AND (NOT $34::boolean OR jsonb_array_length(du.scim_emails) > 0)
-  AND (NOT $35::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
-  AND ($36::text = '' OR du.external_id = $36)
-  AND ($37::boolean IS NULL OR du.active = $37)
-  AND ($38::text = '' OR EXISTS (
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest($34::text[]) AS requested(path)
+    WHERE NOT CASE
+      WHEN requested.path = 'username' THEN du.user_name <> ''
+      WHEN requested.path = 'displayname' THEN du.display_name <> ''
+      WHEN requested.path = 'title' THEN du.scim_title <> ''
+      WHEN requested.path = 'name' THEN du.scim_name <> '{}'::jsonb
+      WHEN starts_with(requested.path, 'name.') THEN jsonb_exists(du.scim_name, split_part(requested.path, '.', 2))
+      WHEN requested.path IN ('emails', 'emails.value') THEN jsonb_array_length(du.scim_emails) > 0
+      WHEN requested.path IN ('phonenumbers', 'phonenumbers.value') THEN jsonb_array_length(du.scim_phone_numbers) > 0
+      WHEN starts_with(requested.path, 'emails.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      WHEN starts_with(requested.path, 'phonenumbers.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      ELSE true
+    END
+  )
+  AND ($35::text = '' OR du.external_id = $35)
+  AND ($36::boolean IS NULL OR du.active = $36)
+  AND (($37::text = '' AND NOT COALESCE($34::text[] && ARRAY['groups','groups.value','groups.$ref','groups.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_groups dg ON dg.id = dgm.directory_group_id
       AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
-    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $38
+    WHERE dgm.member_id = du.member_id AND ($37::text = '' OR dg.id COLLATE "C" = $37)
   ))
 `
 
@@ -209,8 +229,7 @@ type CountDirectoryUsersParams struct {
 	FilterPhonePathTypeFoldTo         string      `json:"filter_phone_path_type_fold_to"`
 	FilterPhonePathValueFoldFrom      string      `json:"filter_phone_path_value_fold_from"`
 	FilterPhonePathValueFoldTo        string      `json:"filter_phone_path_value_fold_to"`
-	FilterEmailPresent                bool        `json:"filter_email_present"`
-	FilterPhonePresent                bool        `json:"filter_phone_present"`
+	FilterPresence                    []string    `json:"filter_presence"`
 	FilterExternalID                  string      `json:"filter_external_id"`
 	FilterActive                      pgtype.Bool `json:"filter_active"`
 	FilterGroupResourceID             string      `json:"filter_group_resource_id"`
@@ -251,8 +270,7 @@ func (q *Queries) CountDirectoryUsers(ctx context.Context, arg CountDirectoryUse
 		arg.FilterPhonePathTypeFoldTo,
 		arg.FilterPhonePathValueFoldFrom,
 		arg.FilterPhonePathValueFoldTo,
-		arg.FilterEmailPresent,
-		arg.FilterPhonePresent,
+		arg.FilterPresence,
 		arg.FilterExternalID,
 		arg.FilterActive,
 		arg.FilterGroupResourceID,
@@ -1023,29 +1041,31 @@ FROM directory_groups dg WHERE dg.directory_id = $1 AND dg.deleted_at IS NULL
     ELSE false
   END
   AND ($10::text = '' OR dg.external_id = $10)
-  AND ($11::text = '' OR EXISTS (
+  AND (NOT COALESCE('displayname' = ANY($11::text[]), false) OR dg.display_name <> '')
+  AND (($12::text = '' AND NOT COALESCE($11::text[] && ARRAY['members','members.value','members.$ref','members.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_users du ON du.member_id = dgm.member_id
       AND du.directory_id = dg.directory_id AND du.deleted_at IS NULL
-    WHERE dgm.directory_group_id = dg.id AND du.id COLLATE "C" = $11
+    WHERE dgm.directory_group_id = dg.id AND ($12::text = '' OR du.id COLLATE "C" = $12)
   ))
-ORDER BY dg.id LIMIT $13 OFFSET $12
+ORDER BY dg.id LIMIT $14 OFFSET $13
 `
 
 type ListDirectoryGroupsParams struct {
-	DirectoryID                       string `json:"directory_id"`
-	FilterID                          string `json:"filter_id"`
-	FilterDisplayName                 string `json:"filter_display_name"`
-	FilterDisplayNameFoldFrom         string `json:"filter_display_name_fold_from"`
-	FilterDisplayNameFoldTo           string `json:"filter_display_name_fold_to"`
-	FilterDisplayNameMatch            string `json:"filter_display_name_match"`
-	FilterDisplayNameFragmentFoldFrom string `json:"filter_display_name_fragment_fold_from"`
-	FilterDisplayNameFragmentFoldTo   string `json:"filter_display_name_fragment_fold_to"`
-	FilterDisplayNameFragment         string `json:"filter_display_name_fragment"`
-	FilterExternalID                  string `json:"filter_external_id"`
-	FilterMemberUserID                string `json:"filter_member_user_id"`
-	OffsetCount                       int32  `json:"offset_count"`
-	LimitCount                        int32  `json:"limit_count"`
+	DirectoryID                       string   `json:"directory_id"`
+	FilterID                          string   `json:"filter_id"`
+	FilterDisplayName                 string   `json:"filter_display_name"`
+	FilterDisplayNameFoldFrom         string   `json:"filter_display_name_fold_from"`
+	FilterDisplayNameFoldTo           string   `json:"filter_display_name_fold_to"`
+	FilterDisplayNameMatch            string   `json:"filter_display_name_match"`
+	FilterDisplayNameFragmentFoldFrom string   `json:"filter_display_name_fragment_fold_from"`
+	FilterDisplayNameFragmentFoldTo   string   `json:"filter_display_name_fragment_fold_to"`
+	FilterDisplayNameFragment         string   `json:"filter_display_name_fragment"`
+	FilterExternalID                  string   `json:"filter_external_id"`
+	FilterPresence                    []string `json:"filter_presence"`
+	FilterMemberUserID                string   `json:"filter_member_user_id"`
+	OffsetCount                       int32    `json:"offset_count"`
+	LimitCount                        int32    `json:"limit_count"`
 }
 
 func (q *Queries) ListDirectoryGroups(ctx context.Context, arg ListDirectoryGroupsParams) ([]DirectoryGroup, error) {
@@ -1060,6 +1080,7 @@ func (q *Queries) ListDirectoryGroups(ctx context.Context, arg ListDirectoryGrou
 		arg.FilterDisplayNameFragmentFoldTo,
 		arg.FilterDisplayNameFragment,
 		arg.FilterExternalID,
+		arg.FilterPresence,
 		arg.FilterMemberUserID,
 		arg.OffsetCount,
 		arg.LimitCount,
@@ -1130,18 +1151,35 @@ WHERE du.directory_id = $1 AND du.deleted_at IS NULL
     WHERE ($28::text = '' OR translate(phone->>'type', $30::text, $31::text) COLLATE "C" = $28::text)
       AND ($29::text = '' OR translate(phone->>'value', $32::text, $33::text) COLLATE "C" = $29::text)
   ))
-  AND (NOT $34::boolean OR jsonb_array_length(du.scim_emails) > 0)
-  AND (NOT $35::boolean OR jsonb_array_length(du.scim_phone_numbers) > 0)
-  AND ($36::text = '' OR du.external_id = $36)
-  AND ($37::boolean IS NULL OR du.active = $37)
-  AND ($38::text = '' OR EXISTS (
+  AND NOT EXISTS (
+    SELECT 1 FROM unnest($34::text[]) AS requested(path)
+    WHERE NOT CASE
+      WHEN requested.path = 'username' THEN du.user_name <> ''
+      WHEN requested.path = 'displayname' THEN du.display_name <> ''
+      WHEN requested.path = 'title' THEN du.scim_title <> ''
+      WHEN requested.path = 'name' THEN du.scim_name <> '{}'::jsonb
+      WHEN starts_with(requested.path, 'name.') THEN jsonb_exists(du.scim_name, split_part(requested.path, '.', 2))
+      WHEN requested.path IN ('emails', 'emails.value') THEN jsonb_array_length(du.scim_emails) > 0
+      WHEN requested.path IN ('phonenumbers', 'phonenumbers.value') THEN jsonb_array_length(du.scim_phone_numbers) > 0
+      WHEN starts_with(requested.path, 'emails.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_emails) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      WHEN starts_with(requested.path, 'phonenumbers.') THEN EXISTS (
+        SELECT 1 FROM jsonb_array_elements(du.scim_phone_numbers) AS item WHERE jsonb_exists(item, split_part(requested.path, '.', 2))
+      )
+      ELSE true
+    END
+  )
+  AND ($35::text = '' OR du.external_id = $35)
+  AND ($36::boolean IS NULL OR du.active = $36)
+  AND (($37::text = '' AND NOT COALESCE($34::text[] && ARRAY['groups','groups.value','groups.$ref','groups.type'], false)) OR EXISTS (
     SELECT 1 FROM directory_group_members dgm
     JOIN directory_groups dg ON dg.id = dgm.directory_group_id
       AND dg.directory_id = du.directory_id AND dg.deleted_at IS NULL
-    WHERE dgm.member_id = du.member_id AND dg.id COLLATE "C" = $38
+    WHERE dgm.member_id = du.member_id AND ($37::text = '' OR dg.id COLLATE "C" = $37)
   ))
 ORDER BY du.id
-LIMIT $40 OFFSET $39
+LIMIT $39 OFFSET $38
 `
 
 type ListDirectoryUsersParams struct {
@@ -1178,8 +1216,7 @@ type ListDirectoryUsersParams struct {
 	FilterPhonePathTypeFoldTo         string      `json:"filter_phone_path_type_fold_to"`
 	FilterPhonePathValueFoldFrom      string      `json:"filter_phone_path_value_fold_from"`
 	FilterPhonePathValueFoldTo        string      `json:"filter_phone_path_value_fold_to"`
-	FilterEmailPresent                bool        `json:"filter_email_present"`
-	FilterPhonePresent                bool        `json:"filter_phone_present"`
+	FilterPresence                    []string    `json:"filter_presence"`
 	FilterExternalID                  string      `json:"filter_external_id"`
 	FilterActive                      pgtype.Bool `json:"filter_active"`
 	FilterGroupResourceID             string      `json:"filter_group_resource_id"`
@@ -1222,8 +1259,7 @@ func (q *Queries) ListDirectoryUsers(ctx context.Context, arg ListDirectoryUsers
 		arg.FilterPhonePathTypeFoldTo,
 		arg.FilterPhonePathValueFoldFrom,
 		arg.FilterPhonePathValueFoldTo,
-		arg.FilterEmailPresent,
-		arg.FilterPhonePresent,
+		arg.FilterPresence,
 		arg.FilterExternalID,
 		arg.FilterActive,
 		arg.FilterGroupResourceID,

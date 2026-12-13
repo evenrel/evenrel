@@ -21,7 +21,7 @@ func (n *SCIMName) UnmarshalJSON(data []byte) error {
 	}
 	result := make(SCIMName, len(fields))
 	for raw, value := range fields {
-		field := scimNameAttribute(raw)
+		field := SCIMNameAttribute(raw)
 		if field == "" {
 			return fmt.Errorf("invalid SCIM name attribute")
 		}
@@ -41,7 +41,8 @@ func (n *SCIMName) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func scimNameAttribute(raw string) string {
+// SCIMNameAttribute returns the stored JSON field for a case-insensitive SCIM name component.
+func SCIMNameAttribute(raw string) string {
 	for _, field := range SCIMNameAttributes() {
 		if strings.EqualFold(raw, field) {
 			return field
@@ -62,7 +63,7 @@ func encodeSCIMName(initial SCIMName, patches []SCIMName) ([]byte, error) {
 			clear(result)
 		}
 		for field, value := range update {
-			if scimNameAttribute(field) != field || field == "" || !ValidSCIMProfileText(value) {
+			if SCIMNameAttribute(field) != field || field == "" || !ValidSCIMProfileText(value) {
 				return nil, fmt.Errorf("invalid SCIM name component")
 			}
 			if value == "" {

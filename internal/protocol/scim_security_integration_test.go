@@ -128,6 +128,80 @@ func scimPatch(operations ...map[string]any) string {
 	return string(body)
 }
 
+func TestSCIMErrorsClassifyRequestFailuresWithoutChangingResources(t *testing.T) {
+	f := newSCIMFixture(t)
+	f.handler = route.Middleware(route.Principal, f.handler)
+	user := f.user(t, "employee", true)
+	group := scimResource(t, f.request(t, http.MethodPost, "Groups", `{"externalId":"a","displayName":"Group A"}`, "", http.StatusCreated))
+	userPath, groupPath := "Users/"+user.ID, "Groups/"+group.ID
+	patch := func(path string, value any) string {
+		return scimPatch(map[string]any{"op": "replace", "path": "displayName", "value": "Must roll back"},
+			map[string]any{"op": "replace", "path": path, "value": value})
+	}
+	for _, tc := range []struct {
+		name, method, path, body, version string
+		status                            int
+		scimType                          string
+	}{
+		{"malformed JSON", "POST", "Users", `{"userName":`, "", 400, "invalidSyntax"},
+		{"non-object JSON", "POST", "Users", `null`, "", 400, "invalidSyntax"},
+		{"malformed UTF-8", "POST", "Users", `{"externalId":"bad","userName":"bad@scim.test","displayName":"` + string([]byte{0xff}) + `"}`, "", 400, "invalidSyntax"},
+		{"excessive nesting", "POST", "Users", `{"externalId":"deep","userName":"deep@scim.test","meta":` + strings.Repeat("[", 33) + strings.Repeat("]", 33) + `}`, "", 400, "invalidSyntax"},
+		{"duplicate search filter", "POST", "Users/.search", `{"schemas":["` + scimSearchSchema + `"],"filter":"active eq false","FILTER":"active eq true"}`, "", 400, "invalidSyntax"},
+		{"duplicate field", "POST", "Users", `{"externalId":"dup","userName":"dup@scim.test","active":false,"ACTIVE":true}`, "", 400, "invalidSyntax"},
+		{"duplicate operation path", "PATCH", userPath, `{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","path":"title","value":"Changed"}]}`, user.Meta.Version, 400, "invalidSyntax"},
+		{"multiple JSON documents", "POST", "Groups", `{} {}`, "", 400, "invalidSyntax"},
+		{"wrong search schema", "POST", "Groups/.search", `{"schemas":["wrong"]}`, "", 400, "invalidSyntax"},
+		{"wrong patch schema", "PATCH", userPath, `{"Operations":[{"op":"remove","path":"title"}]}`, user.Meta.Version, 400, "invalidSyntax"},
+		{"unknown user field", "PATCH", userPath, patch("unknown", "x"), user.Meta.Version, 400, "invalidPath"},
+		{"unknown name field", "PATCH", userPath, patch("name.unknown", "x"), user.Meta.Version, 400, "invalidPath"},
+		{"unknown contact field", "PATCH", userPath, patch(`emails[type eq "work"].unknown`, "x"), user.Meta.Version, 400, "invalidPath"},
+		{"unknown phone field", "PATCH", userPath, patch(`phoneNumbers[type eq "work"].unknown`, "x"), user.Meta.Version, 400, "invalidPath"},
+		{"unknown group field", "PATCH", groupPath, patch("unknown", "x"), group.Meta.Version, 400, "invalidPath"},
+		{"missing remove path", "PATCH", groupPath, scimPatch(map[string]any{"op": "remove"}), group.Meta.Version, 400, "noTarget"},
+		{"missing user remove path", "PATCH", userPath, scimPatch(map[string]any{"op": "remove"}), user.Meta.Version, 400, "noTarget"},
+		{"invalid value", "PATCH", userPath, patch("active", "not-a-boolean"), user.Meta.Version, 400, "invalidValue"},
+		{"invalid count", "GET", "Users?count=NaN", "", "", 400, "invalidValue"},
+		{"read-only user id", "PATCH", userPath, patch("id", "new"), user.Meta.Version, 400, "mutability"},
+		{"read-only group metadata", "PATCH", groupPath, patch("meta.version", "new"), group.Meta.Version, 400, "mutability"},
+		{"immutable group id", "PUT", groupPath, `{"externalId":"changed","displayName":"Changed"}`, group.Meta.Version, 400, "mutability"},
+		{"immutable user id", "PUT", userPath, `{"externalId":"changed","userName":"employee@scim.test"}`, user.Meta.Version, 400, "mutability"},
+		{"duplicate user id", "POST", "Users", `{"externalId":"employee","userName":"new@scim.test"}`, "", 409, "uniqueness"},
+		{"duplicate user name", "POST", "Users", `{"externalId":"new","userName":"employee@scim.test"}`, "", 409, "uniqueness"},
+		{"duplicate group id", "POST", "Groups", `{"externalId":"a","displayName":"New group"}`, "", 409, "uniqueness"},
+		{"stale precondition", "PATCH", userPath, patch("active", false), `W/"987"`, 412, ""},
+		{"missing user", "GET", "Users/missing", "", "", 404, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := f.request(t, tc.method, tc.path, tc.body, tc.version, tc.status)
+			var result struct {
+				Schemas  []string `json:"schemas"`
+				Status   string   `json:"status"`
+				Detail   string   `json:"detail"`
+				SCIMType *string  `json:"scimType"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Status != fmt.Sprint(tc.status) ||
+				!slices.Equal(result.Schemas, []string{"urn:ietf:params:scim:api:messages:2.0:Error"}) || result.Detail == "" {
+				t.Fatal("invalid SCIM error representation")
+			}
+			if tc.scimType == "" && result.SCIMType != nil || tc.scimType != "" && (result.SCIMType == nil || *result.SCIMType != tc.scimType) {
+				t.Fatalf("incorrect SCIM error type, want %q", tc.scimType)
+			}
+			for _, private := range []string{f.directory.Token.Value(), "employee@scim.test", "Must roll back", "SQLSTATE"} {
+				if strings.Contains(response.Body.String(), private) {
+					t.Fatal("SCIM error contained a credential, profile or storage detail")
+				}
+			}
+		})
+	}
+	for path, before := range map[string]scimTestResource{userPath: user, groupPath: group} {
+		after := scimResource(t, f.request(t, http.MethodGet, path, "", "", http.StatusOK))
+		if after.Meta != before.Meta || after.DisplayName != before.DisplayName || after.ExternalID != before.ExternalID {
+			t.Fatal("failed operation changed resource data or version")
+		}
+	}
+}
+
 func TestSCIMFullResourceRoundTripKeepsServerOwnedIdentityAndVersion(t *testing.T) {
 	f := newSCIMFixture(t)
 	f.handler = route.Middleware(route.Principal, f.handler)
@@ -351,7 +425,10 @@ func TestSCIMUserTombstoneAndInitialInactiveState(t *testing.T) {
 	f.request(t, "GET", "Users/"+u.ID, "", "", 404)
 	f.request(t, "PATCH", "Users/"+u.ID, scimPatch(map[string]any{"op": "replace", "path": "active", "value": true}), `W/"4"`, 404)
 	f.request(t, "PUT", "Users/"+u.ID, `{"externalId":"inactive","userName":"inactive@scim.test","active":true}`, `W/"4"`, 404)
-	f.request(t, "POST", "Users", `{"externalId":"inactive","userName":"different@scim.test"}`, "", 409)
+	conflict := f.request(t, "POST", "Users", `{"externalId":"inactive","userName":"different@scim.test"}`, "", 409)
+	if !strings.Contains(conflict.Body.String(), `"scimType":"uniqueness"`) {
+		t.Fatal("tombstone did not reserve the user externalId")
+	}
 	res := f.request(t, "GET", "Users", "", "", 200)
 	if !strings.Contains(res.Body.String(), `"totalResults":0`) {
 		t.Fatal("deleted user remained in collection")
@@ -475,11 +552,17 @@ func TestSCIMGroupPatchPreservesMembersAndManualSources(t *testing.T) {
 	if !strings.Contains(listed.Body.String(), `"totalResults":2`) {
 		t.Fatal("group collection omitted a live directory group")
 	}
-	f.request(t, "DELETE", "Groups/"+g.ID, "", g.Meta.Version, 409)
+	conflict := f.request(t, "DELETE", "Groups/"+g.ID, "", g.Meta.Version, 409)
+	if strings.Contains(conflict.Body.String(), `"scimType"`) {
+		t.Fatal("root with children was misclassified as a uniqueness conflict")
+	}
 	f.request(t, "DELETE", "Groups/"+child.ID, "", child.Meta.Version, 204)
 	f.request(t, "DELETE", "Groups/"+g.ID, "", g.Meta.Version, 204)
 	f.request(t, "GET", "Groups/"+g.ID, "", "", 404)
-	f.request(t, "POST", "Groups", `{"externalId":"engineering","displayName":"Recreated"}`, "", 409)
+	conflict = f.request(t, "POST", "Groups", `{"externalId":"engineering","displayName":"Recreated"}`, "", 409)
+	if !strings.Contains(conflict.Body.String(), `"scimType":"uniqueness"`) {
+		t.Fatal("tombstone did not reserve the group externalId")
+	}
 	f.request(t, "PATCH", "Groups/"+g.ID, scimPatch(map[string]any{"op": "replace", "path": "displayName", "value": "Recreated"}), `W/"4"`, 404)
 }
 

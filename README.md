@@ -160,6 +160,12 @@ with the corresponding User or Group core schema URI.
 For a directory User's SCIM ID, `Groups` also supports `members.value eq "<id>"` to find direct
 directory-managed group relationships, including relationships retained for an inactive user.
 Conversely, `Users` supports `groups.value eq "<group id>"` for the directory's direct members.
+Use `pr` to find populated attributes before paging or selecting response fields. For example,
+`name.givenName pr and title pr and active eq true` finds active Users with both profile fields.
+`members pr` finds Groups with at least one direct directory User, even with `attributes=id`.
+An inactive User still matches `active pr`. A removed profile field or an empty membership does
+not match. Collection GET and `.search` support the same filters. Upgrade every serving node
+before enabling these queries in a connector. No migration or re-provisioning is required.
 Group resources support `attributes` and `excludedAttributes` on reads and write responses. Reads
 that omit the entire `members` attribute do not load the group membership list.
 Each Group member includes a directory-local User `$ref`; writes may echo the returned path, use a
@@ -167,6 +173,18 @@ reference relative to the directory root such as `Users/<id>`, or use the same p
 configured issuer. The reference must match `value` and is never fetched.
 SCIM GET and `.search` requests use a ten-second context for directory reads and fail with a SCIM
 `503` when storage is unavailable; clients may retry after the service recovers.
+
+Send a single UTF-8 JSON object with unique field names in every nested object, including
+the members in a Group update. EvenRel rejects repeated names even when their casing or
+JSON escaping differs. Check directory templates before upgrading all nodes. No migration
+is required for this validation.
+
+For failed writes, inspect the SCIM error `status` and optional `scimType`. Fix the document
+structure (`invalidSyntax`), path (`invalidPath`), filter (`invalidFilter`) or data (`invalidValue`)
+before retrying. Check the current resource for `noTarget` or `mutability`. A `409 uniqueness`
+means an identifier is already in use or reserved. Reconcile against the directory's existing
+record and never assign the identity to another user. Other conflicts can also return `409`
+without a type. For `412`, read the latest resource and regenerate the change against its ETag.
 
 Migration `0068` revokes existing enterprise SSO sessions whose original binding was unrecorded.
 Deploy updated EvenRel binaries with the migration and plan for those users to sign in again.

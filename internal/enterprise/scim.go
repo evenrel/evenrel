@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/audit"
@@ -88,8 +89,7 @@ type SCIMCollectionFilter struct {
 	PhoneType           string
 	PhonePathType       string
 	PhonePathValue      string
-	EmailPresent        bool
-	PhonePresent        bool
+	Present             []string
 	ExternalID          string
 	MemberUserID        string
 	GroupResourceID     string
@@ -128,12 +128,12 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 	var out SCIMUser
 	err = s.withDirectoryTx(ctx, directory, token, true, func(ctx context.Context, q *db.Queries, directory db.Directory) error {
 		if _, err := q.GetDirectoryUserByExternalID(ctx, db.GetDirectoryUserByExternalIDParams{DirectoryID: directory.ID, ExternalID: in.ExternalID}); err == nil {
-			return apierr.New("conflict", "externalId already exists in this directory")
+			return apierr.New("scim_uniqueness", "externalId already exists in this directory")
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		if _, err := q.GetUserByEmail(ctx, db.GetUserByEmailParams{EmailNormalized: in.UserName}); err == nil {
-			return apierr.New("conflict", "userName is already owned by an existing account")
+			return apierr.New("scim_uniqueness", "userName is already owned by an existing account")
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -227,7 +227,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 			FilterPhoneType: phoneType, FilterPhoneTypeFoldFrom: phoneTypeFoldFrom, FilterPhoneTypeFoldTo: phoneTypeFoldTo,
 			FilterPhonePathType: phonePathType, FilterPhonePathTypeFoldFrom: phonePathTypeFoldFrom, FilterPhonePathTypeFoldTo: phonePathTypeFoldTo,
 			FilterPhonePathValue: phonePathValue, FilterPhonePathValueFoldFrom: phonePathValueFoldFrom, FilterPhonePathValueFoldTo: phonePathValueFoldTo,
-			FilterEmailPresent: filter.EmailPresent, FilterPhonePresent: filter.PhonePresent, FilterExternalID: filter.ExternalID, FilterGroupResourceID: filter.GroupResourceID, FilterActive: active,
+			FilterPresence: filter.Present, FilterExternalID: filter.ExternalID, FilterGroupResourceID: filter.GroupResourceID, FilterActive: active,
 			OffsetCount: startIndex - 1, LimitCount: count,
 		})
 		if e != nil {
@@ -244,7 +244,7 @@ func (s *Service) ListSCIMUsers(ctx context.Context, directoryID string, token s
 			FilterPhoneType: phoneType, FilterPhoneTypeFoldFrom: phoneTypeFoldFrom, FilterPhoneTypeFoldTo: phoneTypeFoldTo,
 			FilterPhonePathType: phonePathType, FilterPhonePathTypeFoldFrom: phonePathTypeFoldFrom, FilterPhonePathTypeFoldTo: phonePathTypeFoldTo,
 			FilterPhonePathValue: phonePathValue, FilterPhonePathValueFoldFrom: phonePathValueFoldFrom, FilterPhonePathValueFoldTo: phonePathValueFoldTo,
-			FilterEmailPresent: filter.EmailPresent, FilterPhonePresent: filter.PhonePresent, FilterExternalID: filter.ExternalID, FilterGroupResourceID: filter.GroupResourceID, FilterActive: active,
+			FilterPresence: filter.Present, FilterExternalID: filter.ExternalID, FilterGroupResourceID: filter.GroupResourceID, FilterActive: active,
 		})
 		if e != nil {
 			return e
@@ -436,7 +436,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 			in.Active = row.Active
 		}
 		if in.ExternalID != row.ExternalID {
-			return apierr.New("invalid_request", "externalId cannot be changed")
+			return apierr.New("scim_mutability", "externalId cannot be changed")
 		}
 		if !validSCIMUserNameUpdate(row.UserName, in.UserName) || len(in.DisplayName) > 256 {
 			return apierr.New("invalid_request", "SCIM user fields are invalid")
@@ -480,7 +480,7 @@ func (s *Service) mutateSCIMUser(ctx context.Context, directoryID string, token 
 		}
 		if in.UserName != row.UserName {
 			if existing, err := q.GetUserByEmail(ctx, db.GetUserByEmailParams{EmailNormalized: in.UserName}); err == nil && existing.ID != row.UserID {
-				return apierr.New("conflict", "userName is already owned by an existing account")
+				return apierr.New("scim_uniqueness", "userName is already owned by an existing account")
 			} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -673,8 +673,12 @@ func normalizeSCIMError(err error) error {
 	if errors.As(err, &public) {
 		return public
 	}
-	if strings.Contains(strings.ToLower(err.Error()), "duplicate") || strings.Contains(strings.ToLower(err.Error()), "unique") {
-		return apierr.New("conflict", "the SCIM resource conflicts with an existing identity")
+	var constraint *pgconn.PgError
+	if errors.As(err, &constraint) && constraint.Code == "23505" {
+		switch constraint.ConstraintName {
+		case "users_email_normalized_key", "directory_users_directory_id_external_id_key", "directory_groups_directory_id_external_id_key":
+			return apierr.New("scim_uniqueness", "the SCIM resource conflicts with an existing identity")
+		}
 	}
 	return err
 }
