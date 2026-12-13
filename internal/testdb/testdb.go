@@ -3,6 +3,7 @@ package testdb
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	"github.com/plystra/auth/internal/store"
 	"github.com/testcontainers/testcontainers-go"
@@ -46,10 +49,22 @@ func Start(ctx context.Context) (*Harness, error) {
 	if image == "" {
 		image = DefaultPostgresImage
 	}
+	provider, err := testcontainers.NewDockerProvider()
+	if err != nil {
+		return nil, fmt.Errorf("identify test Docker provider: %w", err)
+	}
+	defer func() { _ = provider.Close() }()
+	host, err := provider.DaemonHost(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve test Docker host: %w", err)
+	}
 	container, err := postgres.Run(ctx, image,
 		postgres.WithDatabase("postgres"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),
+		testcontainers.WithHostConfigModifier(func(config *container.HostConfig) {
+			bindLocalPostgres(config, host)
+		}),
 		postgres.BasicWaitStrategies(),
 	)
 	if err != nil {
@@ -78,6 +93,18 @@ func Start(ctx context.Context) (*Harness, error) {
 		return nil, fmt.Errorf("migrate postgres template: %w", err)
 	}
 	return h, nil
+}
+
+// Remote daemons and containerized runners need Testcontainers' own gateway
+// binding. Local fixtures use well-known credentials and must stay on loopback.
+func bindLocalPostgres(config *container.HostConfig, host string) {
+	if strings.EqualFold(host, "localhost") {
+		host = "127.0.0.1"
+	}
+	addr, err := netip.ParseAddr(host)
+	if err == nil && addr.IsLoopback() {
+		config.PortBindings = network.PortMap{network.MustParsePort("5432/tcp"): {{HostIP: addr}}}
+	}
 }
 
 // testcontainers-go falls back to probing a rootless socket when Windows has
