@@ -736,11 +736,17 @@ typecheck the hosted app, run its unit tests and build it. The command requires 
 `web/` workspace. For the hosted page, install Playwright Chromium after this check and
 run the browser gates.
 The workforce gates start disposable Keycloak instances for OIDC and both SAML request bindings.
+After `make web-check`, the separate distribution test uses the Docker CLI and a Linux container
+engine to build the repository Dockerfile and start its packaged executable. It compares that
+image with a standard embedded binary and a Go-only binary behind a local HTTPS issuer.
+It uses a temporary Go build overlay to omit generated assets and removes its local test image.
+No deployment credentials or registry push are needed.
 
 ```sh
 (cd web/hosted && bun x playwright install chromium)
 go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
 go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
+go test -tags 'browser distribution' -race ./cmd/plystra-auth -run '^TestHostedDistributionThroughPublicProcess$' -count=1 -timeout=15m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceSAMLReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOptionalSignInFromKeycloak$' -count=1 -timeout=6m

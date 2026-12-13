@@ -35,6 +35,8 @@ jobs:
         run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
       - name: Verify passkey enrollment and hosted sign-in in Chromium
         run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
+      - name: Verify hosted binary, Docker image and Go-only API delivery
+        run: go test -tags 'browser distribution' -race ./cmd/plystra-auth -run '^TestHostedDistributionThroughPublicProcess$' -count=1 -timeout=15m
       - name: Verify hosted workforce sign-in through Keycloak in Chromium
         run: go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
       - name: Verify hosted SAML Redirect and POST through Keycloak in Chromium

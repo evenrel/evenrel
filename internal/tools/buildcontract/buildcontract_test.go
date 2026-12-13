@@ -124,6 +124,7 @@ func TestCIChecksMinimumAndLatestPostgresImages(t *testing.T) {
 		"postgres: [17, 18]",
 		"run: make check",
 		"run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1",
+		"run: go test -tags 'browser distribution' -race ./cmd/plystra-auth -run '^TestHostedDistributionThroughPublicProcess$' -count=1",
 	} {
 		if !strings.Contains(source, required) {
 			t.Errorf("CI workflow is missing %q", required)
