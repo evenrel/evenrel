@@ -1,7 +1,7 @@
 GO ?= go
 SCIM_RACE_TEST = ^TestSCIMDirectoryDeltaThroughPublicProcess$$
 
-.PHONY: gen check web-check web-build dev test build migrate openapi
+.PHONY: gen check web-check web-build go-sdk-check dev test build migrate openapi
 .PHONY: check-race check-race-workspace check-race-scim
 
 gen:
@@ -16,6 +16,7 @@ check: export GOFLAGS += -p=4
 check: gen
 	git diff --exit-code
 	$(MAKE) web-check
+	$(MAKE) go-sdk-check
 	$(GO) tool golangci-lint run
 	$(MAKE) -j2 check-race
 	$(GO) vet ./...
@@ -38,11 +39,19 @@ web-check:
 web-build:
 	cd web && bun install --frozen-lockfile && bun run build
 
+# The root module's ./... pattern stops at the SDK module boundary.
+go-sdk-check:
+	$(GO) -C sdk/go mod verify
+	$(GO) -C sdk/go test -race ./...
+	$(GO) -C sdk/go vet ./...
+	$(GO) tool govulncheck -C sdk/go ./...
+
 dev:
 	docker compose -f docker-compose.dev.yml up --build
 
 test:
 	$(GO) test ./...
+	$(GO) -C sdk/go test ./...
 
 build: web-build
 	$(GO) build ./cmd/plystra-auth

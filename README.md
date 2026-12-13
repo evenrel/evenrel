@@ -726,6 +726,10 @@ race-enabled tests, vet and vulnerability checks. Integration tests start dispos
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
 multi-process tests.
 
+Run `make go-sdk-check` to check just the Go SDK module, including its tests
+against the published [server contract](openapi/server.json). The full
+`make check` also runs its HTTP and PostgreSQL integration test.
+
 Run `make gen` after changing a migration, query or HTTP type. It uses the pinned Go tools
 and Bun to regenerate the database code, schema snapshot, OpenAPI documents and hosted
 principal types. The hosted types are local build output. Run `(cd web && bun run gen --check)`
