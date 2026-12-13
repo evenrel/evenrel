@@ -130,7 +130,11 @@ func (s *Store) InTx(ctx context.Context, fn func(*db.Queries) error) error {
 		scope.used = true
 	}
 	// The store is the single permitted transaction boundary.
-	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	options := pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
+	if scope != nil && scope.readOnly {
+		options = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	}
+	tx, err := s.Pool.BeginTx(ctx, options)
 	if err != nil {
 		return err
 	}

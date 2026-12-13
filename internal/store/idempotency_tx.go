@@ -20,8 +20,9 @@ type requestTxKey struct{}
 type transactionScopeKey struct{}
 
 type transactionScope struct {
-	request *requestTx
-	used    bool
+	request  *requestTx
+	used     bool
+	readOnly bool
 }
 
 type requestTx struct {
@@ -39,6 +40,12 @@ func WithTransactionScope(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, transactionScopeKey{}, &transactionScope{})
+}
+
+// WithReadOnlySnapshot gives a preview and its nested InTx calls a single
+// PostgreSQL snapshot. Never silently inherit a caller's writable transaction.
+func WithReadOnlySnapshot(ctx context.Context) context.Context {
+	return context.WithValue(WithoutRequestTransaction(ctx), transactionScopeKey{}, &transactionScope{readOnly: true})
 }
 
 // BeginIdempotency opens the request transaction used by the HTTP idempotency
