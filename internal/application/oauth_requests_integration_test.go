@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/secret"
 )
@@ -49,7 +50,18 @@ func TestOAuthAuthorizationRequestIsHashedExpiringAndSingleUse(t *testing.T) {
 		if err != nil || request.ApplicationID != input.ApplicationID || request.RedirectURI != input.RedirectURI || len(request.Scopes) != 1 || request.Scopes[0] != "invoice:read" {
 			t.Fatalf("locked authorization request = %+v err=%v", request, err)
 		}
-		if err := svc.FinishOAuthAuthorizationRequestTx(ctx, q, request.ID, "approved"); err != nil {
+		// Simulate an elapsed service deadline while the database clock still
+		// considers the pending request valid. Neither decision may consume it.
+		elapsed := request
+		elapsed.ExpiresAt = time.Now().Add(-time.Second)
+		for _, decision := range []string{"approved", "denied"} {
+			var invalid *apierr.Error
+			err := svc.FinishOAuthAuthorizationRequestTx(ctx, q, elapsed, decision)
+			if !errors.As(err, &invalid) || invalid.Code != "invalid_request" {
+				t.Fatalf("elapsed request %s returned %v", decision, err)
+			}
+		}
+		if err := svc.FinishOAuthAuthorizationRequestTx(ctx, q, request, "approved"); err != nil {
 			return err
 		}
 		return rollback
@@ -61,7 +73,7 @@ func TestOAuthAuthorizationRequestIsHashedExpiringAndSingleUse(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return svc.FinishOAuthAuthorizationRequestTx(ctx, q, request.ID, "approved")
+		return svc.FinishOAuthAuthorizationRequestTx(ctx, q, request, "approved")
 	}); err != nil {
 		t.Fatalf("consuming request after rollback: %v", err)
 	}

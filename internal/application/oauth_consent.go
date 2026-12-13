@@ -141,7 +141,7 @@ func (s OAuthConsent) Decide(ctx context.Context, in OAuthConsentInput) (string,
 			if err := validateSession(""); err != nil {
 				return err
 			}
-			if err := s.Applications.FinishOAuthAuthorizationRequestTx(ctx, q, request.ID, "denied"); err != nil {
+			if err := s.Applications.FinishOAuthAuthorizationRequestTx(ctx, q, request, "denied"); err != nil {
 				return err
 			}
 			if err := audit.WriteAccountEvent(ctx, q, audit.SecurityEvent{
@@ -265,7 +265,7 @@ func (s OAuthConsent) Decide(ctx context.Context, in OAuthConsentInput) (string,
 		if binding.ExpiresAt.Valid && !binding.ExpiresAt.Time.After(time.Now().UTC()) {
 			return apierr.New("invalid_request", "member_id is not bound to the authenticated user")
 		}
-		if err := s.Applications.FinishOAuthAuthorizationRequestTx(ctx, q, request.ID, "approved"); err != nil {
+		if err := s.Applications.FinishOAuthAuthorizationRequestTx(ctx, q, request, "approved"); err != nil {
 			return err
 		}
 		space, err := q.GetSpace(ctx, db.GetSpaceParams{ID: member.SpaceID})

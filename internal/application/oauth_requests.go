@@ -86,11 +86,16 @@ func (s *Service) LockOAuthAuthorizationRequestTx(ctx context.Context, q *db.Que
 	}, nil
 }
 
-func (s *Service) FinishOAuthAuthorizationRequestTx(ctx context.Context, q *db.Queries, id, decision string) error {
+func (s *Service) FinishOAuthAuthorizationRequestTx(ctx context.Context, q *db.Queries, request OAuthAuthorizationRequest, decision string) error {
 	if q == nil || (decision != "approved" && decision != "denied") {
 		return apierr.New("invalid_request", "authorization decision is invalid")
 	}
-	updated, err := q.FinishOAuthAuthorizationRequest(ctx, db.FinishOAuthAuthorizationRequestParams{ID: id, Status: decision})
+	// A client or resource lock can outlast the deadline. Recheck the issuing
+	// service's clock as well as the database clock in the conditional update.
+	if !request.ExpiresAt.After(time.Now().UTC()) {
+		return apierr.New("invalid_request", "authorization request is invalid or expired")
+	}
+	updated, err := q.FinishOAuthAuthorizationRequest(ctx, db.FinishOAuthAuthorizationRequestParams{ID: request.ID, Status: decision})
 	if err != nil {
 		return err
 	}
