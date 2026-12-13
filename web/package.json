@@ -1,14 +1,14 @@
 {
-  "name": "plystra-auth-web",
+  "name": "evenrel-web",
   "private": true,
   "packageManager": "bun@1.3.14",
   "workspaces": ["hosted"],
   "scripts": {
     "gen": "bun --bun openapi-typescript ../openapi/principal.json -o hosted/src/generated/principal.ts",
-    "build": "bun run gen && bun run --filter @plystra/auth-hosted build",
-    "typecheck": "bun run gen && bun run --filter @plystra/auth-hosted typecheck",
-    "test": "bun run --filter @plystra/auth-hosted test",
-    "browser": "bun run --filter @plystra/auth-hosted browser"
+    "build": "bun run gen && bun run --filter @evenrel/hosted build",
+    "typecheck": "bun run gen && bun run --filter @evenrel/hosted typecheck",
+    "test": "bun run --filter @evenrel/hosted test",
+    "browser": "bun run --filter @evenrel/hosted browser"
   },
   "devDependencies": {
     "openapi-typescript": "^7.13.0"

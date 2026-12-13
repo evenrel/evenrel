@@ -1,5 +1,5 @@
 {
-  "name": "@plystra/auth-hosted",
+  "name": "@evenrel/hosted",
   "private": true,
   "type": "module",
   "scripts": {
