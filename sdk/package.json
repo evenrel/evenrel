@@ -1,0 +1,14 @@
+{
+  "name": "plystra-auth-sdks",
+  "private": true,
+  "packageManager": "bun@1.3.14",
+  "workspaces": ["js"],
+  "scripts": {
+    "gen": "bun --bun openapi-typescript ../openapi/server.json -o js/src/generated/server.ts",
+    "build": "bun run gen && bun run --filter @plystra/auth-sdk build",
+    "test": "bun run --filter @plystra/auth-sdk test"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0"
+  }
+}

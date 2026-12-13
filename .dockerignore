@@ -13,3 +13,6 @@ web/hosted/src/generated
 web/dist/hosted
 web/**/test-results
 web/**/playwright-report
+sdk/**/node_modules
+sdk/js/dist
+sdk/js/src/generated

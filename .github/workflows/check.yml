@@ -26,6 +26,11 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
+      - name: Set up Node for JavaScript SDK checks
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Run checks
         run: make check
       - name: Install Chromium for hosted sign-in

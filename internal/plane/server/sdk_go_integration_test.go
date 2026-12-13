@@ -20,8 +20,12 @@ import (
 )
 
 func TestGoSDKUsesLiveDecisionsAcrossOutageAndRevocation(t *testing.T) {
+	testSDKLiveDecisions(t, buildSDKConsumer(t, "./testdata/live"))
+}
+
+func testSDKLiveDecisions(t *testing.T, binary string, args ...string) {
+	t.Helper()
 	ctx := t.Context()
-	binary := buildSDKConsumer(t, "./testdata/live")
 	st, authz, member, spaceID, key, sessions := newServerFixture(t)
 	issued, err := sessions.CreateForMember(ctx, "usr_server_actor", member.ID, nil, "test", 1)
 	if err != nil {
@@ -57,7 +61,7 @@ func TestGoSDKUsesLiveDecisionsAcrossOutageAndRevocation(t *testing.T) {
 	output := runSDKConsumer(t, binary, map[string]string{
 		"Issuer": claims.Issuer, "ClientID": claims.Audience, "Endpoint": server.URL, "APIKey": key,
 		"Token": token, "MemberID": member.ID, "SpaceID": spaceID,
-	})
+	}, args...)
 	var count int
 	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs
 		WHERE decision_id = $1 AND action = 'authz.check' AND deny_code = 'UNKNOWN_PERMISSION'
@@ -110,13 +114,13 @@ func buildSDKConsumer(t *testing.T, path string) string {
 	return binary
 }
 
-func runSDKConsumer(t *testing.T, binary string, values map[string]string) string {
+func runSDKConsumer(t *testing.T, binary string, values map[string]string, args ...string) string {
 	t.Helper()
 	input, err := json.Marshal(values)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), binary)
+	cmd := exec.CommandContext(t.Context(), binary, args...)
 	cmd.Stdin = bytes.NewReader(input)
 	output, err := cmd.Output()
 	if err != nil {

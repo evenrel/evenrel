@@ -721,7 +721,12 @@ These settings apply to the identity deployment. The default display name is Eve
 each message whose URL is unset, mail includes the token for manual entry. A deployment's
 OIDC issuer and WebAuthn relying party use their existing configuration.
 
-## Go application backends
+## Application backends
+
+The [JavaScript and TypeScript SDK](sdk/js/README.md) supports application
+access token verification and live single and batch checks on Node and Bun.
+Build it with `cd sdk && bun install --frozen-lockfile && bun run build`.
+Keep the API key and this client on the trusted application server.
 
 The independent [Go SDK](sdk/go/README.md) verifies application access tokens
 against a configured issuer and makes single or batch authorization checks
@@ -768,7 +773,7 @@ neither filenames nor key material. A match or incomplete check exits with
 status 1. Remove any exposed key, rotate it and rebuild. The check excludes
 Git history, untracked files outside the build, and encoded or split secrets.
 
-Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14, Make and Docker. Run `make check`
+Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14, Node 24, Make and Docker. Run `make check`
 from a clean checkout for generated-file consistency, frontend checks and build, lint,
 the application key check, race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
@@ -778,9 +783,14 @@ Run `make go-sdk-check` to check just the Go SDK module, including its tests
 against the published [server contract](openapi/server.json). The full
 `make check` also runs its HTTP and PostgreSQL integration test.
 
+Run `make js-sdk-check` for the JavaScript SDK build, Node and Bun tests
+and real authorization checks against a disposable PostgreSQL deployment.
+The `sdk/` workspace has its own `bun.lock`. The SDK's generated server
+types and `dist/` directory are local build output.
+
 Run `make gen` after changing a migration, query or HTTP type. It uses the pinned Go tools
-and Bun to regenerate the database code, schema snapshot, OpenAPI documents and hosted
-principal types. The hosted types are local build output. Run `(cd web && bun run gen --check)`
+and Bun to regenerate the database code, schema snapshot, OpenAPI documents,
+hosted principal types and JavaScript SDK server types. Run `(cd web && bun run gen --check)`
 to verify the generated types against `openapi/principal.json` without rewriting them.
 
 Run `make web-check` to install the locked dependencies, generate the principal types,

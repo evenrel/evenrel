@@ -1,7 +1,7 @@
 GO ?= go
 SCIM_RACE_TEST = ^TestSCIMDirectoryDeltaThroughPublicProcess$$
 
-.PHONY: gen check web-check web-build go-sdk-check dev test build migrate openapi
+.PHONY: gen check web-check web-build go-sdk-check js-sdk-check dev test build migrate openapi
 .PHONY: check-race check-race-workspace check-race-scim
 
 gen:
@@ -10,6 +10,7 @@ gen:
 	$(GO) run ./internal/tools/schema-snapshot
 	$(GO) run ./internal/tools/openapi
 	cd web && bun install --frozen-lockfile && bun run gen
+	cd sdk && bun install --frozen-lockfile && bun run gen
 
 # Each test package starts its own PostgreSQL container; cap concurrent startups.
 check: export GOFLAGS += -p=4
@@ -18,6 +19,7 @@ check: gen
 	$(MAKE) web-check
 	$(GO) run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted
 	$(MAKE) go-sdk-check
+	$(MAKE) js-sdk-check
 	$(GO) tool golangci-lint run
 	$(MAKE) -j2 check-race
 	$(GO) vet ./...
@@ -46,6 +48,11 @@ go-sdk-check:
 	$(GO) -C sdk/go test -race ./...
 	$(GO) -C sdk/go vet ./...
 	$(GO) tool govulncheck -C sdk/go ./...
+
+js-sdk-check:
+	cd sdk && bun install --frozen-lockfile && bun run build && bun run test
+	node --test sdk/js/test/client.test.mjs
+	$(GO) test -race -tags jssdk ./internal/plane/server -run "^TestJavaScriptSDK" -count=1
 
 dev:
 	docker compose -f docker-compose.dev.yml up --build
