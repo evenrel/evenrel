@@ -48,6 +48,7 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	cli.run(t, "seed", "--id", invoiceID, "--space-id", s.customer.spaceID, "--group-id", s.projectID, "--amount-cents", "12345", "--currency", "USD")
 	cli.run(t, "seed", "--id", rejectedInvoiceID, "--space-id", s.customer.spaceID, "--group-id", s.projectID, "--amount-cents", "12345", "--currency", "USD")
 	cli.run(t, "seed", "--id", revokedInvoiceID, "--space-id", s.customer.spaceID, "--group-id", s.projectID, "--amount-cents", "12345", "--currency", "USD")
+	cli.run(t, "seed", "--id", "inv_other", "--space-id", s.customer.spaceID, "--group-id", s.rootGroupID, "--amount-cents", "12345", "--currency", "USD")
 	// Testcontainers may return localhost. The example requires a literal loopback IP for HTTP.
 	jwks := strings.Replace(f.peerURL, "http://localhost:", "http://127.0.0.1:", 1) + "/.well-known/jwks.json"
 	serverURL := strings.Replace(f.serverURL, "http://localhost:", "http://127.0.0.1:", 1)
@@ -66,6 +67,8 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	}))
 	t.Cleanup(auditProxy.Close)
 	business, stopBusiness := cli.serve(t, issuer, jwks, auditProxy.URL, s.clientID, s.serverKey)
+	auditOrigin := strings.Replace(f.peerURL, "http://localhost:", "http://127.0.0.1:", 1)
+	invoiceReadCLI(t, business, auditOrigin, s.customer.spaceID, invoiceID, s.childToken, s.customer.token)("")
 
 	checked := func(r publicProcessResponse) publicProcessResponse {
 		t.Helper()

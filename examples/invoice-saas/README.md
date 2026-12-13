@@ -68,6 +68,50 @@ billing, and administration. Invoice amounts use positive integers in the
 currency's minor unit. Each invoice records its version, status, and approving
 member.
 
+## Verify reads and audits
+
+Use a disposable customer Space with two groups. Seed `inv_demo` in the invoice
+project and `inv_other` in a different group outside the reader's grant. Both
+invoices must already exist. Confirm that the service key has `auth.authz:check`
+and `auth.audit:write`, allows subject assertions for the audit worker, and
+covers both groups. Keep the server key inside the SaaS.
+
+Run the following from the EvenRel repository root. The example uses PowerShell
+7. Set the two origins and Space ID from trusted deployment configuration.
+Have the secret manager provide short-lived `$invoiceToken` and `$auditToken`
+values in memory. The former is the delegated reader's SaaS access token.
+The latter is a separate EvenRel principal session with `auth.audit:read`
+covering both groups. Do not put tokens in command arguments or log the input.
+
+```powershell
+@{access_token=$invoiceToken; audit_token=$auditToken} | ConvertTo-Json -Compress |
+  go run ./cmd/plystra-auth verify invoice-read --json `
+    --invoice-origin $invoiceOrigin --principal-origin $principalOrigin `
+    --space-id $spaceID --invoice-id inv_demo --denied-invoice-id inv_other
+```
+
+Origins must use HTTPS or HTTP on a literal loopback IP. Redirects are rejected.
+The verifier uses only GET requests. The application and EvenRel record normal
+audit events for these reads. No invoice is approved or changed.
+
+Exit status 0 and `scope=invoice_read` require all five checks to pass.
+
+| Check | Evidence |
+| --- | --- |
+| `anonymous_rejected` | Reading without credentials returns 401 with no invoice. |
+| `authorized_read` | The delegated token reads the expected invoice in the selected Space with a decision ID. |
+| `out_of_scope_rejected` | The same token receives 403 and a distinct decision ID for the other group. |
+| `denial_audit` | Exactly one matching `authz.check` denial records the request, decision, permission and invoice in the other group. |
+| `read_audit` | A successful `invoice.read` receipt matches the allowed request, group, application and member. |
+
+The audit worker runs asynchronously. Only the receipt lookup is retried for
+up to 10 seconds. On failure, exit status 1 carries `error.details.check`
+and `error.details.next_step` in JSON mode. Check the worker and the customer
+Space's audit permissions before retrying a missing receipt. A 503, redirect,
+malformed response or mismatched audit fails verification. The verifier does
+not introduce an outage or exercise the approval write path. Use the integration
+suite for those tests and for the example's JWT and JWKS validation.
+
 ## Business requests
 
 Obtain an access token with `aud=<INVOICE_SAAS_CLIENT_ID>`, then send the request.

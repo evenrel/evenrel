@@ -700,7 +700,23 @@ OIDC issuer and WebAuthn relying party use their existing configuration.
 
 ## Verify a checkout
 
-Install the Go version declared in [go.mod](go.mod), Bun 1.3.14, Make and Docker. Run `make check`
+Run `go run ./cmd/plystra-auth verify --json` to check the route declarations
+compiled into the binary. The command registers the same principal, server and
+operations handlers as `serve`, including the protocol endpoints and JWKS.
+It opens no listeners or database connections. Each listener must have a
+nonempty set of declarations with unique operation names and matching handlers.
+Exit status 0 means those checks passed. The report gives the total `routes`
+and counts by `planes`. A registration or validation failure exits with status 1
+and returns `VALIDATION_FAILED` with a suggested correction in JSON mode.
+
+The scope is `route_declarations` and `integration` is `not_checked`. This
+command does not exercise authorization, validate tokens, scan client bundles,
+or verify a deployed application. For the [Invoice SaaS read check](examples/invoice-saas/README.md#verify-reads-and-audits),
+use `plystra-auth verify invoice-read --json` with trusted origins, two invoices
+and short-lived tokens on standard input. This separate command performs real
+HTTP reads and checks the corresponding audit entries.
+
+Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14, Make and Docker. Run `make check`
 from a clean checkout for generated-file consistency, frontend checks and build, lint,
 race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and

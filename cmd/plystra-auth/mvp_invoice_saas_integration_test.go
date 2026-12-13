@@ -212,6 +212,8 @@ func runInvoiceSaaSScenario(t *testing.T, scenario mvpDelegationScenario, projec
 	if outside.Code != http.StatusForbidden || !strings.Contains(outside.Body.String(), "SCOPE_OUT_OF_BOUNDS") {
 		t.Fatal("SaaS accepted a client-supplied resource group outside delegated authority")
 	}
+	verifyRead := invoiceReadCLI(t, business.URL, principal.URL, scenario.SpaceID, "inv_delegated", childToken, scenario.UserToken)
+	verifyRead("")
 	if denied := request(http.MethodPost, "/invoices/inv_approve/approve", childToken, `{"expected_version":1}`); denied.Code != http.StatusForbidden {
 		t.Fatal("read-only child could approve an invoice")
 	}
@@ -292,6 +294,7 @@ func runInvoiceSaaSScenario(t *testing.T, scenario mvpDelegationScenario, projec
 		t.Fatal("SaaS replay reused a consumed approval")
 	}
 	authUnavailable.Store(true)
+	verifyRead("UNAVAILABLE")
 	if failed := request(http.MethodPost, "/invoices/inv_unavailable/approve", parentToken.AccessToken, `{"expected_version":1}`); failed.Code != http.StatusServiceUnavailable {
 		t.Fatal("SaaS did not fail closed when Auth was unavailable")
 	}
@@ -344,6 +347,7 @@ func runInvoiceSaaSScenario(t *testing.T, scenario mvpDelegationScenario, projec
 	}
 	return func() {
 		t.Helper()
+		verifyRead("VALIDATION_FAILED")
 		denied := request(http.MethodGet, "/invoices/inv_delegated", childToken, "")
 		var body struct {
 			Error struct {

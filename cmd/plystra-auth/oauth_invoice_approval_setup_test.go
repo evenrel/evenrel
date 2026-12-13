@@ -21,6 +21,7 @@ import (
 type oauthInvoiceApprovalSetup struct {
 	customer, publisher                                                                                         processSpaceAdmin
 	customerFactor, appID, clientID, serverKey, projectID, parentID, parentToken, childID, childToken, childKey string
+	rootGroupID                                                                                                 string
 	secrets                                                                                                     []string
 }
 
@@ -131,8 +132,10 @@ func setupPublicInvoiceApproval(t *testing.T, f *publicAuthProcess) oauthInvoice
 	if key.Secret == "" || key.Key.ApplicationID != app.ID || !key.Key.AllowSubjectAssertion || !slices.Equal(key.Key.RestrictTo, restrictions) {
 		t.Fatal("publisher did not obtain its customer-restricted server key")
 	}
-	project := publicProcessData[authorization.Group](t, post(f.principalURL, "/v1/spaces/"+customer.spaceID+"/groups", customer.token, map[string]string{"name": "Invoice project"}))
-	if project.ID == "" || project.SpaceID != customer.spaceID {
+	groups := "/v1/spaces/" + customer.spaceID + "/groups"
+	rootGroup := publicProcessData[authorization.Group](t, post(f.principalURL, groups, customer.token, map[string]string{"name": "Projects"}))
+	project := publicProcessData[authorization.Group](t, post(f.principalURL, groups, customer.token, map[string]string{"name": "Invoice project", "parent_group_id": rootGroup.ID}))
+	if rootGroup.ID == "" || rootGroup.SpaceID != customer.spaceID || project.ID == "" || project.SpaceID != customer.spaceID {
 		t.Fatal("customer project is missing")
 	}
 
@@ -177,7 +180,7 @@ func setupPublicInvoiceApproval(t *testing.T, f *publicAuthProcess) oauthInvoice
 	}
 	return oauthInvoiceApprovalSetup{
 		customer: customer, publisher: publisher, customerFactor: customerFactor, appID: app.ID, clientID: app.ClientID, serverKey: key.Secret, projectID: project.ID,
-		parentID: root.MemberID, parentToken: parent.AccessToken, childID: child.Agent.ID, childToken: delegated.AccessToken, childKey: child.Key,
+		rootGroupID: rootGroup.ID, parentID: root.MemberID, parentToken: parent.AccessToken, childID: child.Agent.ID, childToken: delegated.AccessToken, childKey: child.Key,
 		secrets: append(consentSecrets, publisher.token, publisher.refresh, publisher.password, publisherFactor, customer.token, customer.refresh, customer.password, customerFactor, f.operatorToken, f.operatorSecret,
 			key.Secret, parent.AccessToken, parent.RefreshToken, governance.AccessToken, governance.RefreshToken, child.Key, delegated.AccessToken),
 	}

@@ -35,6 +35,14 @@ assets, logs, and source control. If the integration uses MCP, check before disp
 tools. For approval flows, verify that the approved request is the request executed.
 Collect the request and decision identifiers and relevant audit evidence.
 
+For the Invoice SaaS example, follow [Verify reads and audits](../../examples/invoice-saas/README.md#verify-reads-and-audits).
+Run `plystra-auth verify invoice-read --json` against trusted test origins using
+the documented IDs and credentials on standard input. Check both the denied
+`authz.check` decision and the successful `invoice.read` receipt through
+`GET /v1/spaces/{id}/audit-logs`. Keep the application token separate from
+the audit reader's principal session. The top-level `verify` command alone
+checks only the server's route declarations.
+
 For a production change, prepare a reviewable proposal and use the deployment's
 authorized change process. EvenRel CLI commands and supported options come from the
 matching runtime. Integration-wide verification tooling has its own acceptance.
