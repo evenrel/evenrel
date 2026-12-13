@@ -124,6 +124,11 @@ func (s *Service) SimulateTx(ctx context.Context, q *db.Queries, in CheckRequest
 		return Simulation{}, err
 	}
 	result := Simulation{Before: before, After: after, PolicyVersion: space.PolicyVersion}
+	// An excluded token or owner cannot inspect dormant grants by trying
+	// additions and observing whether the existing scopes covered them.
+	if after.Effect != engine.Allow {
+		return result, nil
+	}
 	position, err := memberPositionTx(ctx, q, member.ID, member.SpaceID)
 	if err != nil {
 		return Simulation{}, err

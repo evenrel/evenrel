@@ -203,6 +203,18 @@ func TestSimulationChecksAgentOwnerAndSpaceEnvelope(t *testing.T) {
 	replace := authorization.SimulationChange{Operation: "replace_agent_grants", Permissions: []string{"self:read"}}
 	input.Body.Changes = []authorization.SimulationChange{replace}
 	preview(input, http.StatusBadRequest)
+	narrow, err := sessions.CreateAgentDelegatedAccess(ctx, created.ID, spaceID, "server-test-client", owner.ID, []string{"self:read"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limited := input
+	limited.Body.Subject = CheckSubject{Token: narrow.AccessToken}
+	limited.Body.Action = "auth.members:read"
+	limited.Body.Changes = []authorization.SimulationChange{{Operation: "grant_permission"}}
+	blocked := preview(limited, http.StatusOK).Body.Data
+	if blocked.Before.DenyCode != "TOKEN_SCOPE_EXCLUDED" || blocked.After.DenyCode != "TOKEN_SCOPE_EXCLUDED" || blocked.GrantScopeAdded || blocked.Changed {
+		t.Fatal("preview disclosed a permission outside the delegated token scope")
+	}
 	input.Body.Subject = CheckSubject{Token: raw}
 	result := preview(input, http.StatusOK).Body.Data
 	if result.After.Decision != "allow" {
@@ -242,7 +254,7 @@ func TestSimulationChecksAgentOwnerAndSpaceEnvelope(t *testing.T) {
 	if _, err := st.Pool.Exec(ctx, `UPDATE authorization_grants SET revoked_at = now() WHERE grantee_member_id=$1`, owner.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := preview(input, http.StatusOK).Body.Data.After.DenyCode; got != "OWNER_ENVELOPE_EXCLUDED" {
-		t.Fatalf("preview bypassed owner, got %s", got)
+	if got := preview(input, http.StatusOK).Body.Data; got.After.DenyCode != "OWNER_ENVELOPE_EXCLUDED" || got.GrantScopeAdded {
+		t.Fatal("preview bypassed owner or disclosed excluded authority")
 	}
 }
