@@ -1,4 +1,4 @@
-import { createEvenRel, EvenRelError } from "@plystra/auth-sdk";
+import { createEvenRel, EvenRelError } from "@evenrel/sdk";
 
 async function exercise() {
   let raw = "";

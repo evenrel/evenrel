@@ -3,13 +3,13 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "plystra-auth-sdks",
+      "name": "evenrel-sdks",
       "devDependencies": {
         "openapi-typescript": "7.13.0",
       },
     },
     "js": {
-      "name": "@plystra/auth-sdk",
+      "name": "@evenrel/sdk",
       "dependencies": {
         "jose": "6.3.1",
         "openapi-fetch": "0.17.0",
@@ -24,7 +24,7 @@
 
     "@babel/helper-validator-identifier": ["@babel/helper-validator-identifier@7.29.17", "", {}, "sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q=="],
 
-    "@plystra/auth-sdk": ["@plystra/auth-sdk@workspace:js"],
+    "@evenrel/sdk": ["@evenrel/sdk@workspace:js"],
 
     "@redocly/ajv": ["@redocly/ajv@8.11.2", "", { "dependencies": { "fast-deep-equal": "^3.1.1", "json-schema-traverse": "^1.0.0", "require-from-string": "^2.0.2", "uri-js-replace": "^1.0.1" } }, "sha512-io1JpnwtIcvojV7QKDUSIuMN/ikdOUd1ReEnUnMKGfDVridQZ31J0MmIuqwuRjWDZfmvr+Q0MqCcfHM2gTivOg=="],
 

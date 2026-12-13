@@ -14,7 +14,7 @@ bun run build
 ```
 
 Use a local package reference to `sdk/js` in your backend and import
-`@plystra/auth-sdk`. The build generates request and response types from
+`@evenrel/sdk`. The build generates request and response types from
 [the server contract](../../openapi/server.json) and writes ESM and type
 declarations to `dist/`. The package has no browser entry point. Do not
 bundle the client or the application key in a browser application.
@@ -29,7 +29,7 @@ must come from trusted deployment settings. It defaults to
 `/.well-known/jwks.json` under the issuer.
 
 ```ts
-import { createEvenRel, type CheckRequest, type Config } from "@plystra/auth-sdk";
+import { createEvenRel, type CheckRequest, type Config } from "@evenrel/sdk";
 
 export function invoiceReader(config: Config) {
   const client = createEvenRel(config);

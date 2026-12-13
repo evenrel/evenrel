@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { test } from "node:test";
-import { createEvenRel, EvenRelError } from "@plystra/auth-sdk";
+import { createEvenRel, EvenRelError } from "@evenrel/sdk";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 const apiKey = randomUUID();
