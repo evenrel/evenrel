@@ -4,6 +4,7 @@ import type { components, paths } from "./generated/principal";
 export type Interaction = components["schemas"]["OidcBrowserState"];
 export type Decision = components["schemas"]["OidcBrowserDecisionInputBody"]["decision"];
 export type Authentication = components["schemas"]["OidcBrowserAuthenticateInputBody"];
+export type SignInMethod = components["schemas"]["OidcBrowserIdentifyInputBody"]["method"];
 type UpstreamAuthorization = components["schemas"]["OidcBrowserSSOInputBody"];
 
 const api = createClient<paths>({ credentials: "same-origin", redirect: "error" });
@@ -66,7 +67,7 @@ export async function verifyEmail(token: string): Promise<void> {
   throw new Error("We could not verify your email. Try again.");
 }
 
-export async function identify(id: string, email: string, method: "password" | "sso"): Promise<Interaction> {
+export async function identify(id: string, email: string, method: SignInMethod): Promise<Interaction> {
   const { data, error, response } = await api.POST("/v1/auth/oidc-interactions/{id}/identify", {
     params: { path: { id } },
     body: { email, method },
@@ -89,12 +90,50 @@ export async function identify(id: string, email: string, method: "password" | "
   return data.data;
 }
 
+export function supportsPasskeys(): boolean {
+  return window.isSecureContext && typeof PublicKeyCredential !== "undefined" &&
+    typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function" &&
+    typeof PublicKeyCredential.prototype.toJSON === "function" && typeof navigator.credentials?.get === "function";
+}
+
+export function passkeyRequest(options: Interaction["passkey_options"], hostname: string): PublicKeyCredentialRequestOptionsJSON {
+  const key = options?.publicKey;
+  if (!key?.challenge || key.rpId !== hostname || key.userVerification !== "required" || key.allowCredentials?.length) {
+    throw new Error("This passkey request is invalid. Restart sign-in from your application.");
+  }
+  // EvenRel issues discoverable challenges for this exact issuer, without account identifiers.
+  return { challenge: key.challenge, rpId: key.rpId, userVerification: key.userVerification, timeout: key.timeout };
+}
+
+export async function requestPasskey(interaction: Interaction, signal: AbortSignal): Promise<Authentication> {
+  const request = passkeyRequest(interaction.passkey_options, window.location.hostname);
+  try {
+    const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(request);
+    const credential = await navigator.credentials.get({ publicKey, signal });
+    signal.throwIfAborted();
+    if (!(credential instanceof PublicKeyCredential)) throw new Error();
+    return { credential: credential.toJSON() };
+  } catch (error) {
+    if (signal.aborted) throw new Error("Passkey sign-in canceled.");
+    if (error instanceof DOMException && error.name === "NotAllowedError") {
+      throw new Error("Passkey sign-in was canceled or timed out. Try again or use your password.");
+    }
+    throw new Error("Your device could not use a passkey. Try again or use your password.");
+  }
+}
+
 export async function authenticate(id: string, body: Authentication): Promise<Interaction> {
   const { data, response } = await api.POST("/v1/auth/oidc-interactions/{id}/authenticate", {
     params: { path: { id } },
     body,
   });
   if (!data) {
+    if (body.credential && response.status === 400) {
+      throw new Error("This passkey request has expired or is no longer valid. Try again.");
+    }
+    if (body.credential && response.status === 401) {
+      throw new Error("This passkey could not be verified for this account. Try again or use your password.");
+    }
     if (response.status === 401) {
       throw new Error(body.mfa_code ? "Check the code and try again." : "Check your password and try again.");
     }

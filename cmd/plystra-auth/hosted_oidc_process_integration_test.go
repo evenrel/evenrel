@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,10 +23,21 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jackc/pgx/v5"
+	"github.com/plystra/auth/internal/audit"
 	"golang.org/x/oauth2"
 )
 
 func TestHostedOIDCThroughPublicProcess(t *testing.T) {
+	runHostedOIDCThroughPublicProcess(t, false)
+}
+
+func TestHostedOIDCPasskeyThroughPublicProcess(t *testing.T) {
+	runHostedOIDCThroughPublicProcess(t, true)
+}
+
+func runHostedOIDCThroughPublicProcess(t *testing.T, passkeys bool) {
+	t.Helper()
 	const jsonType = "application/json"
 	edge := httptest.NewUnstartedServer(nil)
 	t.Cleanup(edge.Close)
@@ -55,30 +67,14 @@ func TestHostedOIDCThroughPublicProcess(t *testing.T) {
 	const deniedEmail = "reader@example.test"
 	publisher := f.registerSpaceAdmin(t, approvedEmail, "Publisher", "publisher")
 	reader := f.registerSpaceAdmin(t, deniedEmail, "Reader", "reader")
-	f.request(f.principalURL, http.MethodPost, "/v1/spaces/"+publisher.spaceID+"/grants",
-		publisher.token, jsonType, "", map[string]any{
-			"grantee": map[string]string{"member_id": publisher.memberID}, "permissions": []string{"auth.applications:manage"},
-			"scope": "space", "anchor_space_id": publisher.spaceID,
-		}, http.StatusOK)
-	factor := publisher.enrollTOTP()
-	registration := map[string]any{
-		"name": "Example Relying Party", "visibility": "private", "redirect_uris": []string{redirect},
-		"manifest_permissions": []string{}, "human_oidc_enabled": true,
-	}
-	proof := maps.Clone(registration)
-	proof["space_id"] = publisher.spaceID
-	f.step(f.principalURL, publisher.token, factor, "applications.register", proof)
-	application := publicProcessData[struct {
-		ClientID string `json:"client_id"`
-	}](t, f.request(f.principalURL, http.MethodPost, "/v1/spaces/"+publisher.spaceID+"/applications",
-		publisher.token, jsonType, "", registration, http.StatusOK))
+	clientID, factor := registerHostedRelyingParty(t, f, publisher, redirect)
 
 	ctx := oidc.ClientContext(t.Context(), edge.Client())
 	provider, err := oidc.NewProvider(ctx, issuer)
 	if err != nil {
 		t.Fatal("discover disposable Auth issuer", err)
 	}
-	oauth := oauth2.Config{ClientID: application.ClientID, Endpoint: provider.Endpoint(), Scopes: []string{"openid", "email"}, RedirectURL: redirect}
+	oauth := oauth2.Config{ClientID: clientID, Endpoint: provider.Endpoint(), Scopes: []string{"openid", "email"}, RedirectURL: redirect}
 	oauth.Endpoint.AuthStyle = oauth2.AuthStyleInParams
 	verifier, nonce, approvedState, deniedState := f.random(), f.random(), f.random(), f.random()
 	authorize := func(state string) string {
@@ -95,14 +91,24 @@ func TestHostedOIDCThroughPublicProcess(t *testing.T) {
 
 	// The browser runs separately and interacts only with Auth's HTTPS principal
 	// listener and the relying party's registered callback.
-	browser := exec.CommandContext(t.Context(), "bun", "run", "browser", "hosted-oidc.spec.ts")
+	spec := "hosted-oidc.spec.ts"
+	var credentials, secrets []string
+	if passkeys {
+		spec = "hosted-passkey.spec.ts"
+		expireFirstPasskeyAttempt(t, f)
+		f.step(f.principalURL, publisher.token, factor, "me.factors.create", map[string]string{"kind": "passkey", "name": "Browser"})
+		credentials = []string{"PLYSTRA_TEST_ENROLL_TOKEN=" + publisher.token}
+		secrets = []string{publisher.token, "[redacted]"}
+	} else {
+		code := f.nextTOTP(factor)
+		credentials = []string{"PLYSTRA_TEST_APPROVE_PASSWORD=" + publisher.password, "PLYSTRA_TEST_APPROVE_TOTP=" + code}
+		secrets = []string{publisher.password, "[redacted]", code, "[redacted]"}
+	}
+	browser := exec.CommandContext(t.Context(), "bun", "run", "browser", spec)
 	browser.Dir = "../../web"
-	code := f.nextTOTP(factor)
 	browser.Env = append(os.Environ(),
 		"PLYSTRA_TEST_APPROVE_URL="+authorize(approvedState),
 		"PLYSTRA_TEST_APPROVE_EMAIL="+approvedEmail,
-		"PLYSTRA_TEST_APPROVE_PASSWORD="+publisher.password,
-		"PLYSTRA_TEST_APPROVE_TOTP="+code,
 		"PLYSTRA_TEST_DENY_URL="+authorize(deniedState),
 		"PLYSTRA_TEST_DENY_EMAIL="+deniedEmail,
 		"PLYSTRA_TEST_DENY_PASSWORD="+reader.password,
@@ -110,8 +116,9 @@ func TestHostedOIDCThroughPublicProcess(t *testing.T) {
 		"PLYSTRA_TEST_SERVER_URL="+f.serverURL,
 		"PLYSTRA_TEST_OPS_URL="+f.opsURL,
 	)
+	browser.Env = append(browser.Env, credentials...)
 	output, err := browser.CombinedOutput()
-	redact := strings.NewReplacer(publisher.password, "[redacted]", reader.password, "[redacted]", code, "[redacted]")
+	redact := strings.NewReplacer(append(secrets, reader.password, "[redacted]")...)
 	if err != nil {
 		t.Fatalf("hosted browser acceptance failed: %v\n%s", err, redact.Replace(string(output)))
 	}
@@ -140,13 +147,67 @@ func TestHostedOIDCThroughPublicProcess(t *testing.T) {
 		t.Fatal("the relying party could not exchange the browser authorization code")
 	}
 	rawID, _ := tokens.Extra("id_token").(string)
-	identity, err := provider.Verifier(&oidc.Config{ClientID: application.ClientID}).Verify(ctx, rawID)
+	identity, err := provider.Verifier(&oidc.Config{ClientID: clientID}).Verify(ctx, rawID)
 	if err != nil || identity.Nonce != nonce || identity.Subject != publisher.userID {
 		t.Fatal("relying party did not receive the signed OIDC identity, audience and original nonce")
 	}
 	info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(tokens))
 	if err != nil || info.Subject != publisher.userID || info.Email != approvedEmail {
 		t.Fatal("the approved identity and email were unavailable to the relying party")
+	}
+	if passkeys {
+		for _, action := range []string{"factor.passkey.begin", "factor.passkey.create", "factor.passkey.sign_in"} {
+			events := publicProcessData[[]audit.Event](t, f.request(f.peerOpsURL, http.MethodGet,
+				"/ops/v1/audit-logs?action="+action, f.operatorToken, "", "", nil, http.StatusOK))
+			if len(events) != 1 || events[0].ActorID != publisher.userID || events[0].Outcome != "success" || events[0].Plane != "principal" {
+				t.Fatalf("expected one successful %s event for the enrolled user", action)
+			}
+		}
+	}
+}
+
+func registerHostedRelyingParty(t *testing.T, f *publicAuthProcess, publisher processSpaceAdmin, redirect string) (clientID, factor string) {
+	t.Helper()
+	const jsonType = "application/json"
+	f.request(f.principalURL, http.MethodPost, "/v1/spaces/"+publisher.spaceID+"/grants",
+		publisher.token, jsonType, "", map[string]any{
+			"grantee": map[string]string{"member_id": publisher.memberID}, "permissions": []string{"auth.applications:manage"},
+			"scope": "space", "anchor_space_id": publisher.spaceID,
+		}, http.StatusOK)
+	factor = publisher.enrollTOTP()
+	registration := map[string]any{
+		"name": "Example Relying Party", "visibility": "private", "redirect_uris": []string{redirect},
+		"manifest_permissions": []string{}, "human_oidc_enabled": true,
+	}
+	proof := maps.Clone(registration)
+	proof["space_id"] = publisher.spaceID
+	f.step(f.principalURL, publisher.token, factor, "applications.register", proof)
+	application := publicProcessData[struct {
+		ClientID string `json:"client_id"`
+	}](t, f.request(f.principalURL, http.MethodPost, "/v1/spaces/"+publisher.spaceID+"/applications",
+		publisher.token, jsonType, "", registration, http.StatusOK))
+	return application.ClientID, factor
+}
+
+func expireFirstPasskeyAttempt(t *testing.T, f *publicAuthProcess) {
+	t.Helper()
+	// Only the first challenge per account expires early in the isolated
+	// fixture. The browser still creates and signs real WebAuthn credentials.
+	owner, err := pgx.Connect(t.Context(), f.database.OwnerURL)
+	if err != nil {
+		t.Fatal("connect to the isolated passkey test database")
+	}
+	defer func() { _ = owner.Close(context.Background()) }()
+	if _, err := owner.Exec(t.Context(), `CREATE FUNCTION expire_first_passkey_attempt() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM sign_in_attempts WHERE method='passkey' AND user_id=NEW.user_id) THEN
+				NEW.expires_at = clock_timestamp() - interval '1 second';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER expire_first_passkey_attempt BEFORE INSERT ON sign_in_attempts
+		FOR EACH ROW WHEN (NEW.method='passkey') EXECUTE FUNCTION expire_first_passkey_attempt()`); err != nil {
+		t.Fatal("configure the isolated passkey expiry fixture")
 	}
 }
 

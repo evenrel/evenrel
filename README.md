@@ -597,8 +597,12 @@ affected keys.
 2. Load the issuer's OpenID configuration from `/.well-known/openid-configuration`.
    Begin a code request with `scope=openid`, unique state and nonce, and a PKCE S256
    challenge. Navigate the user's browser to the advertised authorization endpoint. With an HTTPS
-   issuer and a build that includes the hosted bundle, EvenRel prompts for email, password and any
-   enrolled TOTP factor. For a verified domain that requires SSO, EvenRel sends the user to the
+   issuer and a build that includes the hosted bundle, enter an email and choose **Continue**
+   for password and any enrolled TOTP factor. Browsers with native WebAuthn JSON support
+   also offer **Sign in with a passkey**. Use an existing discoverable passkey registered for
+   this issuer through `POST /v1/me/factors`. After cancellation or expiry, retry with a fresh
+   challenge or choose **Use password instead**. Both start a new interaction for the original
+   application request. For a verified domain that requires SSO, EvenRel sends the user to the
    configured OIDC or SAML provider. When a verified domain offers optional SSO, the user can
    choose **Sign in with your organization** after entering their email address. EvenRel resumes the
    same browser interaction after SSO. The user sees the application name, account and requested
@@ -722,12 +726,21 @@ race-enabled tests, vet and vulnerability checks. Integration tests start dispos
 containers. The race-enabled suite allows 25 minutes per package for the real-time TOTP and
 multi-process tests.
 
-For the hosted page, install Playwright Chromium after `make web-check` and run the browser gates.
+Run `make gen` after changing a migration, query or HTTP type. It uses the pinned Go tools
+and Bun to regenerate the database code, schema snapshot, OpenAPI documents and hosted
+principal types. The hosted types are local build output. Run `(cd web && bun run gen --check)`
+to verify the generated types against `openapi/principal.json` without rewriting them.
+
+Run `make web-check` to install the locked dependencies, generate the principal types,
+typecheck the hosted app, run its unit tests and build it. The command requires the
+`web/` workspace. For the hosted page, install Playwright Chromium after this check and
+run the browser gates.
 The workforce gates start disposable Keycloak instances for OIDC and both SAML request bindings.
 
 ```sh
 (cd web/hosted && bun x playwright install chromium)
 go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
+go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceSAMLReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOptionalSignInFromKeycloak$' -count=1 -timeout=6m

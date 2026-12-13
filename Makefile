@@ -1,12 +1,6 @@
 GO ?= go
 SCIM_RACE_TEST = ^TestSCIMDirectoryDeltaThroughPublicProcess$$
 
-ifeq ($(OS),Windows_NT)
-WEB_CHECK = if exist web (cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build)
-else
-WEB_CHECK = if [ -d web ]; then cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build; fi
-endif
-
 .PHONY: gen check web-check web-build dev test build migrate openapi
 .PHONY: check-race check-race-workspace check-race-scim
 
@@ -15,6 +9,7 @@ gen:
 	$(GO) tool sqlc generate -f examples/invoice-saas/sqlc.yaml
 	$(GO) run ./internal/tools/schema-snapshot
 	$(GO) run ./internal/tools/openapi
+	cd web && bun install --frozen-lockfile && bun run gen
 
 # Each test package starts its own PostgreSQL container; cap concurrent startups.
 check: export GOFLAGS += -p=4
@@ -38,7 +33,7 @@ check-race-scim:
 	$(GO) test -race ./cmd/plystra-auth -p=1 -timeout=25m -run "$(SCIM_RACE_TEST)"
 
 web-check:
-	@$(WEB_CHECK)
+	cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build
 
 web-build:
 	cd web && bun install --frozen-lockfile && bun run build

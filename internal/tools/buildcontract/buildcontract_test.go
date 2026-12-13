@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -14,7 +15,7 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	makefile := string(data)
+	makefile := strings.ReplaceAll(string(data), "\r\n", "\n")
 	for _, required := range []string{
 		"check: gen",
 		"git diff --exit-code",
@@ -32,8 +33,12 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 			t.Errorf("Makefile is missing check gate %q", required)
 		}
 	}
-	if !strings.Contains(makefile, "web-check:") || !strings.Contains(makefile, "bun run typecheck") || !strings.Contains(makefile, "bun run test --run") {
-		t.Error("Makefile is missing the frontend typecheck and test gate")
+	webCheck := "web-check:\n\tcd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build"
+	if !strings.Contains(makefile, webCheck) {
+		t.Error("web-check must require the hosted workspace, typecheck, run tests and build")
+	}
+	if !strings.Contains(makefile, "$(GO) run ./internal/tools/openapi\n\tcd web && bun install --frozen-lockfile && bun run gen") {
+		t.Error("make gen must refresh the hosted client types after the OpenAPI documents")
 	}
 }
 
@@ -59,6 +64,9 @@ func TestRepositoryModuleAndLayoutMatchTechStack(t *testing.T) {
 		"migrations",
 		"schema",
 		"openapi",
+		"web/hosted",
+		"skills/plystra-auth-app",
+		"skills/plystra-auth-admin",
 	} {
 		if info, statErr := os.Stat(filepath.Join(root, directory)); statErr != nil || !info.IsDir() {
 			t.Errorf("tech-stack directory %q is missing", directory)
@@ -115,6 +123,7 @@ func TestCIChecksMinimumAndLatestPostgresImages(t *testing.T) {
 		"PLYSTRA_TEST_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine",
 		"postgres: [17, 18]",
 		"run: make check",
+		"run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1",
 	} {
 		if !strings.Contains(source, required) {
 			t.Errorf("CI workflow is missing %q", required)
@@ -321,6 +330,54 @@ func TestGeneratedOpenAPIRateLimits(t *testing.T) {
 	}
 }
 
+func TestIntegrationSkillsReferencePublishedOperations(t *testing.T) {
+	root := repositoryRoot(t)
+	type methods map[string]json.RawMessage
+	contracts := make(map[string]map[string]methods)
+	for _, plane := range []string{"principal", "server", "ops"} {
+		data, err := os.ReadFile(filepath.Join(root, "openapi", plane+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var document struct {
+			Paths map[string]methods `json:"paths"`
+		}
+		if err := json.Unmarshal(data, &document); err != nil {
+			t.Fatal(err)
+		}
+		contracts[plane] = document.Paths
+	}
+	operation := regexp.MustCompile("`(GET|POST|PATCH|PUT|DELETE) (/[^`? ]+)(?:[?][^`]*)?`")
+	for _, skill := range []string{"plystra-auth-app", "plystra-auth-admin"} {
+		t.Run(skill, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(root, "skills", skill, "SKILL.md"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			examples := operation.FindAllStringSubmatch(string(data), -1)
+			if len(examples) == 0 {
+				t.Fatal("missing HTTP operation examples")
+			}
+			for _, example := range examples {
+				method, path := strings.ToLower(example[1]), example[2]
+				plane := "principal"
+				switch {
+				case strings.HasPrefix(path, "/ops/"):
+					plane = "ops"
+				case strings.HasPrefix(path, "/server/"):
+					plane = "server"
+				}
+				if contracts[plane][path][method] == nil {
+					t.Errorf("%s is missing from the %s OpenAPI document", example[0], plane)
+				}
+				if !strings.Contains(string(data), "](../../openapi/"+plane+".json)") {
+					t.Errorf("%s needs a link to the %s OpenAPI document", example[0], plane)
+				}
+			}
+		})
+	}
+}
+
 func TestSQLCUsesMigrationSchemaAndGeneratedDBOutput(t *testing.T) {
 	root := repositoryRoot(t)
 	config, err := os.ReadFile(filepath.Join(root, "sqlc.yaml"))
@@ -367,7 +424,7 @@ func TestSQLCGeneratesQueriesIntoDomainDBPackages(t *testing.T) {
 	source := string(config)
 	for _, domain := range []string{
 		"account", "session", "space", "audit", "application", "agent", "factor",
-		"member", "grant", "authorization", "store", "operator", "invitation", "idempotency",
+		"member", "grant", "authorization", "store", "operator", "invitation", "approval", "idempotency",
 	} {
 		path := "internal/" + domain + "/db"
 		if !strings.Contains(source, "out: \""+path+"\"") {

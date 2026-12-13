@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
-import { authenticate, continueUpstream, decide, identify, register, startInteraction, startUpstream, verifyEmail, type Decision, type Interaction } from "./authorization";
+import { authenticate, continueUpstream, decide, identify, register, requestPasskey, startInteraction, startUpstream, supportsPasskeys, verifyEmail, type Decision, type Interaction, type SignInMethod } from "./authorization";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -52,7 +52,9 @@ function SignIn({ initial }: { initial: Interaction }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [step, registrationStep]);
   const [pending, setPending] = useState(false);
-  const [identifyingWithSSO, setIdentifyingWithSSO] = useState(false);
+  const [method, setMethod] = useState<SignInMethod>("password");
+  const [passkeyEmail, setPasskeyEmail] = useState("");
+  const [passkeyPrompt, setPasskeyPrompt] = useState<AbortController>();
   const [error, setError] = useState<string>();
 
   async function run(action: () => Promise<void>, returning = false) {
@@ -174,6 +176,55 @@ function SignIn({ initial }: { initial: Interaction }) {
     );
   }
 
+  async function beginSignIn(email: string, selected: SignInMethod) {
+    setMethod(selected);
+    // A browser interaction binds one attempt. Never replay an assertion or switch methods on that attempt.
+    const current = step === "passkey" ? await startInteraction(new URLSearchParams(window.location.search)) : interaction;
+    const next = await identify(current.id, email, selected);
+    if (startUpstream(next)) return;
+    setInteraction(next);
+    if (next.next_step !== "passkey") return;
+    setPasskeyEmail(email);
+    const prompt = new AbortController();
+    setPasskeyPrompt(prompt);
+    const assertion = await requestPasskey(next, prompt.signal).finally(() => setPasskeyPrompt(undefined));
+    setInteraction(await authenticate(next.id, assertion));
+  }
+
+  if (step === "passkey") {
+    return (
+      <>
+        <h1 tabIndex={-1} ref={heading}>Use your passkey</h1>
+        <p>Sign in as <strong>{passkeyEmail}</strong> to continue to <strong>{clientName}</strong>.</p>
+        <div className="passkey-actions">
+          {passkeyPrompt ? (
+            <>
+              <p role="status">Follow the prompt on your device.</p>
+              <Button type="button" className="button button--secondary" onClick={() => passkeyPrompt.abort()}>
+                Cancel
+              </Button>
+            </>
+          ) : pending ? (
+            <p role="status">Checking…</p>
+          ) : (
+            <>
+              {error && <p className="error" role="alert">{error}</p>}
+              <Button type="button" className="button" onClick={() => void run(() => beginSignIn(passkeyEmail, "passkey"))}>
+                Try passkey again
+              </Button>
+              <Button type="button" className="button button--secondary" onClick={() => void run(() => beginSignIn(passkeyEmail, "password"))}>
+                Use password instead
+              </Button>
+              <Button type="button" className="change-email" onClick={() => window.location.reload()}>
+                Use a different email
+              </Button>
+            </>
+          )}
+        </div>
+      </>
+    );
+  }
+
   if (step !== "identify" && step !== "password" && step !== "totp") {
     return (
       <>
@@ -196,19 +247,19 @@ function SignIn({ initial }: { initial: Interaction }) {
     const fields = new FormData(form, event.nativeEvent.submitter);
     const value = fields.get("value");
     if (typeof value === "string" && value) {
-      const method = fields.get("method") === "sso" ? "sso" : "password";
-      if (step === "identify") setIdentifyingWithSSO(method === "sso");
-      if (step !== "identify") form.reset();
+      if (step === "identify") {
+        const selected = fields.get("method");
+        void run(() => beginSignIn(value.trim(), selected === "sso" || selected === "passkey" ? selected : "password"));
+        return;
+      }
+      form.reset();
       void run(async () => {
-        const next = step === "identify"
-          ? await identify(id, value, method)
-          : await authenticate(id, step === "password" ? { password: value } : { mfa_code: value });
-        if (!startUpstream(next)) setInteraction(next);
+        setInteraction(await authenticate(id, step === "password" ? { password: value } : { mfa_code: value }));
       });
     }
   }
 
-  const checkingSSO = pending && step === "identify" && identifyingWithSSO;
+  const checking = pending && step === "identify" ? method : undefined;
   return (
     <>
       <h1 tabIndex={-1} ref={heading}>{step === "totp" ? "Verify it’s you" : "Sign in"}</h1>
@@ -220,11 +271,16 @@ function SignIn({ initial }: { initial: Interaction }) {
           required disabled={pending} {...field} />
         {error && <p className="error" role="alert">{error}</p>}
         <Button type="submit" className="button" disabled={pending}>
-          {pending && !checkingSSO ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
+          {pending && (!checking || checking === "password") ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
         </Button>
         {step === "identify" && (
           <Button type="submit" name="method" value="sso" className="button button--secondary" disabled={pending}>
-            {checkingSSO ? "Checking…" : "Sign in with your organization"}
+            {checking === "sso" ? "Checking…" : "Sign in with your organization"}
+          </Button>
+        )}
+        {step === "identify" && supportsPasskeys() && (
+          <Button type="submit" name="method" value="passkey" className="button button--secondary" disabled={pending}>
+            {checking === "passkey" ? "Checking…" : "Sign in with a passkey"}
           </Button>
         )}
         {step === "identify" && interaction.registration_available && !emailVerified && (

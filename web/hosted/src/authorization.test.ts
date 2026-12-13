@@ -1,5 +1,21 @@
 import { expect, test } from "vitest";
-import { authorizationParameters, upstreamAuthorization } from "./authorization";
+import { authorizationParameters, passkeyRequest, upstreamAuthorization } from "./authorization";
+
+const passkey = { challenge: "cHVibGlj", rpId: "auth.example.test", userVerification: "required", timeout: 60000 };
+
+test("keeps the issuer's discoverable passkey challenge and verification requirement", () => {
+  expect(passkeyRequest({ publicKey: passkey }, passkey.rpId)).toEqual(passkey);
+});
+
+test.each([
+  undefined,
+  { publicKey: { ...passkey, challenge: "" } },
+  { publicKey: { ...passkey, rpId: "example.test" } },
+  { publicKey: { ...passkey, userVerification: "preferred" } },
+  { publicKey: { ...passkey, allowCredentials: [{ id: "foreign", type: "public-key" }] } },
+])("rejects missing, misdirected or non-discoverable passkey options (%#)", (options) => {
+  expect(() => passkeyRequest(options, passkey.rpId)).toThrow("passkey request is invalid");
+});
 
 test("forwards the original authorization parameters without importing request handles", () => {
   const query = new URLSearchParams({

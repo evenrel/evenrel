@@ -33,6 +33,8 @@ jobs:
         run: bun x playwright install --with-deps chromium
       - name: Verify hosted sign-in through an HTTPS browser
         run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
+      - name: Verify passkey enrollment and hosted sign-in in Chromium
+        run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
       - name: Verify hosted workforce sign-in through Keycloak in Chromium
         run: go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
       - name: Verify hosted SAML Redirect and POST through Keycloak in Chromium
