@@ -76,6 +76,19 @@ type approveInstallationInput struct {
 	match          *string
 }
 
+type resumeInstallationInput struct {
+	Authorization  string `header:"Authorization"`
+	ID             string `path:"id"`
+	InstallationID string `path:"ins_id"`
+	IfMatch        string `header:"If-Match" doc:"Single resume_etag from a suspended installation. Stale or malformed values return 412. Omit for unconditional resume."`
+	match          *string
+}
+
+func (in *resumeInstallationInput) Resolve(ctx huma.Context) []error {
+	in.match = route.SingleIfMatch(ctx, in.IfMatch)
+	return nil
+}
+
 func (in *updateApplicationInput) Resolve(ctx huma.Context) []error {
 	in.match = route.SingleIfMatch(ctx, in.IfMatch)
 	return nil
@@ -379,18 +392,20 @@ func (a *API) approveInstallation(ctx context.Context, in *approveInstallationIn
 }
 
 func (a *API) suspendInstallation(ctx context.Context, in *installationLifecycleInput) (*authorizationDataOutput[application.Installation], error) {
-	return a.changeInstallationStatus(ctx, in, "suspend")
+	return a.changeInstallationStatus(ctx, in, "suspend", nil)
 }
 
-func (a *API) resumeInstallation(ctx context.Context, in *installationLifecycleInput) (*authorizationDataOutput[application.Installation], error) {
-	return a.changeInstallationStatus(ctx, in, "resume")
+func (a *API) resumeInstallation(ctx context.Context, in *resumeInstallationInput) (*authorizationDataOutput[application.Installation], error) {
+	return a.changeInstallationStatus(ctx, &installationLifecycleInput{
+		Authorization: in.Authorization, ID: in.ID, InstallationID: in.InstallationID,
+	}, "resume", in.match)
 }
 
 func (a *API) uninstallInstallation(ctx context.Context, in *installationLifecycleInput) (*authorizationDataOutput[application.Installation], error) {
-	return a.changeInstallationStatus(ctx, in, "uninstall")
+	return a.changeInstallationStatus(ctx, in, "uninstall", nil)
 }
 
-func (a *API) changeInstallationStatus(ctx context.Context, in *installationLifecycleInput, action string) (*authorizationDataOutput[application.Installation], error) {
+func (a *API) changeInstallationStatus(ctx context.Context, in *installationLifecycleInput, action string, ifMatch *string) (*authorizationDataOutput[application.Installation], error) {
 	if a.Applications == nil {
 		return nil, apierr.New("UNAVAILABLE", "application installations are unavailable")
 	}
@@ -408,7 +423,7 @@ func (a *API) changeInstallationStatus(ctx context.Context, in *installationLife
 	if err != nil {
 		return nil, err
 	}
-	installation, err := a.Applications.ChangeInstallationStatus(ctx, actor.ID, spaceID, in.InstallationID, action)
+	installation, err := a.Applications.ChangeInstallationStatusIfMatch(ctx, actor.ID, spaceID, in.InstallationID, action, ifMatch)
 	if err != nil {
 		return nil, err
 	}

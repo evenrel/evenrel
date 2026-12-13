@@ -36,6 +36,7 @@ type InstallationReview struct {
 	Installation
 	ApprovablePermissions []string `json:"approvable_permissions" nullable:"false" doc:"Published permissions not yet approved for this installation. Approval requires authority over the entire delta."`
 	ManifestETag          string   `json:"manifest_etag" doc:"Quoted strong ETag for this installation's published and approved permissions. Send unchanged as If-Match when approving."`
+	ResumeETag            string   `json:"resume_etag,omitempty" doc:"Only present while suspended. Send unchanged as If-Match to resume without approving new permissions."`
 }
 
 type InstallableApplication struct {
@@ -306,6 +307,13 @@ func (s *Service) InstallationTarget(ctx context.Context, installationID string)
 }
 
 func (s *Service) ChangeInstallationStatus(ctx context.Context, actorMemberID, spaceID, installationID, action string) (Installation, error) {
+	return s.ChangeInstallationStatusIfMatch(ctx, actorMemberID, spaceID, installationID, action, nil)
+}
+
+func (s *Service) ChangeInstallationStatusIfMatch(ctx context.Context, actorMemberID, spaceID, installationID, action string, ifMatch *string) (Installation, error) {
+	if ifMatch != nil && action != "resume" {
+		return Installation{}, apierr.New("VALIDATION_FAILED", "conditional installation status changes require resume")
+	}
 	if s == nil || s.Store == nil || s.Authorization == nil {
 		return Installation{}, apierr.New("UNAVAILABLE", "application installations are unavailable")
 	}
@@ -329,7 +337,8 @@ func (s *Service) ChangeInstallationStatus(ctx context.Context, actorMemberID, s
 		if err != nil {
 			return err
 		}
-		if _, err := q.LockApplicationForUpdate(ctx, db.LockApplicationForUpdateParams{ApplicationID: identity.ApplicationID}); err != nil {
+		app, err := q.LockApplicationForUpdate(ctx, db.LockApplicationForUpdateParams{ApplicationID: identity.ApplicationID})
+		if err != nil {
 			return err
 		}
 		row, err := q.LockInstallationForLifecycle(ctx, db.LockInstallationForLifecycleParams{
@@ -354,8 +363,15 @@ func (s *Service) ChangeInstallationStatus(ctx context.Context, actorMemberID, s
 			return apierr.New("NOT_FOUND", "installation was not found")
 		}
 		if action == "resume" {
-			if row.ApplicationStatus != "active" {
+			if row.ApplicationStatus != "active" || app.Visibility == "public" && app.ReviewStatus != "approved" {
 				return apierr.New("CONFLICT", "application is not active")
+			}
+			var manifest []string
+			if err := json.Unmarshal(app.ManifestPermissions, &manifest); err != nil {
+				return err
+			}
+			if _, err := reviewLockedInstallation(row, manifest, ifMatch, true); err != nil {
+				return err
 			}
 			if row.Status == "active" && row.MemberStatus == "active" {
 				return installationResult(row, row.Status, &out)

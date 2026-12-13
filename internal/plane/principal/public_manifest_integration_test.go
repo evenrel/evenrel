@@ -117,10 +117,43 @@ func TestInstallationManifestReviewHTTPBindsApprovalToPublishedPermissions(t *te
 		return item
 	}
 	initial := review()
+	if initial.ResumeETag != "" {
+		t.Fatal("active installation advertised a resume validator")
+	}
+	lifecycle := "/" + f.installationID + "/"
+	request(http.MethodPost, lifecycle+"suspend", http.StatusOK)
+	suspended := review()
+	if suspended.ResumeETag != suspended.ManifestETag || suspended.ManifestETag == initial.ManifestETag {
+		t.Fatal("suspension did not issue a state-bound resume validator")
+	}
 	if got := patchApplication(t, f.handler, f.appID, f.token, `{"manifest_permissions":["auth.authz:check","auth.tokens:introspect"]}`); got.Code != http.StatusOK {
 		t.Fatalf("private expansion status=%d", got.Code)
 	}
+	revised := review("auth.tokens:introspect")
+	resume := lifecycle + "resume"
+	for _, matches := range [][]string{
+		{initial.ManifestETag}, {suspended.ResumeETag}, {""}, {"*"}, {"W/" + revised.ResumeETag},
+		{strings.Trim(revised.ResumeETag, `"`)}, {revised.ResumeETag + ", " + suspended.ResumeETag},
+		{revised.ResumeETag, revised.ResumeETag}, {"", revised.ResumeETag},
+	} {
+		if body := request(http.MethodPost, resume, http.StatusPreconditionFailed, matches...); !strings.Contains(body, "PRECONDITION_FAILED") {
+			t.Fatal("stale or malformed resume did not return the expected error code")
+		}
+	}
+	if item := review("auth.tokens:introspect"); item.Status != "suspended" || item.ResumeETag != revised.ManifestETag {
+		t.Fatal("an invalid resume changed installation state")
+	}
+	request(http.MethodPost, resume, http.StatusOK, revised.ResumeETag)
+	request(http.MethodPost, resume, http.StatusPreconditionFailed, revised.ResumeETag)
 	expanded := review("auth.tokens:introspect")
+	if expanded.ResumeETag != "" || expanded.Status != "active" {
+		t.Fatal("resumed installation still advertised a resume validator")
+	}
+	if decision, _, err := f.authz.Check(ctx, authorization.CheckRequest{
+		MemberID: expanded.MemberID, Permission: "auth.tokens:introspect", ResourceSpace: f.spaceID,
+	}); err != nil || decision.Effect != engine.Deny {
+		t.Fatal("resume granted unapproved published permissions")
+	}
 	if initial.ManifestETag == expanded.ManifestETag || !slices.Equal(expanded.ApprovedPermissions, []string{"auth.authz:check"}) {
 		t.Fatal("expansion did not invalidate review or prematurely granted authority")
 	}
@@ -164,6 +197,9 @@ func TestInstallationManifestReviewHTTPBindsApprovalToPublishedPermissions(t *te
 	request(http.MethodPut, endpoint, http.StatusOK, approved.ManifestETag)
 	request(http.MethodPut, endpoint, http.StatusOK)
 	var count int
+	if err := f.store.Pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action='application.installation.resume' AND application_id=$1`, f.appID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("conditional resumes produced %d success audits, error=%v", count, err)
+	}
 	if err := f.store.Pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action='application.installation.approve' AND application_id=$1`, f.appID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("conditional approvals produced %d success audits, error=%v", count, err)
 	}
@@ -201,6 +237,46 @@ func TestInstallationManifestApprovalRechecksVersionAfterPublisherLock(t *testin
 	})
 	if err != nil || check.Effect != engine.Deny {
 		t.Fatalf("stale approval granted an unseen permission: %s, error=%v", check.Effect, err)
+	}
+}
+
+func TestInstallationResumeRechecksApprovedPermissionsAfterLock(t *testing.T) {
+	f := newApplicationListsFixture(t, "human")
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err := f.apps.ChangeInstallationStatus(ctx, f.ownerID, f.spaceID, f.installationID, "suspend"); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []string{"auth.authz:check", "auth.tokens:introspect"}
+	if _, err := f.apps.Update(ctx, f.ownerID, f.appID, application.UpdateInput{ManifestPermissions: &manifest}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := f.apps.ListInstallations(ctx, f.ownerID, f.spaceID)
+	if err != nil || len(items) != 1 || items[0].ResumeETag == "" || len(items[0].ApprovedPermissions) != 1 {
+		t.Fatalf("suspended installation review: %v", err)
+	}
+	tx, err := f.store.BeginIdempotency(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := f.apps.ApproveInstallationManifest(tx.Context(ctx), f.ownerID, f.spaceID, f.installationID, &items[0].ManifestETag); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.apps.ChangeInstallationStatusIfMatch(ctx, f.ownerID, f.spaceID, f.installationID, "resume", &items[0].ResumeETag)
+		done <- err
+	}()
+	waitForGrantIdentityLock(t, ctx, f.store, done)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertPrincipalError(t, <-done, "PRECONDITION_FAILED")
+	after, err := f.apps.ListInstallations(ctx, f.ownerID, f.spaceID)
+	if err != nil || len(after) != 1 || after[0].Status != "suspended" || after[0].ResumeETag == items[0].ResumeETag ||
+		!slices.Equal(after[0].ApprovedPermissions, manifest) {
+		t.Fatalf("stale resume changed the installation or hid the new review: %v", err)
 	}
 }
 

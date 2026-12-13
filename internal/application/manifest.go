@@ -301,10 +301,38 @@ func installationReview(installation Installation, manifest []string) (Installat
 			added = append(added, key)
 		}
 	}
-	return InstallationReview{
+	review := InstallationReview{
 		Installation: installation, ApprovablePermissions: added,
 		ManifestETag: tag,
-	}, nil
+	}
+	if installation.Status == "suspended" {
+		review.ResumeETag = tag
+	}
+	return review, nil
+}
+
+func reviewLockedInstallation(row db.LockInstallationForLifecycleRow, manifest []string, ifMatch *string, resume bool) (InstallationReview, error) {
+	var current Installation
+	if err := installationResult(row, row.Status, &current); err != nil {
+		return InstallationReview{}, err
+	}
+	review, err := installationReview(current, manifest)
+	if err != nil {
+		return InstallationReview{}, err
+	}
+	expected := review.ManifestETag
+	if resume {
+		expected = review.ResumeETag
+	}
+	if ifMatch != nil && (expected == "" || *ifMatch != expected) {
+		return InstallationReview{}, apierr.New("PRECONDITION_FAILED", "Reload the installation and review its current permissions before continuing.")
+	}
+	for _, key := range current.ApprovedPermissions {
+		if !slices.Contains(manifest, key) {
+			return InstallationReview{}, apierr.New("CONFLICT", "installation approvals are out of sync with the application manifest")
+		}
+	}
+	return review, nil
 }
 
 func (s *Service) ApproveInstallationManifest(ctx context.Context, actorMemberID, spaceID, installationID string, ifMatch *string) (Installation, error) {
@@ -353,22 +381,11 @@ func (s *Service) ApproveInstallationManifest(ctx context.Context, actorMemberID
 		if err := json.Unmarshal(app.ManifestPermissions, &manifest); err != nil {
 			return err
 		}
-		var current Installation
-		if err := installationResult(row, row.Status, &current); err != nil {
-			return err
-		}
-		review, err := installationReview(current, manifest)
+		review, err := reviewLockedInstallation(row, manifest, ifMatch, false)
 		if err != nil {
 			return err
 		}
-		if ifMatch != nil && *ifMatch != review.ManifestETag {
-			return apierr.New("PRECONDITION_FAILED", "Reload the installation and review its current permissions before approving.")
-		}
-		for _, key := range current.ApprovedPermissions {
-			if !slices.Contains(manifest, key) {
-				return apierr.New("CONFLICT", "installation approvals are out of sync with the application manifest")
-			}
-		}
+		current := review.Installation
 		if slices.Equal(manifest, current.ApprovedPermissions) {
 			out = current
 			return nil
