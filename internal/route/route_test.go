@@ -281,12 +281,48 @@ func TestMuxRejectsHandlersOutsideRouteRegistry(t *testing.T) {
 }
 
 func TestMuxAcceptsDeclaredJSONAndNonJSONHandlers(t *testing.T) {
+	start := len(Specs())
 	mux := NewMux()
 	api := humago.New(mux, HumaConfig("route mux test", "1.0.0"))
 	Register(api, NewSpec("route.mux.json", http.MethodGet, "/mux-json", Principal, "self:read", []Subject{Human}), func(context.Context, *struct{}) (*struct{}, error) { return &struct{}{}, nil })
 	RegisterNonJSON(mux, NewSpec("route.mux.protocol", http.MethodGet, "/mux-protocol", Principal, "", []Subject{Public}, WithNonJSON()), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	if err := Validate(mux); err != nil {
 		t.Fatalf("Validate returned error for declared handlers: %v", err)
+	}
+	if err := ValidatePlane(mux, Principal, Specs()[start:]); err != nil {
+		t.Fatalf("ValidatePlane returned error for declared handlers: %v", err)
+	}
+}
+
+func TestValidatePlaneRequiresMatchingDeclarationsAndHandlers(t *testing.T) {
+	spec := Declaration{Name: "me", Method: "GET", Path: "/me", Plane: Principal, Subjects: []Subject{User}}
+	otherPath, otherName, otherPlane, incomplete := spec, spec, spec, spec
+	otherPath.Path = "/another"
+	otherName.Name = "another"
+	otherPlane.Plane = Ops
+	incomplete.Subjects = nil
+	for _, tc := range []struct {
+		name     string
+		handlers []string
+		specs    []Declaration
+		want     string
+	}{
+		{"empty", nil, nil, "no route.Spec"},
+		{"incomplete", []string{"GET /me"}, []Declaration{incomplete}, "incomplete"},
+		{"duplicate operation", []string{"GET /me", "GET /another"}, []Declaration{spec, otherPath}, "duplicate operation"},
+		{"duplicate pattern", []string{"GET /me"}, []Declaration{spec, otherName}, "duplicate handler"},
+		{"missing handler", nil, []Declaration{spec}, "has no handler"},
+		{"other listener", []string{"GET /me", "GET /another"}, []Declaration{otherPlane, otherPath}, "has no route.Spec"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := NewMux()
+			for _, pattern := range tc.handlers {
+				mux.Handle(pattern, http.NotFoundHandler())
+			}
+			if err := ValidatePlane(mux, Principal, tc.specs); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ValidatePlane returned %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

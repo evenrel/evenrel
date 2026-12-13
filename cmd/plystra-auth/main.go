@@ -112,17 +112,6 @@ func doctorCommand() *cobra.Command {
 		return nil
 	}}
 }
-func verifyCommand() *cobra.Command {
-	return &cobra.Command{Use: "verify", Short: "verify route declarations and configuration", RunE: func(cmd *cobra.Command, args []string) error {
-		for _, s := range route.Specs() {
-			if s.Name == "" || s.Path == "" {
-				return errors.New("invalid route declaration")
-			}
-		}
-		fmt.Printf("routes: %d\n", len(route.Specs()))
-		return nil
-	}}
-}
 func operatorCommand() *cobra.Command {
 	var userID, email string
 	var passwordStdin bool
@@ -366,18 +355,8 @@ func serve(ctx context.Context) error {
 			})
 		})
 	}
-	principalMux := route.NewMux()
-	serverMux := route.NewMux()
-	opsMux := route.NewMux()
-	pcfg := route.HumaConfig("EvenRel principal", "1.0.0")
-	pcfg.Info.Description = "User and agent authentication"
-	scfg := route.HumaConfig("EvenRel server", "1.0.0")
-	ocfg := route.HumaConfig("EvenRel operations", "1.0.0")
-	principalAPI.Register(humago.New(principalMux, pcfg))
-	protocol.HTTP{Issuer: c.Issuer, HostedOrigin: hostedOrigin, Agents: agentSvc, Accounts: accounts, Applications: apps, Sessions: sessionSvc, Authorization: authorizationSvc, Enterprise: enterpriseSvc}.Register(principalMux)
-	serverAPI.Register(humago.New(serverMux, scfg))
-	opsAPI.Register(humago.New(opsMux, ocfg))
-	registerJWKS(principalMux, sessionSvc)
+	principalMux, serverMux, opsMux := registerPlaneRoutes(principalAPI, serverAPI, opsAPI,
+		protocol.HTTP{Issuer: c.Issuer, HostedOrigin: hostedOrigin, Agents: agentSvc, Accounts: accounts, Applications: apps, Sessions: sessionSvc, Authorization: authorizationSvc, Enterprise: enterpriseSvc})
 	for name, mux := range map[string]*route.Mux{
 		"principal": principalMux,
 		"server":    serverMux,
@@ -502,6 +481,22 @@ func checkReadiness(ctx context.Context, ping, migrations func(context.Context) 
 		return err
 	}
 	return signingKey()
+}
+
+func registerPlaneRoutes(principalAPI *principal.API, serverAPI *server.API, opsAPI *ops.API, protocols protocol.HTTP) (*route.Mux, *route.Mux, *route.Mux) {
+	principalMux := route.NewMux()
+	serverMux := route.NewMux()
+	opsMux := route.NewMux()
+	pcfg := route.HumaConfig("EvenRel principal", "1.0.0")
+	pcfg.Info.Description = "User and agent authentication"
+	scfg := route.HumaConfig("EvenRel server", "1.0.0")
+	ocfg := route.HumaConfig("EvenRel operations", "1.0.0")
+	principalAPI.Register(humago.New(principalMux, pcfg))
+	protocols.Register(principalMux)
+	serverAPI.Register(humago.New(serverMux, scfg))
+	opsAPI.Register(humago.New(opsMux, ocfg))
+	registerJWKS(principalMux, protocols.Sessions)
+	return principalMux, serverMux, opsMux
 }
 
 func registerJWKS(mux route.HandlerMux, sessions *session.Service) {

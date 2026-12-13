@@ -158,9 +158,54 @@ func Validate(mux *Mux) error {
 		declared[spec.Method+" "+spec.Path] = struct{}{}
 	}
 	registry.RUnlock()
+	return mux.validateHandlers(declared)
+}
+
+// ValidatePlane checks both directions for one listener and registration pass.
+// A declaration from a different listener or an earlier pass cannot vouch for it.
+func ValidatePlane(mux *Mux, plane Plane, specs []Declaration) error {
+	if mux == nil {
+		return errors.New("route: nil mux")
+	}
+	declared := make(map[string]struct{})
+	names := make(map[string]struct{})
+	for _, spec := range specs {
+		if spec.Plane != plane {
+			continue
+		}
+		if spec.Name == "" || spec.Method == "" || spec.Path == "" || len(spec.Subjects) == 0 {
+			return errors.New("route: incomplete route.Spec")
+		}
+		if _, ok := names[spec.Name]; ok {
+			return fmt.Errorf("route: duplicate operation %q", spec.Name)
+		}
+		names[spec.Name] = struct{}{}
+		pattern := spec.Method + " " + spec.Path
+		if _, ok := declared[pattern]; ok {
+			return fmt.Errorf("route: duplicate handler %q", pattern)
+		}
+		declared[pattern] = struct{}{}
+	}
+	if len(declared) == 0 {
+		return errors.New("route: no route.Spec declarations")
+	}
+	if err := mux.validateHandlers(declared); err != nil {
+		return err
+	}
 	mux.mu.RLock()
 	defer mux.mu.RUnlock()
-	for pattern := range mux.patterns {
+	for pattern := range declared {
+		if _, ok := mux.patterns[pattern]; !ok {
+			return fmt.Errorf("route: declaration %q has no handler", pattern)
+		}
+	}
+	return nil
+}
+
+func (m *Mux) validateHandlers(declared map[string]struct{}) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for pattern := range m.patterns {
 		if _, ok := declared[pattern]; !ok {
 			return fmt.Errorf("route: handler %q has no route.Spec declaration", pattern)
 		}
