@@ -730,6 +730,16 @@ use `plystra-auth verify invoice-read --json` with trusted origins, two invoices
 and short-lived tokens on standard input. This separate command performs real
 HTTP reads and checks the corresponding audit entries.
 
+To check an existing HTTP or Go SDK denial without replaying the request, run
+`plystra-auth verify authz-denial --json --principal-origin <origin> --space-id <space>`.
+Pipe one JSON object to standard input with a short-lived `audit_token` authorized
+for the target Space, `application_id`, resolved `member_id`, `action`, `resource`
+and the original `decision` object. Use the HTTP response's `data` or the SDK's
+serialized decision. Include `request_id` when available. The command checks
+one matching denial, its policy version and the recorded owner chain using a
+single GET. The audit does not identify the caller's SDK or prove an allow.
+See [the input example and verification limits](https://github.com/plystra/auth-docs/blob/main/mvp-onboarding.md#64-核对已有的授权拒绝).
+
 Install the Go version declared in [go.mod](go.mod), Git 2.45+, Bun 1.3.14, Make and Docker. Run `make check`
 from a clean checkout for generated-file consistency, frontend checks and build, lint,
 race-enabled tests, vet and vulnerability checks. Integration tests start disposable PostgreSQL

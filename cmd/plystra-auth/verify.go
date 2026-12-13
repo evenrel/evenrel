@@ -55,7 +55,7 @@ func verifyCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "write the route report as JSON")
-	cmd.AddCommand(verifyInvoiceReadCommand())
+	cmd.AddCommand(verifyInvoiceReadCommand(), verifyDenialCommand())
 	return cmd
 }
 

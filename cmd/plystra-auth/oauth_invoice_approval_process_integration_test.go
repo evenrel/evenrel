@@ -69,6 +69,7 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	business, stopBusiness := cli.serve(t, issuer, jwks, auditProxy.URL, s.clientID, s.serverKey)
 	auditOrigin := strings.Replace(f.peerURL, "http://localhost:", "http://127.0.0.1:", 1)
 	invoiceReadCLI(t, business, auditOrigin, s.customer.spaceID, invoiceID, s.childToken, s.customer.token)("")
+	verifyHTTPAndSDKDenials(t, f, s, issuer, serverURL, auditOrigin)
 
 	checked := func(r publicProcessResponse) publicProcessResponse {
 		t.Helper()
