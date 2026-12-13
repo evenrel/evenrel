@@ -17,8 +17,8 @@ type KeyInstallationPage struct {
 }
 
 // ListKeyInstallations lists installation roots, not every Space covered by a
-// space_tree installation. Filtering happens before pagination, using the same
-// active-Space and descendant restriction rules as ResolveKeyInstallation.
+// space_tree installation. A descendant flag extends access through its root
+// but never adds other installation roots to the page.
 func (s *Service) ListKeyInstallations(ctx context.Context, key Key, cursor string, limit int) (KeyInstallationPage, error) {
 	if s == nil || s.Store == nil {
 		return KeyInstallationPage{}, apierr.New("UNAVAILABLE", "application installations are unavailable")

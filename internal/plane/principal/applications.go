@@ -2,6 +2,7 @@ package principal
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -41,9 +42,18 @@ type updateApplicationInput struct {
 	}
 }
 
+type installableApplicationsInput struct {
+	Authorization string `header:"Authorization"`
+	ID            string `path:"id"`
+	Scope         string `query:"scope" default:"space" enum:"space,space_tree,group,group_tree"`
+	AnchorGroupID string `query:"anchor_group_id" maxLength:"128" doc:"Required only for group and group_tree."`
+}
+
 type installApplicationInput struct {
 	Authorization string `header:"Authorization"`
 	ID            string `path:"id"`
+	IfMatch       string `header:"If-Match" doc:"Single manifest_etag from the installable applications list. A stale or malformed value returns 412. Omit for unconditional installation."`
+	match         *string
 	Body          struct {
 		ApplicationID string `json:"application_id"`
 		Scope         string `json:"scope,omitempty" enum:"space,space_tree,group,group_tree"`
@@ -55,6 +65,42 @@ type installationLifecycleInput struct {
 	Authorization  string `header:"Authorization"`
 	ID             string `path:"id"`
 	InstallationID string `path:"ins_id"`
+}
+
+type approveInstallationInput struct {
+	Authorization  string `header:"Authorization"`
+	ID             string `path:"id"`
+	InstallationID string `path:"ins_id"`
+	IfMatch        string `header:"If-Match" doc:"Single manifest_etag from the installation list. A stale or malformed value returns 412. Omit for unconditional approval."`
+	match          *string
+}
+
+func installationMatch(ctx huma.Context, header string) *string {
+	// The ordinary header binding loses empty and repeated fields. Only a
+	// genuinely absent If-Match can request an unconditional approval.
+	var count int
+	ctx.EachHeader(func(name, _ string) {
+		if strings.EqualFold(name, "If-Match") {
+			count++
+		}
+	})
+	if count == 0 {
+		return nil
+	}
+	if count > 1 {
+		header = ""
+	}
+	return &header
+}
+
+func (in *installApplicationInput) Resolve(ctx huma.Context) []error {
+	in.match = installationMatch(ctx, in.IfMatch)
+	return nil
+}
+
+func (in *approveInstallationInput) Resolve(ctx huma.Context) []error {
+	in.match = installationMatch(ctx, in.IfMatch)
+	return nil
 }
 
 type applicationKeyPathInput struct {
@@ -123,6 +169,7 @@ func (a *API) registerApplicationRoutes(api huma.API) {
 	route.Register(api, route.NewSpec("applications.list", "GET", "/v1/spaces/{id}/applications", route.Principal, "auth.applications:manage", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.listApplications)
 	route.Register(api, route.NewSpec("applications.register", "POST", "/v1/spaces/{id}/applications", route.Principal, "auth.applications:manage", []route.Subject{route.HumanAgent}, route.WithStepUp()), a.registerApplication)
 	route.Register(api, route.NewSpec("applications.update", "PATCH", "/v1/applications/{app_id}", route.Principal, "auth.applications:manage", []route.Subject{route.HumanAgent}), a.updateApplication)
+	route.Register(api, route.NewSpec("installable_applications.list", "GET", "/v1/spaces/{id}/installable-applications", route.Principal, "auth.applications:manage", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.listInstallableApplications)
 	route.Register(api, route.NewSpec("installations.list", "GET", "/v1/spaces/{id}/installations", route.Principal, "auth.members:read", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.listInstallations)
 	route.Register(api, route.NewSpec("installations.create", "POST", "/v1/spaces/{id}/installations", route.Principal, "auth.applications:manage", []route.Subject{route.HumanAgent}, route.WithStepUp(), route.WithAuthoritativeCheck()), a.installApplication)
 	route.Register(api, route.NewSpec("installations.approve", "PUT", "/v1/spaces/{id}/installations/{ins_id}/approvals", route.Principal, "auth.applications:manage", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck()), a.approveInstallation)
@@ -245,7 +292,27 @@ func (a *API) revokeApplicationKey(ctx context.Context, in *revokeApplicationKey
 	return out, nil
 }
 
-func (a *API) listInstallations(ctx context.Context, in *applicationsPathInput) (*authorizationDataOutput[[]application.Installation], error) {
+func (a *API) listInstallableApplications(ctx context.Context, in *installableApplicationsInput) (*authorizationDataOutput[[]application.InstallableApplication], error) {
+	if a.Applications == nil {
+		return nil, apierr.New("UNAVAILABLE", "application listing is unavailable")
+	}
+	if err := application.ValidateInstallationTarget(in.Scope, in.AnchorGroupID); err != nil {
+		return nil, err
+	}
+	actor, ctx, err := a.actorForNode(ctx, in.Authorization, in.ID, in.AnchorGroupID, "auth.applications:manage")
+	if err != nil {
+		return nil, err
+	}
+	items, err := a.Applications.ListInstallable(ctx, actor.ID, in.ID, in.Scope, in.AnchorGroupID)
+	if err != nil {
+		return nil, err
+	}
+	out := &authorizationDataOutput[[]application.InstallableApplication]{}
+	out.Body.Data = items
+	return out, nil
+}
+
+func (a *API) listInstallations(ctx context.Context, in *applicationsPathInput) (*authorizationDataOutput[[]application.InstallationReview], error) {
 	if a.Applications == nil {
 		return nil, apierr.New("UNAVAILABLE", "application installations are unavailable")
 	}
@@ -257,7 +324,7 @@ func (a *API) listInstallations(ctx context.Context, in *applicationsPathInput) 
 	if err != nil {
 		return nil, err
 	}
-	out := &authorizationDataOutput[[]application.Installation]{}
+	out := &authorizationDataOutput[[]application.InstallationReview]{}
 	out.Body.Data = items
 	return out, nil
 }
@@ -270,11 +337,8 @@ func (a *API) installApplication(ctx context.Context, in *installApplicationInpu
 	if scope == "" {
 		scope = "space"
 	}
-	if scope != "space" && scope != "space_tree" && scope != "group" && scope != "group_tree" {
-		return nil, apierr.New("VALIDATION_FAILED", "installation scope is invalid")
-	}
-	if (scope == "group" || scope == "group_tree") != (in.Body.AnchorGroupID != "") {
-		return nil, apierr.New("VALIDATION_FAILED", "anchor_group_id is required only for group and group_tree installations")
+	if err := application.ValidateInstallationTarget(scope, in.Body.AnchorGroupID); err != nil {
+		return nil, err
 	}
 	actor, ctx, err := a.actorForNode(ctx, in.Authorization, in.ID, in.Body.AnchorGroupID, "auth.applications:manage")
 	if err != nil {
@@ -290,7 +354,7 @@ func (a *API) installApplication(ctx context.Context, in *installApplicationInpu
 	if err != nil {
 		return nil, err
 	}
-	installed, err := a.Applications.Install(ctx, actor.ID, in.Body.ApplicationID, in.ID, scope, in.Body.AnchorGroupID)
+	installed, err := a.Applications.InstallIfMatch(ctx, actor.ID, in.Body.ApplicationID, in.ID, scope, in.Body.AnchorGroupID, in.match)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +363,7 @@ func (a *API) installApplication(ctx context.Context, in *installApplicationInpu
 	return out, nil
 }
 
-func (a *API) approveInstallation(ctx context.Context, in *installationLifecycleInput) (*authorizationDataOutput[application.Installation], error) {
+func (a *API) approveInstallation(ctx context.Context, in *approveInstallationInput) (*authorizationDataOutput[application.Installation], error) {
 	if a.Applications == nil {
 		return nil, apierr.New("UNAVAILABLE", "application installations are unavailable")
 	}
@@ -317,7 +381,7 @@ func (a *API) approveInstallation(ctx context.Context, in *installationLifecycle
 	if err != nil {
 		return nil, err
 	}
-	installation, err := a.Applications.ApproveInstallationManifest(ctx, actor.ID, spaceID, in.InstallationID)
+	installation, err := a.Applications.ApproveInstallationManifest(ctx, actor.ID, spaceID, in.InstallationID, in.match)
 	if err != nil {
 		return nil, err
 	}

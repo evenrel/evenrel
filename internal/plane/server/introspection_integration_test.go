@@ -17,8 +17,27 @@ import (
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/security"
+	"github.com/plystra/auth/internal/session"
 	"github.com/plystra/auth/internal/store"
 )
+
+func humanIntrospectionToken(t *testing.T, sessions *session.Service, memberID string) (string, string) {
+	t.Helper()
+	userSession, err := sessions.CreateForMember(t.Context(), "usr_server_actor", memberID, nil, "test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := sessions.Signer.Verify(userSession.AccessToken, time.Now().UTC(), security.DefaultApplicationAudience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims.Audience = "server-test-client"
+	token, err := sessions.Signer.Sign(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, userSession.SessionID
+}
 
 func TestIntrospectionHTTPReturnsCurrentAgentAndHumanIdentity(t *testing.T) {
 	ctx := context.Background()
@@ -91,21 +110,9 @@ func TestIntrospectionHTTPReturnsCurrentAgentAndHumanIdentity(t *testing.T) {
 			if selected {
 				memberID = owner.ID
 			}
-			userSession, err := sessions.CreateForMember(ctx, "usr_server_actor", memberID, nil, "test", 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			userClaims, err := sessions.Signer.Verify(userSession.AccessToken, time.Now().UTC(), security.DefaultApplicationAudience)
-			if err != nil {
-				t.Fatal(err)
-			}
-			userClaims.Audience = "server-test-client"
-			userToken, err := sessions.Signer.Sign(userClaims)
-			if err != nil {
-				t.Fatal(err)
-			}
+			userToken, sessionID := humanIntrospectionToken(t, sessions, memberID)
 			identity := readIntrospection(t, request(key, userToken))
-			if !identity.Active || identity.Subject != "usr_server_actor" || identity.UserID != "usr_server_actor" || identity.SessionID != userSession.SessionID || identity.MemberID != memberID || len(identity.OwnerChain) != 0 {
+			if !identity.Active || identity.Subject != "usr_server_actor" || identity.UserID != "usr_server_actor" || identity.SessionID != sessionID || identity.MemberID != memberID || len(identity.OwnerChain) != 0 {
 				t.Fatalf("human identity = %+v", identity)
 			}
 			if selected && (identity.MemberType != "human" || identity.SpaceID != spaceID) || !selected && (identity.MemberType != "" || identity.SpaceID != "") {
@@ -308,6 +315,114 @@ func TestIntrospectionHTTPEnforcesKeyScopeAndLiveInstallationForAllAgentCredenti
 	if response := request(key, agentKey); response.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked caller key status = %d", response.Code)
 	}
+}
+
+func TestIntrospectionHTTPTracksRestrictedInstallationRootsAcrossReinstall(t *testing.T) {
+	ctx := t.Context()
+	st, authz, publisher, rootID, rootOnly, sessions := newServerFixture(t)
+	apps := &application.Service{Store: st, Authorization: authz, HMACKeys: [][]byte{[]byte(strings.Repeat("s", 32))}}
+	agents := &agent.Service{Store: st}
+	api := &API{Applications: apps, Authorization: authz, Agents: agents, Sessions: sessions}
+	inspect, discover := introspectionHTTP(t, api), discoveryHTTP(t, api)
+	const appID = "app_server_test"
+	current := readDiscoveryInstallations(t, discover("/server/v1/installations", rootOnly, nil))
+	if len(current.Body.Data) != 1 {
+		t.Fatal("expected one initial installation")
+	}
+	if _, err := apps.ChangeInstallationStatus(ctx, publisher.ID, rootID, current.Body.Data[0].ID, "uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	child, owner, err := authz.CreateSpace(ctx, "usr_server_actor", "Customer", "introspect-customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, "UPDATE spaces SET parent_id = $1 WHERE id = $2", rootID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO authorization_grants
+		(id, space_id, permission_keys, grantee_member_id, scope, anchor_space_id, granted_by)
+		VALUES ('grt_child_manage', $1, '["auth.applications:manage"]'::jsonb, $2, 'space', $1, $2)`, child.ID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := apps.Install(ctx, publisher.ID, appID, rootID, "space_tree", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, original, err := apps.CreateManagedKey(ctx, publisher.ID, appID, application.CreateManagedKeyInput{
+		Name: "publisher-tree", ExpiresAt: time.Now().Add(time.Hour), Grants: []string{"auth.tokens:introspect"},
+		RestrictTo: []application.KeyRestriction{{SpaceID: rootID, IncludeDescendants: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rotated, err := apps.RotateManagedKey(ctx, publisher.ID, appID, key.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, agentKey, err := agents.Create(ctx, agent.CreateInput{OwnerMemberID: owner.ID, Name: "customer-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := sessions.CreateAgentAccess(ctx, created.ID, child.ID, "server-test-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	human, _ := humanIntrospectionToken(t, sessions, owner.ID)
+	checkChild := func(raw string, allowed bool) {
+		t.Helper()
+		for _, token := range []string{human, agentKey, access.AccessToken} {
+			response := inspect(raw, token)
+			if allowed {
+				result := readIntrospection(t, response)
+				if !result.Active || result.SpaceID != child.ID {
+					t.Fatal("a covered credential lost the child Space")
+				}
+			} else {
+				assertInactiveIntrospection(t, response)
+			}
+		}
+	}
+	checkChild(rootOnly, false)
+	checkTree := func(active bool) {
+		t.Helper()
+		for _, raw := range []string{original.Value(), rotated.Value()} {
+			visible := readDiscoveryInstallations(t, discover("/server/v1/installations", raw, nil)).Body.Data
+			if active && (len(visible) != 1 || visible[0].ID != tree.ID) || !active && len(visible) != 0 {
+				t.Error("key discovered an installation outside its permitted roots")
+			}
+			checkChild(raw, active)
+		}
+	}
+	checkTree(true)
+	for _, action := range []string{"suspend", "resume", "uninstall"} {
+		if _, err := apps.ChangeInstallationStatus(ctx, publisher.ID, rootID, tree.ID, action); err != nil {
+			t.Fatal(err)
+		}
+		checkTree(action == "resume")
+	}
+	independent, err := apps.InstallSpace(ctx, owner.ID, appID, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkTree(false)
+	_, childKey, err := apps.CreateManagedKey(ctx, publisher.ID, appID, application.CreateManagedKeyInput{
+		Name: "customer", ExpiresAt: time.Now().Add(time.Hour), Grants: []string{"auth.tokens:introspect"},
+		RestrictTo: []application.KeyRestriction{{SpaceID: child.ID}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkChild(childKey.Value(), true)
+	if _, err := apps.ChangeInstallationStatus(ctx, owner.ID, child.ID, independent.ID, "uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err = apps.Install(ctx, publisher.ID, appID, rootID, "space_tree", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkChild(childKey.Value(), false)
+	checkChild(rootOnly, false)
+	checkTree(true)
 }
 
 func TestIntrospectionHTTPRejectsInvalidExpiredAndRevokedAgentKeys(t *testing.T) {

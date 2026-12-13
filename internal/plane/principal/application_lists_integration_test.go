@@ -82,7 +82,7 @@ func (f applicationListsFixture) request(ctx context.Context, list string) *http
 }
 
 func applicationListPermission(list string) string {
-	if list == "applications" {
+	if list == "applications" || list == "installable-applications" {
 		return "auth.applications:manage"
 	}
 	return "auth.members:read"
@@ -136,7 +136,7 @@ func TestApplicationListsHTTPUsesCurrentAuthority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, list := range []string{"applications", "installations"} {
+				for _, list := range []string{"applications", "installations", "installable-applications"} {
 					request := authorization.CheckRequest{MemberID: f.actorID, Permission: applicationListPermission(list), ResourceSpace: f.spaceID}
 					if change == "token_scope" {
 						request.TokenScopes = []string{"auth.authz:check"}
@@ -147,11 +147,22 @@ func TestApplicationListsHTTPUsesCurrentAuthority(t *testing.T) {
 					}
 					out := f.request(ctx, list)
 					if change == "active" || change == "deprecated" {
-						id := f.appID
-						if list == "installations" {
-							id = f.installationID
+						expected := f.appID
+						switch list {
+						case "applications":
+							var published struct {
+								Data []application.PublishedApplication `json:"data"`
+							}
+							if json.Unmarshal(out.Body.Bytes(), &published) != nil || len(published.Data) != 1 ||
+								published.Data[0].TokenEndpointAuthMethod != "none" || strings.Contains(out.Body.String(), `"client_secret"`) {
+								t.Fatalf("%s publisher metadata did not describe the public client safely", kind)
+							}
+						case "installations":
+							expected = f.installationID
+						case "installable-applications":
+							expected = `"data":[]`
 						}
-						if decision.Effect != engine.Allow || out.Code != http.StatusOK || !strings.Contains(out.Body.String(), id) {
+						if decision.Effect != engine.Allow || out.Code != http.StatusOK || !strings.Contains(out.Body.String(), expected) {
 							t.Fatalf("%s active authority denied: check=%s HTTP=%d", list, decision.Code, out.Code)
 						}
 					} else if decision.Effect != engine.Deny || out.Code != http.StatusForbidden || !strings.Contains(out.Body.String(), `"code":"`+decision.Code+`"`) || strings.Contains(out.Body.String(), `"data"`) {
@@ -175,9 +186,9 @@ func TestApplicationListsHTTPRequiresEachListsOwnPermission(t *testing.T) {
 					t.Fatal(err)
 				}
 				seedTestInlineGrant(t, f.store, f.spaceID, f.ownerID, f.actorID, applicationListPermission(allowed))
-				for _, list := range []string{"applications", "installations"} {
+				for _, list := range []string{"applications", "installations", "installable-applications"} {
 					want := http.StatusForbidden
-					if list == allowed {
+					if list == allowed || allowed == "applications" && list == "installable-applications" {
 						want = http.StatusOK
 					}
 					out := f.request(ctx, list)
@@ -187,6 +198,221 @@ func TestApplicationListsHTTPRequiresEachListsOwnPermission(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestInstallableApplicationsRestrictsPublishedManifestsAndOverlappingScopes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, authz, apps, ownerID, spaceID, sessions, handler, appID := installationFixture(t, []string{"auth.authz:check"})
+	root := applicationListsFixture{handler: handler, spaceID: spaceID, token: manifestToken(t, sessions, ownerID)}
+	customer, owner, err := authz.CreateSpace(ctx, "usr_principal_actor", "Other customer", "installable-customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedTestInlineGrant(t, st, customer.ID, owner.ID, owner.ID, "auth.applications:manage")
+	other := applicationListsFixture{handler: handler, spaceID: customer.ID, token: manifestToken(t, sessions, owner.ID)}
+	list := func(f applicationListsFixture, query string, ids ...string) []application.InstallableApplication {
+		t.Helper()
+		response := f.request(ctx, "installable-applications"+query)
+		var result struct {
+			Data []application.InstallableApplication `json:"data"`
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.Data == nil || len(result.Data) != len(ids) {
+			t.Fatalf("candidate list status=%d count=%d want=%d", response.Code, len(result.Data), len(ids))
+		}
+		for _, hidden := range []string{"space_id", "client_id", "redirect_uris", "pending_manifest", "auth.audit:write", "review_status", "client_secret", "token_endpoint_auth_method"} {
+			if strings.Contains(response.Body.String(), hidden) {
+				t.Fatalf("candidate list exposed %s", hidden)
+			}
+		}
+		for index, item := range result.Data {
+			if item.ID != ids[index] || item.Name == "" || !slices.Equal(item.ManifestPermissions, []string{"auth.authz:check"}) || len(item.ManifestETag) != 66 {
+				t.Fatalf("unexpected candidate at position %d", index)
+			}
+		}
+		return result.Data
+	}
+	if _, err := apps.Register(ctx, ownerID, application.RegisterInput{
+		SpaceID: spaceID, Name: "Sign-in only", ManifestPermissions: []string{}, HumanOIDCEnabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	public, err := apps.Register(ctx, ownerID, application.RegisterInput{
+		SpaceID: spaceID, Name: "Accounting", ManifestPermissions: []string{"auth.authz:check"}, Visibility: "public",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list(root, "", appID)
+	list(other, "")
+	if _, err := st.Pool.Exec(ctx, `UPDATE applications SET review_status='approved', manifest_permissions=pending_manifest_permissions,
+		pending_manifest_permissions=NULL WHERE id=$1`, public.ID); err != nil {
+		t.Fatal(err)
+	}
+	rootApps := list(root, "", public.ID, appID)
+	customerApps := list(other, "", public.ID)
+	if rootApps[0].ManifestETag == customerApps[0].ManifestETag || customerApps[0].Visibility != "public" || rootApps[1].Visibility != "private" {
+		t.Fatal("candidate review was not bound to the customer or had an invalid visibility")
+	}
+	if got := patchApplication(t, handler, public.ID, root.token, `{"manifest_permissions":["auth.audit:write"]}`); got.Code != http.StatusOK {
+		t.Fatalf("proposing a public change: status=%d", got.Code)
+	}
+	if list(other, "", public.ID)[0].ManifestETag != customerApps[0].ManifestETag {
+		t.Fatal("unpublished proposal affected the installation ETag")
+	}
+	if _, err := st.Pool.Exec(ctx, `UPDATE applications SET status='suspended' WHERE id=$1`, public.ID); err != nil {
+		t.Fatal(err)
+	}
+	list(other, "")
+	if _, err := st.Pool.Exec(ctx, `UPDATE spaces SET parent_id=$1 WHERE id=$2`, spaceID, customer.ID); err != nil {
+		t.Fatal(err)
+	}
+	list(other, "", appID)
+	child, err := apps.InstallSpace(ctx, owner.ID, appID, customer.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list(other, "")
+	list(root, "", appID)
+	list(root, "?scope=space_tree")
+	if _, err := apps.ChangeInstallationStatus(ctx, owner.ID, customer.ID, child.ID, "uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	tree := list(root, "?scope=space_tree", appID)
+	installed, err := apps.InstallIfMatch(ctx, ownerID, appID, spaceID, "space_tree", "", &tree[0].ManifestETag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list(other, "")
+	if _, err := apps.ChangeInstallationStatus(ctx, ownerID, spaceID, installed.ID, "suspend"); err != nil {
+		t.Fatal(err)
+	}
+	list(root, "")
+	list(other, "")
+	if _, err := apps.ChangeInstallationStatus(ctx, ownerID, spaceID, installed.ID, "uninstall"); err != nil {
+		t.Fatal(err)
+	}
+	list(other, "", appID)
+	for _, status := range []string{"deprecated", "disabled"} {
+		if _, err := st.Pool.Exec(ctx, `UPDATE permissions SET status=$1 WHERE key='auth.authz:check'`, status); err != nil {
+			t.Fatal(err)
+		}
+		list(root, "")
+	}
+	if _, err := st.Pool.Exec(ctx, `UPDATE permissions SET status='active', principal_kinds='["human"]' WHERE key='auth.authz:check'`); err != nil {
+		t.Fatal(err)
+	}
+	list(root, "")
+}
+
+func TestInstallableApplicationsConditionalInstallPreservesStepUpAndBindsGroup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, _, apps, actorID, spaceID, sessions, handler, appID := installationFixture(t, []string{"auth.authz:check"})
+	installationGroups(t, st, spaceID)
+	tokens, err := sessions.CreateForMember(ctx, "usr_principal_actor", actorID, nil, "test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := applicationListsFixture{handler: handler, spaceID: spaceID, token: tokens.AccessToken}
+	for _, query := range []string{"?scope=group", "?scope=group_tree", "?scope=invalid", "?scope=space&anchor_group_id=grp_install_root"} {
+		if out := f.request(ctx, "installable-applications"+query); out.Code != http.StatusBadRequest || strings.Contains(out.Body.String(), `"data"`) {
+			t.Fatalf("invalid target %s status=%d", query, out.Code)
+		}
+	}
+	tag := func(query string) string {
+		t.Helper()
+		out := f.request(ctx, "installable-applications"+query)
+		var result struct {
+			Data []application.InstallableApplication `json:"data"`
+		}
+		if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &result) != nil || len(result.Data) != 1 || result.Data[0].ID != appID {
+			t.Fatalf("group discovery %s failed: status=%d", query, out.Code)
+		}
+		return result.Data[0].ManifestETag
+	}
+	const query = "?scope=group_tree&anchor_group_id=grp_install_root"
+	old := tag(query)
+	next := []string{"auth.authz:check", "auth.tokens:introspect"}
+	if _, err := apps.Update(ctx, actorID, appID, application.UpdateInput{ManifestPermissions: &next}); err != nil {
+		t.Fatal(err)
+	}
+	current := tag(query)
+	payload := map[string]any{"application_id": appID, "scope": "group_tree", "anchor_group_id": "grp_install_root"}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload["space_id"] = spaceID
+	seedStepUpProof(t, st, tokens.SessionID, "installations.create", payload)
+	post := func(matches ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/spaces/"+spaceID+"/installations", strings.NewReader(string(body)))
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("Content-Type", "application/json")
+		for _, match := range matches {
+			req.Header.Add("If-Match", match)
+		}
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, req)
+		return out
+	}
+	for _, matches := range [][]string{
+		{old}, {""}, {"*"}, {current, current}, {tag("")},
+		{tag("?scope=group&anchor_group_id=grp_install_root")}, {tag("?scope=group_tree&anchor_group_id=grp_install_other")},
+	} {
+		out := post(matches...)
+		if out.Code != http.StatusPreconditionFailed || !strings.Contains(out.Body.String(), "PRECONDITION_FAILED") {
+			t.Fatalf("stale or mismatched installation request status=%d", out.Code)
+		}
+	}
+	if rows, err := apps.ListInstallations(ctx, actorID, spaceID); err != nil || len(rows) != 0 {
+		t.Fatalf("rejected conditional install persisted an installation: %v", err)
+	}
+	out := post(current)
+	var result struct {
+		Data application.Installation `json:"data"`
+	}
+	if out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &result) != nil ||
+		!slices.Equal(result.Data.ApprovedPermissions, next) || result.Data.AnchorGroupID != "grp_install_root" {
+		t.Fatalf("conditional install did not preserve step-up for the selected scope: status=%d", out.Code)
+	}
+}
+
+func TestInstallableApplicationsRechecksVersionAfterPublisherLock(t *testing.T) {
+	t.Parallel()
+	st, _, apps, actorID, spaceID, _, _, appID := installationFixture(t, []string{"auth.authz:check"})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	items, err := apps.ListInstallable(ctx, actorID, spaceID, "space", "")
+	if err != nil || len(items) != 1 {
+		t.Fatalf("initial installation review: %v", err)
+	}
+	publisher, err := st.BeginIdempotency(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = publisher.Rollback(context.Background()) }()
+	expanded := []string{"auth.authz:check", "auth.tokens:introspect"}
+	if _, err := apps.Update(publisher.Context(ctx), actorID, appID, application.UpdateInput{ManifestPermissions: &expanded}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := apps.InstallIfMatch(ctx, actorID, appID, spaceID, "space", "", &items[0].ManifestETag)
+		done <- err
+	}()
+	waitForGrantIdentityLock(t, ctx, st, done)
+	if err := publisher.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertPrincipalError(t, <-done, "PRECONDITION_FAILED")
+	var artifacts int
+	if err := st.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM application_installations WHERE application_id=$1)
+		+ (SELECT count(*) FROM members WHERE type='application' AND space_id=$2)
+		+ (SELECT count(*) FROM roles WHERE managed AND space_id=$2 AND name LIKE 'application:ins_%')
+		+ (SELECT count(*) FROM audit_logs WHERE action='application.install' AND application_id=$1)`, appID, spaceID).Scan(&artifacts); err != nil || artifacts != 0 {
+		t.Fatalf("stale installation created managed state or successful audits: count=%d error=%v", artifacts, err)
 	}
 }
 
@@ -228,7 +454,7 @@ func TestApplicationListsHTTPPreservesConfigurationLifecycle(t *testing.T) {
 
 func TestApplicationListsHTTPRechecksAuthorityAfterWaiting(t *testing.T) {
 	t.Parallel()
-	for _, list := range []string{"applications", "installations"} {
+	for _, list := range []string{"applications", "installations", "installable-applications"} {
 		for _, change := range []string{"binding", "account", "owner", "parent", "grant", "owner_grant", "disabled", "expires_after_node_wait"} {
 			t.Run(list+"/"+change, func(t *testing.T) {
 				t.Parallel()
@@ -342,7 +568,7 @@ func TestApplicationListsHTTPRechecksAuthorityAfterWaiting(t *testing.T) {
 
 func TestApplicationListsHTTPRetainsIdentityLocksUntilCommit(t *testing.T) {
 	t.Parallel()
-	for _, list := range []string{"applications", "installations"} {
+	for _, list := range []string{"applications", "installations", "installable-applications"} {
 		for _, change := range []string{"binding", "account", "owner", "parent"} {
 			t.Run(list+"/"+change, func(t *testing.T) {
 				t.Parallel()
@@ -441,6 +667,11 @@ func TestApplicationListsDomainUsesIdentityAndTokenScope(t *testing.T) {
 				if published != nil {
 					t.Fatal("domain denial returned application data")
 				}
+				candidates, err := f.apps.ListInstallable(ctx, f.actorID, f.spaceID, "space", "")
+				assertPrincipalError(t, err, code)
+				if candidates != nil {
+					t.Fatal("domain denial returned installable applications")
+				}
 				installed, err := f.apps.ListInstallations(ctx, f.actorID, f.spaceID)
 				assertPrincipalError(t, err, code)
 				if installed != nil {
@@ -465,13 +696,13 @@ func TestApplicationListsHTTPKeepsSpaceIsolationAndEmptyArrays(t *testing.T) {
 			seedTestInlineGrant(t, f.store, other.ID, actor.ID, actor.ID, "auth.applications:manage")
 			original := f
 			f.spaceID = other.ID
-			for _, list := range []string{"applications", "installations"} {
+			for _, list := range []string{"applications", "installations", "installable-applications"} {
 				if out := f.request(ctx, list); out.Code != http.StatusForbidden || strings.Contains(out.Body.String(), `"data"`) {
 					t.Fatalf("%s switched to another membership or crossed Space: status=%d", list, out.Code)
 				}
 			}
 			f.token = manifestToken(t, f.sessions, actor.ID)
-			for _, list := range []string{"applications", "installations"} {
+			for _, list := range []string{"applications", "installations", "installable-applications"} {
 				out := f.request(ctx, list)
 				var response struct {
 					Data []json.RawMessage `json:"data"`

@@ -40,6 +40,24 @@ and secret rotation. After a lost response, check current state and audit record
 before requesting fresh credentials. For a directory edit that keeps the token,
 retain the current version in `If-Match` on retries.
 
+For publisher settings, read `token_endpoint_auth_method` from
+`GET /v1/spaces/{id}/applications`. Offer OAuth secret rotation only for an
+active client with `client_secret_basic`. Check the publisher's current authority
+and apply the proof requirements of `POST /v1/applications/{app_id}/oauth-client-secret/rotate`.
+The application visibility flag controls installation. It cannot tell you whether
+the OAuth client has a secret.
+
+List service credentials with `GET /v1/applications/{app_id}/api-keys` using the
+publisher's current `auth.applications:manage`. Never add `Idempotency-Key` to
+`POST /v1/applications/{app_id}/api-keys` or
+`POST /v1/applications/{app_id}/api-keys/{key_id}/rotate`. Require an explicit
+scope decision before creation. Omitting `restrict_to` or passing an empty list
+allows all eligible current and future installations. For each restricted Space,
+provide both `space_id` and `include_descendants`. An independently installed
+child needs its own allowed root. Check the list and audit records
+after a lost response. A rotation leaves the previous secret valid for up to 24
+hours. Revocation invalidates all versions of the selected key immediately.
+
 Exercise the Operator and Space workflows with real APIs on a clean development
 instance. Verify permitted queries and a supported mutation, a Member from another
 Space or Group, credentials sent to a different plane, loss of authority, and an

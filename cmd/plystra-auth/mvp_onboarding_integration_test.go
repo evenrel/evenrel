@@ -455,6 +455,15 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 		t.Fatal(err)
 	}
 	installPath := "/v1/spaces/" + customer.spaceID + "/installations"
+	discover := func() []application.InstallableApplication {
+		t.Helper()
+		path := "/v1/spaces/" + customer.spaceID + "/installable-applications"
+		return mvpData[[]application.InstallableApplication](t, mvpJSON(t, principalHandler, http.MethodGet, path, customer.token, nil))
+	}
+	isApp := func(item application.InstallableApplication) bool { return item.ID == appResult.Data.ID }
+	if slices.ContainsFunc(discover(), isApp) {
+		t.Fatal("customer discovered an application before public approval")
+	}
 	if denied := principalRequest(installPath, customer.token, string(installBody)); denied.Code != http.StatusNotFound {
 		t.Fatalf("unapproved public application installation = %d %s", denied.Code, denied.Body.String())
 	}
@@ -476,7 +485,19 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 	if approved.Code != http.StatusOK || !strings.Contains(approved.Body.String(), `"review_status":"approved"`) {
 		t.Fatalf("public application approval = %d %s", approved.Code, approved.Body.String())
 	}
-	installed := principalRequest(installPath, customer.token, string(installBody))
+	candidates := discover()
+	candidate := slices.IndexFunc(candidates, isApp)
+	published := slices.Clone(manifest)
+	slices.Sort(published)
+	if candidate < 0 || candidates[candidate].ManifestETag == "" || !slices.Equal(candidates[candidate].ManifestPermissions, published) {
+		t.Fatal("customer did not discover the published manifest")
+	}
+	install := httptest.NewRequest(http.MethodPost, installPath, bytes.NewReader(installBody))
+	install.Header.Set("Authorization", "Bearer "+customer.token)
+	install.Header.Set("Content-Type", "application/json")
+	install.Header.Set("If-Match", candidates[candidate].ManifestETag)
+	installed := httptest.NewRecorder()
+	principalHandler.ServeHTTP(installed, install)
 	if installed.Code != http.StatusOK || !strings.Contains(installed.Body.String(), `"invoice:read"`) || !strings.Contains(installed.Body.String(), `"invoice:approve"`) {
 		t.Fatalf("approved public application installation = %d %s", installed.Code, installed.Body.String())
 	}
@@ -487,6 +508,9 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 	}
 	if err := json.Unmarshal(installed.Body.Bytes(), &installationResult); err != nil || installationResult.Data.ID == "" {
 		t.Fatal("approved installation omitted its ID")
+	}
+	if slices.ContainsFunc(discover(), isApp) {
+		t.Fatal("customer can still select the installed application")
 	}
 	resourceGrantBody, err := json.Marshal(map[string]any{
 		"grantee": map[string]string{"member_id": customer.memberID}, "permissions": []string{"invoice:read"},
@@ -1481,16 +1505,25 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 		patchPath := "/v1/applications/" + appResult.Data.ID
 		approvalPath := "/ops/v1/applications/" + appResult.Data.ID + "/approve"
 		installationsPath := "/v1/spaces/" + customer.spaceID + "/installations"
-		installation := func() application.Installation {
+		installation := func() application.InstallationReview {
 			t.Helper()
-			items := mvpData[[]application.Installation](t, mvpJSON(t, principalHandler, http.MethodGet, installationsPath, customer.token, nil))
+			items := mvpData[[]application.InstallationReview](t, mvpJSON(t, principalHandler, http.MethodGet, installationsPath, customer.token, nil))
 			for _, item := range items {
 				if item.ID == installationResult.Data.ID {
 					return item
 				}
 			}
 			t.Fatal("customer installation disappeared during manifest review")
-			return application.Installation{}
+			return application.InstallationReview{}
+		}
+		reapprove := func(etag string) *httptest.ResponseRecorder {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodPut, installationsPath+"/"+installationResult.Data.ID+"/approvals", nil)
+			req.Header.Set("Authorization", "Bearer "+customer.token)
+			req.Header.Set("If-Match", etag)
+			response := httptest.NewRecorder()
+			principalHandler.ServeHTTP(response, req)
+			return response
 		}
 		publish := func(permissions []string) {
 			t.Helper()
@@ -1514,7 +1547,8 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 			t.Fatal("unreviewed public update changed the live customer scope")
 		}
 		publish(shrunk)
-		if slices.Contains(installation().ApprovedPermissions, "invoice:approve") {
+		narrowed := installation()
+		if slices.Contains(narrowed.ApprovedPermissions, "invoice:approve") || narrowed.ManifestETag == "" || len(narrowed.ApprovablePermissions) != 0 {
 			t.Fatal("approved manifest shrink did not reach the customer installation")
 		}
 		removedScope := url.Values{
@@ -1532,13 +1566,20 @@ func TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints(t *te
 		slices.Sort(expanded)
 		mvpData[application.PublishedApplication](t, mvpJSON(t, principalHandler, http.MethodPatch, patchPath, publisher.token,
 			map[string]any{"manifest_permissions": expanded}))
+		if proposed := installation(); len(proposed.ApprovablePermissions) != 0 || proposed.ManifestETag != narrowed.ManifestETag {
+			t.Fatal("the customer can see an unreviewed permission proposal")
+		}
 		publish(expanded)
-		if slices.Contains(installation().ApprovedPermissions, "invoice:approve") {
+		review := installation()
+		if slices.Contains(review.ApprovedPermissions, "invoice:approve") || !slices.Equal(review.ApprovablePermissions, []string{"invoice:approve"}) {
 			t.Fatal("operator approval expanded a customer installation without its approval")
 		}
-		approved := mvpData[application.Installation](t, mvpJSON(t, principalHandler, http.MethodPut,
-			installationsPath+"/"+installationResult.Data.ID+"/approvals", customer.token, nil))
-		if !slices.Equal(approved.ApprovedPermissions, expanded) {
+		if stale := reapprove(narrowed.ManifestETag); stale.Code != http.StatusPreconditionFailed ||
+			!strings.Contains(stale.Body.String(), "PRECONDITION_FAILED") || installation().ManifestETag != review.ManifestETag {
+			t.Fatalf("stale installation approval status=%d", stale.Code)
+		}
+		approved := mvpData[application.Installation](t, reapprove(review.ManifestETag))
+		if !slices.Equal(approved.ApprovedPermissions, expanded) || len(installation().ApprovablePermissions) != 0 {
 			t.Fatal("customer reapproval did not restore the explicitly approved scope")
 		}
 		events := mvpData[[]audit.Event](t, mvpJSON(t, principalHandler, http.MethodGet,

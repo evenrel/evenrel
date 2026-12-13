@@ -254,9 +254,22 @@ func TestAgentGroupInstallationUsesOwnerAuthority(t *testing.T) {
 	if out.Code != http.StatusForbidden || !strings.Contains(out.Body.String(), "OWNER_ENVELOPE_EXCLUDED") {
 		t.Fatalf("Agent installed outside owner scope: %d %s", out.Code, out.Body.String())
 	}
+	candidates := applicationListsFixture{handler: handler, spaceID: spaceID, token: access.AccessToken}
+	const target = "installable-applications?scope=group_tree&anchor_group_id=grp_install_root"
+	if got := candidates.request(ctx, target); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "OWNER_ENVELOPE_EXCLUDED") || strings.Contains(got.Body.String(), appID) {
+		t.Fatalf("Agent discovered applications outside owner scope: status=%d", got.Code)
+	}
 	if _, err := st.Pool.Exec(ctx, `UPDATE authorization_grants SET anchor_group_id = 'grp_install_root'
 		WHERE grantee_member_id = $1 AND permission_keys ? 'auth.applications:manage'`, ownerID); err != nil {
 		t.Fatal(err)
+	}
+	if got := candidates.request(ctx, target); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), appID) {
+		t.Fatalf("Agent cannot discover an application inside its group: status=%d", got.Code)
+	}
+	for _, list := range []string{"installable-applications", "installable-applications?scope=group&anchor_group_id=grp_install_other"} {
+		if got := candidates.request(ctx, list); got.Code != http.StatusForbidden || strings.Contains(got.Body.String(), appID) {
+			t.Fatalf("group manager read applications outside its scope: status=%d", got.Code)
+		}
 	}
 	if _, err := st.Pool.Exec(ctx, `UPDATE assign_rights SET revoked_at = now() WHERE holder_member_id = $1`, ownerID); err != nil {
 		t.Fatal(err)

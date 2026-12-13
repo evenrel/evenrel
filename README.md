@@ -144,25 +144,6 @@ but enrollment was lost or could not be saved, resolve the file error and repeat
 recovery for the same operator. Every successful run replaces the previous secret.
 No schema migration or HTTP recovery route is required.
 
-### Download audit records
-
-Use a principal access token with `auth.audit:read` for
-`GET /v1/spaces/{id}/audit-exports?format=jsonl`. A group reader receives only
-events from authorized groups. To export global events, use an operations session
-with `ops:audit:read` on `GET /ops/v1/audit-exports?format=csv`.
-
-Both endpoints accept `format=jsonl` or `format=csv` and the filters of the
-corresponding `audit-logs` endpoint. Keep those filters and pass the response's
-`X-Next-Cursor` as `cursor` until the header is absent. Each request returns up
-to 50 events by default, with a maximum `limit` of 100. Each CSV page starts
-with a header. JSONL has one event per line. CSV cells that could start a
-spreadsheet formula receive a leading apostrophe. Downloads retain a limited
-set of metadata and redact recognized credential and email patterns.
-
-Store files privately. Discard a failed page and check the HTTP status before
-appending data. The service checks access again and commits the page's
-`audit.export` or `ops.audit.export` event before releasing the attachment.
-The export endpoints require no additional configuration or migration.
 
 ### Set up workforce sign-in
 
@@ -496,6 +477,37 @@ It takes a PostgreSQL logical backup before rotating the source token, restores 
 PostgreSQL instance and verifies independent credentials, SCIM data and rotation audits
 through the running EvenRel services.
 
+### Find and install an application
+
+Use `GET /v1/spaces/{id}/installable-applications` with `auth.applications:manage`
+at the intended target. Set `scope` to `space` (default), `space_tree`, `group` or
+`group_tree`. Include `anchor_group_id` only for the two group scopes. Select the
+application by ID, review its entire published `manifest_permissions` and use
+the same Space, scope and group for the installation.
+
+Complete the usual `installations.create` step-up as a human. Send
+`POST /v1/spaces/{id}/installations` with `application_id`, `scope` and any required
+`anchor_group_id` in the JSON body. Pass the chosen `manifest_etag` unchanged in
+`If-Match`. On HTTP 412, fetch the candidates again and review the new permissions.
+Discovery grants no authority. Installation checks the current permissions,
+assignment rights and any overlapping installation under lock. Clients that omit
+the header retain the previous behavior of installing the latest published manifest.
+
+### Review permissions added to an installed application
+
+Read `GET /v1/spaces/{id}/installations` with `auth.members:read`. Each installation
+shows its `approved_permissions` and the complete `approvable_permissions` added by
+the published manifest. An empty array means there is nothing to review. Unpublished
+proposals never appear in this list or affect its `manifest_etag`.
+
+Show the administrator both lists, the target Space and the installation scope. On
+confirmation, send an empty `PUT /v1/spaces/{id}/installations/{ins_id}/approvals`
+with `If-Match` set to that installation's `manifest_etag`, including its double quotes.
+EvenRel rechecks management and assignment rights in the transaction. On HTTP 412,
+reload and ask the administrator to review the updated permissions. Use a new
+idempotency key for a new decision. Omitting the header preserves the legacy
+behavior of approving the current published manifest without checking its version.
+
 ### Keep one-time credentials out of retries
 
 Disable automatic retries and omit `Idempotency-Key` when creating or rotating
@@ -505,12 +517,35 @@ client secret. Even an empty header returns HTTP 400 before these operations
 use the step-up proof or access replay storage. Directory configuration changes
 without token rotation still support conditional retries with the same `If-Match`.
 
+### Issue application API keys
+
+Use a publisher session with `auth.applications:manage`. Choose the installation
+scope explicitly. An absent or empty `restrict_to` includes all eligible current
+and future installations. Each entry needs a `space_id` and an explicit
+`include_descendants` flag. Only a `space_tree` installation permits `true`.
+Coverage follows the named installation root. Removing the tree and installing
+the application separately in a child requires a key that covers the new root.
+
+Store the secret in a backend secret manager. After an
+uncertain response, check the published key list and audit records before acting.
+Revocation invalidates the current secret and all versions in the 24-hour grace period.
+
+On upgrade, deployments that previously sent this header should review affected
+issuance and rotation records by request metadata without printing response bodies.
+The new guard blocks replay. It leaves older database records and backups untouched.
+Follow the deployment's credential replacement and data retention procedures for
+affected keys.
+
 ### Integrate application sign-in
 
 1. Register an application with its exact HTTPS callback and `human_oidc_enabled: true`.
    An application that only signs users in can supply an empty permission manifest.
    Select `client_secret_basic` for a confidential server client and securely retain the
-   one-time client secret.
+   one-time client secret. The publisher's `GET /v1/spaces/{id}/applications` and
+   `PATCH /v1/applications/{app_id}` responses include `token_endpoint_auth_method`.
+   Offer secret rotation only for active clients with `client_secret_basic`.
+   The method `none` identifies a public OAuth client. Application visibility
+   controls installation and is independent of this method.
 2. Load the issuer's OpenID configuration from `/.well-known/openid-configuration`.
    Begin a code request with `scope=openid`, unique state and nonce, and a PKCE S256
    challenge. Navigate the user's browser to the advertised authorization endpoint. With an HTTPS

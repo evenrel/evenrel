@@ -42,7 +42,7 @@ RETURNING id, space_id, name, redirect_uris, allowed_scopes, client_id, client_s
 
 -- name: ListPublishedApplications :many
 SELECT id, space_id, name, client_id, redirect_uris, manifest_permissions, visibility,
-       review_status, pending_manifest_permissions, human_oidc_enabled, status, created_at
+       review_status, pending_manifest_permissions, human_oidc_enabled, token_endpoint_auth_method, status, created_at
 FROM applications
 WHERE space_id = sqlc.arg(space_id)
 ORDER BY created_at, id;
@@ -112,6 +112,39 @@ UPDATE application_installations
 SET approved_permissions = sqlc.arg(approved_permissions)
 WHERE id = sqlc.arg(installation_id) AND status <> 'uninstalled';
 
+-- name: ListInstallableApplications :many
+WITH RECURSIVE ancestors AS (
+    SELECT id, parent_id FROM spaces WHERE id = sqlc.arg(target_space_id) AND status = 'active'
+    UNION ALL
+    SELECT parent.id, parent.parent_id FROM spaces parent
+    JOIN ancestors child ON child.parent_id = parent.id
+    WHERE parent.status = 'active'
+), descendants AS (
+    SELECT id FROM spaces WHERE id = sqlc.arg(target_space_id) AND sqlc.arg(new_scope)::text = 'space_tree'
+    UNION ALL
+    SELECT child.id FROM spaces child
+    JOIN descendants parent ON child.parent_id = parent.id
+)
+SELECT a.id, a.name, a.visibility, a.manifest_permissions
+FROM applications a
+WHERE a.status = 'active' AND jsonb_array_length(a.manifest_permissions) > 0
+  AND ((a.visibility = 'private' AND a.space_id IN (SELECT id FROM ancestors))
+       OR (a.visibility = 'public' AND a.review_status = 'approved' AND EXISTS (SELECT 1 FROM ancestors)))
+  AND NOT EXISTS (
+      SELECT 1 FROM application_installations i
+      WHERE i.application_id = a.id AND i.status <> 'uninstalled'
+        AND (i.space_id = sqlc.arg(target_space_id)
+             OR (i.scope = 'space_tree' AND i.space_id IN (SELECT id FROM ancestors))
+             OR i.space_id IN (SELECT id FROM descendants))
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(a.manifest_permissions) AS requested(key)
+      LEFT JOIN permissions p ON p.key = requested.key AND p.status = 'active'
+                             AND p.principal_kinds @> '["application"]'::jsonb
+      WHERE p.id IS NULL
+  )
+ORDER BY a.name, a.id;
+
 -- name: GetApplicationForInstall :one
 WITH RECURSIVE ancestors AS (
     SELECT spaces.id, spaces.parent_id FROM spaces WHERE spaces.id = sqlc.arg(target_space_id) AND spaces.status = 'active'
@@ -164,9 +197,13 @@ RETURNING id, application_id, space_id, member_id, role_id, scope, anchor_group_
 -- name: ListApplicationInstallationsInSpace :many
 SELECT i.id, i.application_id, i.space_id, i.member_id, i.role_id, i.scope,
        i.anchor_group_id, i.approved_permissions, i.status, i.installed_by, i.created_at,
-       a.name AS application_name
+       a.name AS application_name,
+       (CASE WHEN a.status = 'active' AND m.status <> 'removed'
+              AND (a.visibility <> 'public' OR a.review_status = 'approved')
+             THEN a.manifest_permissions ELSE '[]'::jsonb END)::jsonb AS published_manifest
 FROM application_installations i
 JOIN applications a ON a.id = i.application_id
+JOIN members m ON m.id = i.member_id
 WHERE i.space_id = sqlc.arg(space_id) AND i.status <> 'uninstalled'
 ORDER BY i.created_at, i.id;
 
@@ -174,15 +211,6 @@ ORDER BY i.created_at, i.id;
 SELECT space_id, anchor_group_id FROM application_installations WHERE id = sqlc.arg(installation_id);
 
 -- name: ListKeyInstallations :many
-WITH RECURSIVE allowed_spaces AS (
-    SELECT s.id, COALESCE((r.value->>'include_descendants')::boolean, false) AS include_descendants
-    FROM jsonb_array_elements(sqlc.arg(restrict_to)::jsonb) AS r(value)
-    JOIN spaces s ON s.id = r.value->>'space_id' AND s.status = 'active'
-    UNION
-    SELECT child.id, parent.include_descendants
-    FROM spaces child JOIN allowed_spaces parent ON child.parent_id = parent.id
-    WHERE child.status = 'active' AND parent.include_descendants
-)
 SELECT i.id, i.application_id, i.space_id, i.member_id, i.scope, i.anchor_group_id,
        i.approved_permissions, i.status, i.created_at, a.name AS application_name
 FROM application_installations i
@@ -192,7 +220,9 @@ JOIN spaces s ON s.id = i.space_id
 WHERE i.application_id = sqlc.arg(application_id)
   AND i.status = 'active' AND a.status = 'active' AND m.status = 'active' AND s.status = 'active'
   AND (a.visibility <> 'public' OR a.review_status = 'approved')
-  AND (sqlc.arg(restrict_to)::jsonb = '[]'::jsonb OR i.space_id IN (SELECT id FROM allowed_spaces))
+  AND (sqlc.arg(restrict_to)::jsonb = '[]'::jsonb OR i.space_id IN (
+      SELECT r.value->>'space_id' FROM jsonb_array_elements(sqlc.arg(restrict_to)::jsonb) AS r(value)
+  ))
   AND i.id > sqlc.arg(after_id)::text
 ORDER BY i.id
 LIMIT sqlc.arg(limit_count);

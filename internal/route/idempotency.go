@@ -173,8 +173,8 @@ func serveIdempotent(w http.ResponseWriter, r *http.Request, next http.Handler, 
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	requestPrefix := r.Method + "\x00" + r.URL.RequestURI() + "\x00"
-	if SCIMDirectoryID(r.Context()) != "" {
-		requestPrefix += r.Header.Get("If-Match") + "\x00"
+	if matches := r.Header.Values("If-Match"); len(matches) > 0 || SCIMDirectoryID(r.Context()) != "" {
+		requestPrefix += strings.Join(matches, ",") + "\x00"
 	}
 	requestHash := sha256.Sum256([]byte(requestPrefix + string(body)))
 	scopeHash := sha256.Sum256([]byte(string(plane) + "\x00" + requestScope(r)))

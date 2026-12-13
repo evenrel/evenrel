@@ -137,10 +137,21 @@ func TestPublicManifestReviewPreservesLiveVersionAndRequiresCustomerReapproval(t
 	publishPublicManifest(t, f, expanded)
 	publicManifestAuthority(t, f, false, false)
 	assertKey()
+	var tags [2]string
+	for index, owner := range f.owners {
+		items, err := f.applications.ListInstallations(ctx, owner.ID, owner.SpaceID)
+		if err != nil || len(items) != 1 || !slices.Equal(items[0].ApprovablePermissions, []string{"auth.agents:create"}) {
+			t.Fatalf("customer %d cannot review published permissions: %v", index, err)
+		}
+		tags[index] = items[0].ManifestETag
+	}
+	_, err = f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID, &tags[1])
+	assertOperatorError(t, err, "PRECONDITION_FAILED")
+	publicManifestAuthority(t, f, false, false)
 	if _, err := f.store.Pool.Exec(ctx, `UPDATE assign_rights SET revoked_at = now() WHERE holder_member_id = $1`, f.owners[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID); err == nil {
+	if _, err := f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID, &tags[0]); err == nil {
 		t.Fatal("customer approved expanded authority without assignment rights")
 	} else {
 		assertOperatorError(t, err, "AUTHORITY_DELTA_NOT_COVERED")
@@ -149,7 +160,7 @@ func TestPublicManifestReviewPreservesLiveVersionAndRequiresCustomerReapproval(t
 	if _, err := f.store.Pool.Exec(ctx, `UPDATE assign_rights SET revoked_at = NULL WHERE holder_member_id = $1`, f.owners[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID); err != nil {
+	if _, err := f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID, &tags[0]); err != nil {
 		t.Fatal(err)
 	}
 	publicManifestAuthority(t, f, true, false)
@@ -264,14 +275,14 @@ func TestPublicGroupManifestReviewRequiresCustomerReapproval(t *testing.T) {
 		SELECT $1, id, 'delegate' FROM permissions WHERE key <> 'auth.agents:create'`, f.installations[0].AnchorGroupID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID)
+	_, err = f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID, nil)
 	assertOperatorError(t, err, "AUTHORITY_DELTA_NOT_COVERED")
 	check(false, false)
 	if _, err := f.store.Pool.Exec(ctx, `INSERT INTO group_envelope_entries (group_id, permission_id, mode)
 		SELECT $1, id, 'assign' FROM permissions WHERE key = 'auth.agents:create'`, f.installations[0].AnchorGroupID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID); err != nil {
+	if _, err := f.applications.ApproveInstallationManifest(ctx, f.owners[0].ID, f.owners[0].SpaceID, f.installations[0].ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	check(true, false)

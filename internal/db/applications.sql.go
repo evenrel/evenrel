@@ -846,9 +846,13 @@ func (q *Queries) ListActiveSpaceAncestorsForKey(ctx context.Context, arg ListAc
 const listApplicationInstallationsInSpace = `-- name: ListApplicationInstallationsInSpace :many
 SELECT i.id, i.application_id, i.space_id, i.member_id, i.role_id, i.scope,
        i.anchor_group_id, i.approved_permissions, i.status, i.installed_by, i.created_at,
-       a.name AS application_name
+       a.name AS application_name,
+       (CASE WHEN a.status = 'active' AND m.status <> 'removed'
+              AND (a.visibility <> 'public' OR a.review_status = 'approved')
+             THEN a.manifest_permissions ELSE '[]'::jsonb END)::jsonb AS published_manifest
 FROM application_installations i
 JOIN applications a ON a.id = i.application_id
+JOIN members m ON m.id = i.member_id
 WHERE i.space_id = $1 AND i.status <> 'uninstalled'
 ORDER BY i.created_at, i.id
 `
@@ -870,6 +874,7 @@ type ListApplicationInstallationsInSpaceRow struct {
 	InstalledBy         pgtype.Text        `json:"installed_by"`
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 	ApplicationName     string             `json:"application_name"`
+	PublishedManifest   []byte             `json:"published_manifest"`
 }
 
 func (q *Queries) ListApplicationInstallationsInSpace(ctx context.Context, arg ListApplicationInstallationsInSpaceParams) ([]ListApplicationInstallationsInSpaceRow, error) {
@@ -894,6 +899,7 @@ func (q *Queries) ListApplicationInstallationsInSpace(ctx context.Context, arg L
 			&i.InstalledBy,
 			&i.CreatedAt,
 			&i.ApplicationName,
+			&i.PublishedManifest,
 		); err != nil {
 			return nil, err
 		}
@@ -949,16 +955,78 @@ func (q *Queries) ListApplicationSuspensionMembers(ctx context.Context, arg List
 	return items, nil
 }
 
-const listKeyInstallations = `-- name: ListKeyInstallations :many
-WITH RECURSIVE allowed_spaces AS (
-    SELECT s.id, COALESCE((r.value->>'include_descendants')::boolean, false) AS include_descendants
-    FROM jsonb_array_elements($2::jsonb) AS r(value)
-    JOIN spaces s ON s.id = r.value->>'space_id' AND s.status = 'active'
-    UNION
-    SELECT child.id, parent.include_descendants
-    FROM spaces child JOIN allowed_spaces parent ON child.parent_id = parent.id
-    WHERE child.status = 'active' AND parent.include_descendants
+const listInstallableApplications = `-- name: ListInstallableApplications :many
+WITH RECURSIVE ancestors AS (
+    SELECT id, parent_id FROM spaces WHERE id = $1 AND status = 'active'
+    UNION ALL
+    SELECT parent.id, parent.parent_id FROM spaces parent
+    JOIN ancestors child ON child.parent_id = parent.id
+    WHERE parent.status = 'active'
+), descendants AS (
+    SELECT id FROM spaces WHERE id = $1 AND $2::text = 'space_tree'
+    UNION ALL
+    SELECT child.id FROM spaces child
+    JOIN descendants parent ON child.parent_id = parent.id
 )
+SELECT a.id, a.name, a.visibility, a.manifest_permissions
+FROM applications a
+WHERE a.status = 'active' AND jsonb_array_length(a.manifest_permissions) > 0
+  AND ((a.visibility = 'private' AND a.space_id IN (SELECT id FROM ancestors))
+       OR (a.visibility = 'public' AND a.review_status = 'approved' AND EXISTS (SELECT 1 FROM ancestors)))
+  AND NOT EXISTS (
+      SELECT 1 FROM application_installations i
+      WHERE i.application_id = a.id AND i.status <> 'uninstalled'
+        AND (i.space_id = $1
+             OR (i.scope = 'space_tree' AND i.space_id IN (SELECT id FROM ancestors))
+             OR i.space_id IN (SELECT id FROM descendants))
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements_text(a.manifest_permissions) AS requested(key)
+      LEFT JOIN permissions p ON p.key = requested.key AND p.status = 'active'
+                             AND p.principal_kinds @> '["application"]'::jsonb
+      WHERE p.id IS NULL
+  )
+ORDER BY a.name, a.id
+`
+
+type ListInstallableApplicationsParams struct {
+	TargetSpaceID string `json:"target_space_id"`
+	NewScope      string `json:"new_scope"`
+}
+
+type ListInstallableApplicationsRow struct {
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Visibility          string `json:"visibility"`
+	ManifestPermissions []byte `json:"manifest_permissions"`
+}
+
+func (q *Queries) ListInstallableApplications(ctx context.Context, arg ListInstallableApplicationsParams) ([]ListInstallableApplicationsRow, error) {
+	rows, err := q.db.Query(ctx, listInstallableApplications, arg.TargetSpaceID, arg.NewScope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstallableApplicationsRow{}
+	for rows.Next() {
+		var i ListInstallableApplicationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Visibility,
+			&i.ManifestPermissions,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeyInstallations = `-- name: ListKeyInstallations :many
 SELECT i.id, i.application_id, i.space_id, i.member_id, i.scope, i.anchor_group_id,
        i.approved_permissions, i.status, i.created_at, a.name AS application_name
 FROM application_installations i
@@ -968,7 +1036,9 @@ JOIN spaces s ON s.id = i.space_id
 WHERE i.application_id = $1
   AND i.status = 'active' AND a.status = 'active' AND m.status = 'active' AND s.status = 'active'
   AND (a.visibility <> 'public' OR a.review_status = 'approved')
-  AND ($2::jsonb = '[]'::jsonb OR i.space_id IN (SELECT id FROM allowed_spaces))
+  AND ($2::jsonb = '[]'::jsonb OR i.space_id IN (
+      SELECT r.value->>'space_id' FROM jsonb_array_elements($2::jsonb) AS r(value)
+  ))
   AND i.id > $3::text
 ORDER BY i.id
 LIMIT $4
@@ -1223,7 +1293,7 @@ func (q *Queries) ListPublicApplicationReviews(ctx context.Context) ([]ListPubli
 
 const listPublishedApplications = `-- name: ListPublishedApplications :many
 SELECT id, space_id, name, client_id, redirect_uris, manifest_permissions, visibility,
-       review_status, pending_manifest_permissions, human_oidc_enabled, status, created_at
+       review_status, pending_manifest_permissions, human_oidc_enabled, token_endpoint_auth_method, status, created_at
 FROM applications
 WHERE space_id = $1
 ORDER BY created_at, id
@@ -1244,6 +1314,7 @@ type ListPublishedApplicationsRow struct {
 	ReviewStatus               string             `json:"review_status"`
 	PendingManifestPermissions []byte             `json:"pending_manifest_permissions"`
 	HumanOidcEnabled           bool               `json:"human_oidc_enabled"`
+	TokenEndpointAuthMethod    string             `json:"token_endpoint_auth_method"`
 	Status                     string             `json:"status"`
 	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
 }
@@ -1268,6 +1339,7 @@ func (q *Queries) ListPublishedApplications(ctx context.Context, arg ListPublish
 			&i.ReviewStatus,
 			&i.PendingManifestPermissions,
 			&i.HumanOidcEnabled,
+			&i.TokenEndpointAuthMethod,
 			&i.Status,
 			&i.CreatedAt,
 		); err != nil {

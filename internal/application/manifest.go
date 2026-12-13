@@ -2,8 +2,10 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -147,7 +149,7 @@ func (s *Service) Update(ctx context.Context, actorMemberID, applicationID strin
 		if name == row.Name && slices.Equal(redirects, oldRedirects) && slices.Equal(manifest, oldManifest) &&
 			slices.Equal(pending, oldPending) && (pending == nil) == (oldPending == nil) && reviewStatus == row.ReviewStatus && humanOIDC == row.HumanOidcEnabled {
 			out = PublishedApplication{ID: row.ID, SpaceID: row.SpaceID, Name: name, ClientID: row.ClientID,
-				RedirectURIs: redirects, ManifestPermissions: manifest, Visibility: row.Visibility,
+				TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: redirects, ManifestPermissions: manifest, Visibility: row.Visibility,
 				PendingManifestPermissions: pending, ReviewStatus: reviewStatus, Status: row.Status, CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: humanOIDC}
 			return nil
 		}
@@ -187,7 +189,7 @@ func (s *Service) Update(ctx context.Context, actorMemberID, applicationID strin
 			return err
 		}
 		out = PublishedApplication{ID: updated.ID, SpaceID: updated.SpaceID, Name: updated.Name, ClientID: updated.ClientID,
-			RedirectURIs: redirects, ManifestPermissions: manifest, Visibility: updated.Visibility,
+			TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: redirects, ManifestPermissions: manifest, Visibility: updated.Visibility,
 			PendingManifestPermissions: pending, ReviewStatus: updated.ReviewStatus, Status: updated.Status, CreatedAt: updated.CreatedAt.Time, HumanOIDCEnabled: updated.HumanOidcEnabled}
 		return nil
 	})
@@ -250,7 +252,40 @@ func NarrowManifestAuthorityTx(ctx context.Context, q *db.Queries, applicationID
 	return nil
 }
 
-func (s *Service) ApproveInstallationManifest(ctx context.Context, actorMemberID, spaceID, installationID string) (Installation, error) {
+func manifestETag(installation Installation, manifest []string) (string, error) {
+	// Bind approval to the exact installation, authority boundary and reviewed
+	// permissions. An unpublished proposal must not affect the validator.
+	encoded, err := json.Marshal(struct {
+		ID, ApplicationID, SpaceID, Scope, AnchorGroupID, Status string
+		Approved, Published                                      []string
+	}{
+		installation.ID, installation.ApplicationID, installation.SpaceID, installation.Scope,
+		installation.AnchorGroupID, installation.Status, installation.ApprovedPermissions, manifest,
+	})
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(encoded)), nil
+}
+
+func installationReview(installation Installation, manifest []string) (InstallationReview, error) {
+	tag, err := manifestETag(installation, manifest)
+	if err != nil {
+		return InstallationReview{}, err
+	}
+	added := make([]string, 0, len(manifest))
+	for _, key := range manifest {
+		if !slices.Contains(installation.ApprovedPermissions, key) {
+			added = append(added, key)
+		}
+	}
+	return InstallationReview{
+		Installation: installation, ApprovablePermissions: added,
+		ManifestETag: tag,
+	}, nil
+}
+
+func (s *Service) ApproveInstallationManifest(ctx context.Context, actorMemberID, spaceID, installationID string, ifMatch *string) (Installation, error) {
 	if s == nil || s.Store == nil || s.Authorization == nil {
 		return Installation{}, apierr.New("UNAVAILABLE", "application installation approval is unavailable")
 	}
@@ -292,27 +327,33 @@ func (s *Service) ApproveInstallationManifest(ctx context.Context, actorMemberID
 		if app.Visibility == "public" && app.ReviewStatus != "approved" {
 			return apierr.New("CONFLICT", "public application has no approved manifest")
 		}
-		var manifest, approved []string
+		var manifest []string
 		if err := json.Unmarshal(app.ManifestPermissions, &manifest); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(row.ApprovedPermissions, &approved); err != nil {
+		var current Installation
+		if err := installationResult(row, row.Status, &current); err != nil {
 			return err
 		}
-		for _, key := range approved {
+		review, err := installationReview(current, manifest)
+		if err != nil {
+			return err
+		}
+		if ifMatch != nil && *ifMatch != review.ManifestETag {
+			return apierr.New("PRECONDITION_FAILED", "Reload the installation and review its current permissions before approving.")
+		}
+		for _, key := range current.ApprovedPermissions {
 			if !slices.Contains(manifest, key) {
 				return apierr.New("CONFLICT", "installation approvals are out of sync with the application manifest")
 			}
 		}
-		if slices.Equal(manifest, approved) {
-			return installationResult(row, row.Status, &out)
+		if slices.Equal(manifest, current.ApprovedPermissions) {
+			out = current
+			return nil
 		}
-		permissionIDs := make([]string, 0, len(manifest))
-		added := make([]string, 0, len(manifest))
-		for _, key := range manifest {
-			if slices.Contains(approved, key) {
-				continue
-			}
+		added := review.ApprovablePermissions
+		permissionIDs := make([]string, 0, len(added))
+		for _, key := range added {
 			permission, err := q.GetPermissionByKey(ctx, db.GetPermissionByKeyParams{Key: key})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return apierr.New("AUTHORITY_DELTA_NOT_COVERED", "application manifest contains an unknown permission")
@@ -328,7 +369,6 @@ func (s *Service) ApproveInstallationManifest(ctx context.Context, actorMemberID
 				return &apierr.Error{Code: "AUTHORITY_DELTA_NOT_COVERED", Message: "The application cannot receive a manifest permission.", Details: map[string]string{"permission": key}}
 			}
 			permissionIDs = append(permissionIDs, permission.ID)
-			added = append(added, key)
 		}
 		if err := s.Authorization.CoverApplicationManifestTx(ctx, q, actorMemberID, row.MemberID, row.SpaceID, row.Scope, row.AnchorGroupID.String, added); err != nil {
 			return err

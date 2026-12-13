@@ -45,6 +45,7 @@ type PublishedApplication struct {
 	SpaceID                    string    `json:"space_id"`
 	Name                       string    `json:"name"`
 	ClientID                   string    `json:"client_id"`
+	TokenEndpointAuthMethod    string    `json:"token_endpoint_auth_method" enum:"none,client_secret_basic"`
 	RedirectURIs               []string  `json:"redirect_uris"`
 	ManifestPermissions        []string  `json:"manifest_permissions"`
 	PendingManifestPermissions []string  `json:"pending_manifest_permissions,omitzero"`
@@ -57,8 +58,7 @@ type PublishedApplication struct {
 
 type RegisteredApplication struct {
 	PublishedApplication
-	TokenEndpointAuthMethod string        `json:"token_endpoint_auth_method"`
-	ClientSecret            secret.String `json:"client_secret,omitempty"`
+	ClientSecret secret.String `json:"client_secret,omitempty"`
 }
 
 type RegisterInput struct {
@@ -196,9 +196,9 @@ func (s *Service) Register(ctx context.Context, actorMemberID string, in Registe
 		}); err != nil {
 			return err
 		}
-		out.TokenEndpointAuthMethod = in.TokenEndpointAuthMethod
 		out.PublishedApplication = PublishedApplication{ID: row.ID, SpaceID: row.SpaceID, Name: row.Name, ClientID: row.ClientID,
-			RedirectURIs: redirects, Visibility: row.Visibility, ReviewStatus: row.ReviewStatus,
+			TokenEndpointAuthMethod: in.TokenEndpointAuthMethod, RedirectURIs: redirects,
+			Visibility: row.Visibility, ReviewStatus: row.ReviewStatus,
 			Status: row.Status, CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: row.HumanOidcEnabled}
 		if in.Visibility == "public" {
 			out.ManifestPermissions = []string{}
@@ -249,7 +249,7 @@ func (s *Service) ListPublished(ctx context.Context, actorMemberID, spaceID stri
 				}
 			}
 			applications = append(applications, PublishedApplication{ID: row.ID, SpaceID: row.SpaceID,
-				Name: row.Name, ClientID: row.ClientID, RedirectURIs: redirects,
+				Name: row.Name, ClientID: row.ClientID, TokenEndpointAuthMethod: row.TokenEndpointAuthMethod, RedirectURIs: redirects,
 				ManifestPermissions: permissions, PendingManifestPermissions: pending,
 				Visibility: row.Visibility, ReviewStatus: row.ReviewStatus, Status: row.Status,
 				CreatedAt: row.CreatedAt.Time, HumanOIDCEnabled: row.HumanOidcEnabled})
@@ -474,6 +474,13 @@ func (s *Service) ResolveKeyInstallationTx(ctx context.Context, q *db.Queries, k
 	}
 	if err != nil {
 		return "", "", err
+	}
+	// A tree restriction follows its installation root. Hide any replacement
+	// at a different root just as we would an uninstalled application.
+	if len(key.RestrictTo) > 0 && !slices.ContainsFunc(key.RestrictTo, func(r KeyRestriction) bool {
+		return r.SpaceID == installation.SpaceID && (r.SpaceID == targetSpaceID || r.IncludeDescendants)
+	}) {
+		return "", "APPLICATION_NOT_INSTALLED", nil
 	}
 	return installation.MemberID, "", nil
 }

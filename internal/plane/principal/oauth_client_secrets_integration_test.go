@@ -116,10 +116,51 @@ func TestPublisherOAuthSecretIssuanceAndReplicaRotation(t *testing.T) {
 	if err := st.Pool.QueryRow(ctx, "SELECT oauth_client_secret_hash,human_oidc_generation FROM applications WHERE id=$1", app.ID).Scan(&stored, &generation); err != nil || !hmac.Equal(stored, application.HMACClientSecretHash(hmacKey, app.ClientSecret.Value())) {
 		t.Fatal("stored digest does not match the issued credential")
 	}
-	list := call(second, "GET", registerPath, nil)
-	requireStatus(list, 200)
-	if strings.Contains(list.Body.String(), "client_secret") {
-		t.Fatal("publisher list exposed credentials")
+	requirePublicMetadata := func(response *httptest.ResponseRecorder) {
+		t.Helper()
+		requireStatus(response, http.StatusOK)
+		for _, forbidden := range []string{`"client_secret"`, "client_secret_hash", "oauth_previous_secret", "ply_ocs_",
+			hex.EncodeToString(stored), base64.StdEncoding.EncodeToString(stored), base64.RawURLEncoding.EncodeToString(stored)} {
+			if strings.Contains(response.Body.String(), forbidden) {
+				t.Fatal("publisher metadata exposed OAuth credential material")
+			}
+		}
+	}
+	checkList := func(clientID, method string) {
+		t.Helper()
+		list := call(second, "GET", registerPath, nil)
+		requirePublicMetadata(list)
+		var result struct {
+			Data []struct {
+				ID     string `json:"id"`
+				Method string `json:"token_endpoint_auth_method"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(list.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range result.Data {
+			if entry.ID == clientID && entry.Method == method {
+				return
+			}
+		}
+		t.Fatal("publisher listing did not preserve the registered authentication method")
+	}
+	checkList(app.ID, "client_secret_basic")
+	updatePath := "/v1/applications/" + app.ID
+	requireStatus(call(second, "PATCH", updatePath, map[string]string{"token_endpoint_auth_method": "none"}), http.StatusBadRequest)
+	// The second PATCH returns the existing row without writing an update.
+	for range 2 {
+		updated := call(first, "PATCH", updatePath, map[string]string{"name": "Renamed RP"})
+		requirePublicMetadata(updated)
+		var result struct {
+			Data struct {
+				Method string `json:"token_endpoint_auth_method"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(updated.Body.Bytes(), &result); err != nil || result.Data.Method != "client_secret_basic" {
+			t.Fatal("publisher update lost the immutable authentication method")
+		}
 	}
 	rotPath := "/v1/applications/" + app.ID + "/oauth-client-secret/rotate"
 	rotate := func(grace int32, body map[string]any) application.OAuthSecretRotation {
@@ -155,6 +196,7 @@ func TestPublisherOAuthSecretIssuanceAndReplicaRotation(t *testing.T) {
 	}
 	valid(app.ClientSecret, true)
 	valid(firstRotation.ClientSecret, true)
+	checkList(app.ID, "client_secret_basic")
 	next := rotate(120, map[string]any{"grace_period_seconds": 120})
 	valid(app.ClientSecret, false)
 	valid(firstRotation.ClientSecret, true)
@@ -212,6 +254,8 @@ func TestPublisherOAuthSecretIssuanceAndReplicaRotation(t *testing.T) {
 	if err := json.Unmarshal(public.Body.Bytes(), &publicClient); err != nil || publicClient.Data.TokenEndpointAuthMethod != "none" {
 		t.Fatal("registration without a method did not create a public client")
 	}
+	checkList(publicClient.Data.ID, "none")
+	checkList(app.ID, "client_secret_basic")
 	seedStepUpProof(t, st, tokens.SessionID, application.RotateOAuthSecretOperation, map[string]any{"application_id": publicClient.Data.ID, "grace_period_seconds": 0})
 	requireStatus(call(second, "POST", "/v1/applications/"+publicClient.Data.ID+"/oauth-client-secret/rotate", map[string]any{"grace_period_seconds": 0}), 409)
 }

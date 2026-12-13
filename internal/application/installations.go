@@ -32,6 +32,74 @@ type Installation struct {
 	CreatedAt           time.Time `json:"created_at"`
 }
 
+type InstallationReview struct {
+	Installation
+	ApprovablePermissions []string `json:"approvable_permissions" nullable:"false" doc:"Published permissions not yet approved for this installation. Approval requires authority over the entire delta."`
+	ManifestETag          string   `json:"manifest_etag" doc:"Quoted strong ETag for this installation's published and approved permissions. Send unchanged as If-Match when approving."`
+}
+
+type InstallableApplication struct {
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Visibility          string   `json:"visibility" enum:"private,public"`
+	ManifestPermissions []string `json:"manifest_permissions" nullable:"false" doc:"Complete published permissions requested by a new installation."`
+	ManifestETag        string   `json:"manifest_etag" doc:"Quoted strong ETag bound to this application, target Space, scope, group and published manifest. Send unchanged as If-Match when installing."`
+}
+
+func ValidateInstallationTarget(scope, anchorGroupID string) error {
+	if scope != "space" && scope != "space_tree" && scope != "group" && scope != "group_tree" {
+		return apierr.New("VALIDATION_FAILED", "installation scope is invalid")
+	}
+	if (scope == "group" || scope == "group_tree") != (anchorGroupID != "") {
+		return apierr.New("VALIDATION_FAILED", "anchor_group_id is required only for group and group_tree installations")
+	}
+	return nil
+}
+
+func (s *Service) ListInstallable(ctx context.Context, actorMemberID, spaceID, scope, anchorGroupID string) ([]InstallableApplication, error) {
+	if s == nil || s.Store == nil || s.Authorization == nil {
+		return nil, apierr.New("UNAVAILABLE", "application listing is unavailable")
+	}
+	if err := ValidateInstallationTarget(scope, anchorGroupID); err != nil {
+		return nil, err
+	}
+	var applications []InstallableApplication
+	err := s.Store.InTx(ctx, func(q *db.Queries) error {
+		decision, err := s.Authorization.CheckNodeTx(ctx, q, authorization.CheckRequest{
+			MemberID: actorMemberID, Permission: "auth.applications:manage", ResourceSpace: spaceID, ResourceGroup: anchorGroupID,
+		})
+		if err != nil {
+			return err
+		}
+		if decision.Effect != engine.Allow {
+			return &apierr.Error{Code: decision.Code, Message: "The authorization engine denied this operation."}
+		}
+		rows, err := q.ListInstallableApplications(ctx, db.ListInstallableApplicationsParams{TargetSpaceID: spaceID, NewScope: scope})
+		if err != nil {
+			return err
+		}
+		applications = make([]InstallableApplication, 0, len(rows))
+		for _, row := range rows {
+			var manifest []string
+			if err := json.Unmarshal(row.ManifestPermissions, &manifest); err != nil {
+				return err
+			}
+			tag, err := manifestETag(Installation{ApplicationID: row.ID, SpaceID: spaceID, Scope: scope, AnchorGroupID: anchorGroupID}, manifest)
+			if err != nil {
+				return err
+			}
+			applications = append(applications, InstallableApplication{
+				ID: row.ID, Name: row.Name, Visibility: row.Visibility, ManifestPermissions: manifest, ManifestETag: tag,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return applications, nil
+}
+
 // InstallSpace grants the entire current manifest to one new
 // application member. The installer must cover the positive authority delta.
 func (s *Service) InstallSpace(ctx context.Context, actorMemberID, applicationID, spaceID string) (Installation, error) {
@@ -39,14 +107,15 @@ func (s *Service) InstallSpace(ctx context.Context, actorMemberID, applicationID
 }
 
 func (s *Service) Install(ctx context.Context, actorMemberID, applicationID, spaceID, scope, anchorGroupID string) (Installation, error) {
+	return s.InstallIfMatch(ctx, actorMemberID, applicationID, spaceID, scope, anchorGroupID, nil)
+}
+
+func (s *Service) InstallIfMatch(ctx context.Context, actorMemberID, applicationID, spaceID, scope, anchorGroupID string, ifMatch *string) (Installation, error) {
 	if s == nil || s.Store == nil || s.Authorization == nil {
 		return Installation{}, apierr.New("UNAVAILABLE", "application installation is unavailable")
 	}
-	if scope != "space" && scope != "space_tree" && scope != "group" && scope != "group_tree" {
-		return Installation{}, apierr.New("VALIDATION_FAILED", "installation scope is invalid")
-	}
-	if (scope == "group" || scope == "group_tree") != (anchorGroupID != "") {
-		return Installation{}, apierr.New("VALIDATION_FAILED", "anchor_group_id is required only for group and group_tree installations")
+	if err := ValidateInstallationTarget(scope, anchorGroupID); err != nil {
+		return Installation{}, err
 	}
 	var out Installation
 	err := s.Store.InTx(ctx, func(q *db.Queries) error {
@@ -80,6 +149,15 @@ func (s *Service) Install(ctx context.Context, actorMemberID, applicationID, spa
 		var manifest []string
 		if err := json.Unmarshal(app.ManifestPermissions, &manifest); err != nil {
 			return err
+		}
+		if ifMatch != nil {
+			tag, err := manifestETag(Installation{ApplicationID: app.ID, SpaceID: spaceID, Scope: scope, AnchorGroupID: anchorGroupID}, manifest)
+			if err != nil {
+				return err
+			}
+			if *ifMatch != tag {
+				return apierr.New("PRECONDITION_FAILED", "Reload the installable applications and review the current permissions before installing.")
+			}
 		}
 		if len(manifest) == 0 {
 			return apierr.New("VALIDATION_FAILED", "application manifest is empty")
@@ -171,11 +249,11 @@ func createInstallationAuthorityTx(ctx context.Context, q *db.Queries, params db
 	return err
 }
 
-func (s *Service) ListInstallations(ctx context.Context, actorMemberID, spaceID string) ([]Installation, error) {
+func (s *Service) ListInstallations(ctx context.Context, actorMemberID, spaceID string) ([]InstallationReview, error) {
 	if s == nil || s.Store == nil || s.Authorization == nil {
 		return nil, apierr.New("UNAVAILABLE", "application installations are unavailable")
 	}
-	var installations []Installation
+	var installations []InstallationReview
 	err := s.Store.InTx(ctx, func(q *db.Queries) error {
 		decision, err := s.Authorization.CheckNodeTx(ctx, q, authorization.CheckRequest{
 			MemberID: actorMemberID, Permission: "auth.members:read", ResourceSpace: spaceID,
@@ -190,15 +268,23 @@ func (s *Service) ListInstallations(ctx context.Context, actorMemberID, spaceID 
 		if err != nil {
 			return err
 		}
-		installations = make([]Installation, 0, len(rows))
+		installations = make([]InstallationReview, 0, len(rows))
 		for _, row := range rows {
-			var permissions []string
+			var permissions, manifest []string
 			if err := json.Unmarshal(row.ApprovedPermissions, &permissions); err != nil {
 				return err
 			}
-			installations = append(installations, Installation{ID: row.ID, ApplicationID: row.ApplicationID,
+			if err := json.Unmarshal(row.PublishedManifest, &manifest); err != nil {
+				return err
+			}
+			installation := Installation{ID: row.ID, ApplicationID: row.ApplicationID,
 				ApplicationName: row.ApplicationName, SpaceID: row.SpaceID, MemberID: row.MemberID,
-				Scope: row.Scope, AnchorGroupID: row.AnchorGroupID.String, ApprovedPermissions: permissions, Status: row.Status, CreatedAt: row.CreatedAt.Time})
+				Scope: row.Scope, AnchorGroupID: row.AnchorGroupID.String, ApprovedPermissions: permissions, Status: row.Status, CreatedAt: row.CreatedAt.Time}
+			review, err := installationReview(installation, manifest)
+			if err != nil {
+				return err
+			}
+			installations = append(installations, review)
 		}
 		return nil
 	})

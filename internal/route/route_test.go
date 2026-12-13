@@ -406,6 +406,33 @@ func TestIdempotencyValidatesCredentialBeforeReplayAndReusesCommittedResponse(t 
 	}
 }
 
+func TestIdempotencyBindsInstallationApprovalToIfMatch(t *testing.T) {
+	calls := 0
+	handler := MiddlewareWithIdempotency(Principal, managerHandler(&calls), &fakeIdempotencyManager{}, nil)
+	request := func(matches ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/v1/spaces/spc_test/installations/ins_test/approvals", nil)
+		req.Header.Set("Idempotency-Key", "installation-approval")
+		for _, match := range matches {
+			req.Header.Add("If-Match", match)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		return res
+	}
+	if got := request(`"first"`); got.Code != http.StatusCreated || calls != 1 {
+		t.Fatalf("first approval status=%d calls=%d", got.Code, calls)
+	}
+	if got := request(`"first"`); got.Header().Get("Idempotency-Replayed") != "true" || calls != 1 {
+		t.Fatal("identical conditional approval was not replayed")
+	}
+	for _, matches := range [][]string{nil, {""}, {`"next"`}, {`"first"`, `"next"`}} {
+		got := request(matches...)
+		if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), "IDEMPOTENCY_KEY_REUSED") || calls != 1 {
+			t.Fatalf("changing the approval condition replayed a different request: status=%d calls=%d", got.Code, calls)
+		}
+	}
+}
+
 func TestPrincipalCredentialIssuanceBypassesReplayStore(t *testing.T) {
 	base := "/v1/applications/app_test/api-keys"
 	directories := "/v1/spaces/spc_test/directories"
