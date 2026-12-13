@@ -702,6 +702,16 @@ These settings apply to the identity deployment. The default display name is Eve
 each message whose URL is unset, mail includes the token for manual entry. A deployment's
 OIDC issuer and WebAuthn relying party use their existing configuration.
 
+## Go application backends
+
+The independent [Go SDK](sdk/go/README.md) verifies application access tokens
+against a configured issuer and makes single or batch authorization checks
+against the server listener. Its optional [MCP wrapper](sdk/go/README.md#protect-an-mcp-tool)
+checks Agent permission before running a tool and requests human approval
+when the action requires it. Reuse a client for its signing-key cache. Check
+permissions online before acting and stop on any error. The module is available
+from this checkout and has no published release yet.
+
 ## Verify a checkout
 
 Run `go run ./cmd/plystra-auth verify --json` to check the route declarations
