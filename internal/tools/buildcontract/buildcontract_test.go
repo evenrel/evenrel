@@ -437,7 +437,7 @@ func TestSQLCGeneratesQueriesIntoDomainDBPackages(t *testing.T) {
 	source := string(config)
 	for _, domain := range []string{
 		"account", "session", "space", "audit", "application", "agent", "factor",
-		"member", "grant", "authorization", "store", "operator", "invitation", "approval", "idempotency",
+		"member", "grant", "authorization", "store", "operator", "invitation", "approval", "idempotency", "enterprise",
 	} {
 		path := "internal/" + domain + "/db"
 		if !strings.Contains(source, "out: \""+path+"\"") {
