@@ -12,6 +12,7 @@ import (
 	"github.com/plystra/auth/internal/audit"
 	"github.com/plystra/auth/internal/authorization"
 	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/security"
 )
@@ -47,7 +48,7 @@ type agentsListInput struct {
 
 type agentsListOutput struct {
 	Body struct {
-		Data []agent.Agent `json:"data"`
+		Data []agent.OwnedAgent `json:"data"`
 	}
 }
 
@@ -80,7 +81,7 @@ type agentAcceptedOutput struct {
 }
 
 func (a *API) registerAgentRoutes(api huma.API) {
-	route.Register(api, route.NewSpec("me.agents.list", "GET", "/v1/me/agents", route.Principal, "self:read", []route.Subject{route.HumanAgent}), a.listAgents)
+	route.Register(api, route.NewSpec("me.agents.list", "GET", "/v1/me/agents", route.Principal, "self:read", []route.Subject{route.HumanAgent}, route.WithAuthoritativeCheck(), route.WithConditionalPermission("auth.grants:assign")), a.listAgents)
 	route.Register(api, route.NewSpec("me.agents.create", "POST", "/v1/me/agents", route.Principal, "auth.agents:create", []route.Subject{route.HumanAgent}, route.WithStepUp(), route.WithAuthoritativeCheck()), a.createAgent)
 	route.Register(api, route.NewSpec("me.agents.rotate", "POST", "/v1/me/agents/{id}/rotate", route.Principal, "auth.agents:create", []route.Subject{route.HumanAgent}, route.WithStepUp(), route.WithAuthoritativeCheck()), a.rotateAgent)
 	route.Register(api, route.NewSpec("me.agents.grants.replace", "PUT", "/v1/me/agents/{id}/grants", route.Principal, "", []route.Subject{route.HumanAgent}, route.WithSystemAssignmentRight(), route.WithConditionalPermission("auth.grants:assign"), route.WithAuthoritativeCheck()), a.replaceAgentGrants)
@@ -89,19 +90,33 @@ func (a *API) registerAgentRoutes(api huma.API) {
 }
 
 func (a *API) listAgents(ctx context.Context, in *agentsListInput) (*agentsListOutput, error) {
-	member, _, ctx, err := a.authorizeCurrentMember(ctx, in.Authorization, "self:read")
-	if err != nil {
-		return nil, err
-	}
-	if a.Agents == nil {
+	if a.Agents == nil || a.Agents.Store == nil || a.Sessions == nil || a.Authorization == nil {
 		return nil, apierr.New("UNAVAILABLE", "agent service is unavailable")
 	}
-	items, err := a.Agents.List(ctx, member.ID)
+	ownerID, _, ctx, err := a.currentMember(ctx, in.Authorization)
 	if err != nil {
 		return nil, err
 	}
 	out := &agentsListOutput{}
-	out.Body.Data = items
+	err = a.Agents.Store.InTx(ctx, func(q *db.Queries) error {
+		items, err := a.Agents.ListOwnedTx(ctx, q, ownerID, a.Authorization)
+		if err != nil {
+			return err
+		}
+		// Session revocation or token expiry can occur during a lock wait.
+		_, active, err := a.Sessions.IntrospectTx(ctx, q, strings.Fields(in.Authorization)[1], security.DefaultApplicationAudience)
+		if err != nil {
+			return err
+		}
+		if !active {
+			return apierr.New("UNAUTHENTICATED", "the access token is invalid")
+		}
+		out.Body.Data = items
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

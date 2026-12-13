@@ -686,37 +686,94 @@ func (q *Queries) ListActiveAgentCredentials(ctx context.Context, arg ListActive
 const listAgentsForGroup = `-- name: ListAgentsForGroup :many
 SELECT m.id, m.space_id, m.name, m.type, m.binding_policy, m.status, m.version,
        m.home_group_id, m.created_by_user_id, m.created_by_member_id, m.source,
-       m.oauth_client_id, m.expires_at, m.deleted_at, m.created_at
+       m.oauth_client_id, m.expires_at, m.deleted_at, m.created_at,
+       COALESCE(credential.kind, 'none')::text AS credential_kind,
+       COALESCE(credential.state, 'none')::text AS credential_status,
+       credential.expires_at AS credential_expires_at,
+       CASE WHEN $1::boolean THEN
+           (SELECT access_token_ttl_seconds FROM instance_settings WHERE id)
+       ELSE 0 END::integer AS access_token_ttl_seconds,
+       CASE WHEN $2::boolean THEN COALESCE((
+           SELECT max(a.metadata->>'expires_at')
+           FROM audit_logs a
+           WHERE a.member_id = m.id AND a.member_type = 'agent'
+             AND a.space_id = m.space_id AND a.resource_group_id = m.home_group_id
+             AND a.actor_type = 'member' AND a.outcome = 'success'
+             AND a.action IN ('agent.access.issue', 'agent.token.exchange')
+             AND a.metadata->>'expires_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+       ), '') ELSE '' END::text AS latest_access_token_expiry,
+       CASE WHEN $3::boolean THEN COALESCE((
+           SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+               'permission', p.key, 'scope', ag.scope, 'role_id', ag.role_id,
+               'anchor_space_id', ag.anchor_space_id, 'anchor_group_id', ag.anchor_group_id
+           )) ORDER BY ag.id, p.key)
+           FROM authorization_grants ag
+           JOIN permissions p ON (ag.permission_keys ? p.key OR EXISTS (
+               SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+               WHERE r.space_id = m.space_id AND rp.role_id = ag.role_id AND rp.permission_id = p.id
+           ))
+           WHERE ag.grantee_member_id = m.id AND ag.space_id = m.space_id
+             AND ag.revoked_at IS NULL
+       ), '[]'::jsonb) ELSE NULL END::jsonb AS direct_grants
 FROM members m
-JOIN group_members gm ON gm.member_id = m.id
-WHERE gm.group_id = $1 AND m.type = 'agent'
+JOIN group_members gm ON gm.member_id = m.id AND gm.space_id = m.space_id
+JOIN groups g ON g.id = gm.group_id AND g.space_id = m.space_id
+LEFT JOIN LATERAL (
+    SELECT c.kind, c.expires_at,
+           CASE WHEN c.revoked_at IS NOT NULL THEN 'revoked'
+                WHEN c.expires_at <= clock_timestamp() THEN 'expired'
+                ELSE 'active' END AS state
+    FROM agent_credentials c
+    WHERE $1::boolean AND c.member_id = m.id
+    ORDER BY (c.revoked_at IS NULL) DESC, c.expires_at DESC, c.created_at DESC, c.id DESC
+    LIMIT 1
+) credential ON true
+WHERE g.id = $4 AND g.owner_member_id = $5
+  AND g.kind = 'agents' AND g.status <> 'removed'
+  AND m.home_group_id = g.id AND m.type = 'agent'
 ORDER BY m.created_at, m.id
 `
 
 type ListAgentsForGroupParams struct {
-	GroupID string `json:"group_id"`
+	IncludeSummary bool        `json:"include_summary"`
+	IncludeExpiry  bool        `json:"include_expiry"`
+	IncludeGrants  bool        `json:"include_grants"`
+	GroupID        string      `json:"group_id"`
+	OwnerMemberID  pgtype.Text `json:"owner_member_id"`
 }
 
 type ListAgentsForGroupRow struct {
-	ID                string             `json:"id"`
-	SpaceID           string             `json:"space_id"`
-	Name              string             `json:"name"`
-	Type              string             `json:"type"`
-	BindingPolicy     string             `json:"binding_policy"`
-	Status            string             `json:"status"`
-	Version           int64              `json:"version"`
-	HomeGroupID       pgtype.Text        `json:"home_group_id"`
-	CreatedByUserID   pgtype.Text        `json:"created_by_user_id"`
-	CreatedByMemberID pgtype.Text        `json:"created_by_member_id"`
-	Source            pgtype.Text        `json:"source"`
-	OauthClientID     pgtype.Text        `json:"oauth_client_id"`
-	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
-	DeletedAt         pgtype.Timestamptz `json:"deleted_at"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	ID                      string             `json:"id"`
+	SpaceID                 string             `json:"space_id"`
+	Name                    string             `json:"name"`
+	Type                    string             `json:"type"`
+	BindingPolicy           string             `json:"binding_policy"`
+	Status                  string             `json:"status"`
+	Version                 int64              `json:"version"`
+	HomeGroupID             pgtype.Text        `json:"home_group_id"`
+	CreatedByUserID         pgtype.Text        `json:"created_by_user_id"`
+	CreatedByMemberID       pgtype.Text        `json:"created_by_member_id"`
+	Source                  pgtype.Text        `json:"source"`
+	OauthClientID           pgtype.Text        `json:"oauth_client_id"`
+	ExpiresAt               pgtype.Timestamptz `json:"expires_at"`
+	DeletedAt               pgtype.Timestamptz `json:"deleted_at"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+	CredentialKind          string             `json:"credential_kind"`
+	CredentialStatus        string             `json:"credential_status"`
+	CredentialExpiresAt     pgtype.Timestamptz `json:"credential_expires_at"`
+	AccessTokenTtlSeconds   int32              `json:"access_token_ttl_seconds"`
+	LatestAccessTokenExpiry string             `json:"latest_access_token_expiry"`
+	DirectGrants            []byte             `json:"direct_grants"`
 }
 
 func (q *Queries) ListAgentsForGroup(ctx context.Context, arg ListAgentsForGroupParams) ([]ListAgentsForGroupRow, error) {
-	rows, err := q.db.Query(ctx, listAgentsForGroup, arg.GroupID)
+	rows, err := q.db.Query(ctx, listAgentsForGroup,
+		arg.IncludeSummary,
+		arg.IncludeExpiry,
+		arg.IncludeGrants,
+		arg.GroupID,
+		arg.OwnerMemberID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -740,6 +797,12 @@ func (q *Queries) ListAgentsForGroup(ctx context.Context, arg ListAgentsForGroup
 			&i.ExpiresAt,
 			&i.DeletedAt,
 			&i.CreatedAt,
+			&i.CredentialKind,
+			&i.CredentialStatus,
+			&i.CredentialExpiresAt,
+			&i.AccessTokenTtlSeconds,
+			&i.LatestAccessTokenExpiry,
+			&i.DirectGrants,
 		); err != nil {
 			return nil, err
 		}

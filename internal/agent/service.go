@@ -337,7 +337,7 @@ func (s *Service) List(ctx context.Context, ownerMemberID string) ([]Agent, erro
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Store.Queries().ListAgentsForGroup(ctx, db.ListAgentsForGroupParams{GroupID: group.ID})
+	rows, err := s.Store.Queries().ListAgentsForGroup(ctx, db.ListAgentsForGroupParams{GroupID: group.ID, OwnerMemberID: group.OwnerMemberID})
 	if err != nil {
 		return nil, err
 	}
