@@ -181,15 +181,15 @@ func (s *Service) bootstrap(ctx context.Context, existingUserID string, newUser 
 			}
 			userID, userEmail = user.ID, user.Email
 		} else {
-			user, err := q.GetUserByID(ctx, db.GetUserByIDParams{ID: existingUserID})
+			user, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: existingUserID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return apierr.New("NOT_FOUND", "bootstrap user was not found")
 			}
 			if err != nil {
 				return err
 			}
-			if user.DisabledAt.Valid || user.Status != "active" {
-				return apierr.New("CONFLICT", "bootstrap user is not active")
+			if user.DisabledAt.Valid || user.Status != "active" || user.PasswordResetRequiredAt.Valid {
+				return apierr.New("CONFLICT", "bootstrap user must be active with no required password reset")
 			}
 			memberBindings, err := q.CountActiveMemberBindingsForUser(ctx, db.CountActiveMemberBindingsForUserParams{UserID: user.ID})
 			if err != nil {
@@ -481,10 +481,7 @@ func (s *Service) SignOutAllUserSessions(ctx context.Context, raw, userID string
 		} else if err != nil {
 			return err
 		}
-		if err := q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{UserID: userID}); err != nil {
-			return err
-		}
-		if err := q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: userID}); err != nil {
+		if err := account.RevokeAllUserSessionsTx(ctx, q, userID); err != nil {
 			return err
 		}
 		return audit.Write(ctx, q, "operator", current.UserID, "user.sessions.revoke", userID, "success")
@@ -538,15 +535,15 @@ func (s *Service) Create(ctx context.Context, raw, userID string, capabilities [
 		if err := ensureSubset(requested, current.Capabilities); err != nil {
 			return err
 		}
-		user, err := q.LockUserForOperator(ctx, db.LockUserForOperatorParams{ID: userID})
+		user, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: userID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apierr.New("NOT_FOUND", "The requested user was not found.")
 		}
 		if err != nil {
 			return err
 		}
-		if user.DisabledAt.Valid {
-			return apierr.New("CONFLICT", "A disabled user cannot become an operator.")
+		if user.DisabledAt.Valid || user.Status != "active" || user.PasswordResetRequiredAt.Valid {
+			return apierr.New("CONFLICT", "An operator account must be active with no required password reset.")
 		}
 		memberBindings, err := q.CountActiveMemberBindingsForUser(ctx, db.CountActiveMemberBindingsForUserParams{UserID: user.ID})
 		if err != nil {
@@ -634,6 +631,10 @@ func (s *Service) Disable(ctx context.Context, raw, userID string, digest []byte
 		if errors.Is(err, pgx.ErrNoRows) {
 			return apierr.New("CONFLICT", "The operator is already disabled.")
 		}
+		if err != nil {
+			return err
+		}
+		_, err = q.RevokeOperatorSessionsForUser(ctx, db.RevokeOperatorSessionsForUserParams{UserID: userID})
 		return err
 	})
 }

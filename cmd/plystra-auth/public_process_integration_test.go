@@ -89,6 +89,7 @@ type publicAuthProcess struct {
 	opsURL, peerOpsURL            string
 	operatorToken, operatorSecret string
 	signInOperator                func() string
+	operatorLogin                 func(base, code string, expected int) publicProcessResponse
 	request                       func(base, method, path, token, contentType, version string, input any, expected int, extra ...http.Header) publicProcessResponse
 	step                          func(base, token, secret, operation string, data any)
 	nextTOTP                      func(string) string
@@ -347,15 +348,19 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 			"operation": operation, "mfa_code": nextTOTP(secret), "request": data,
 		}, http.StatusOK)
 	}
+	operatorLogin := func(base, code string, expected int) publicProcessResponse {
+		t.Helper()
+		return request(base, http.MethodPost, "/ops/v1/auth/sign-in", "", jsonType, "", map[string]string{
+			"email": "operator@example.test", "password": operatorPassword, "mfa_code": code,
+		}, expected)
+	}
 	signInOperator := func() string {
 		t.Helper()
 		login := publicProcessData[struct {
 			Access    string `json:"access_token"`
 			UserID    string `json:"user_id"`
 			SessionID string `json:"session_id"`
-		}](t, request(opsURL, http.MethodPost, "/ops/v1/auth/sign-in", "", jsonType, "", map[string]string{
-			"email": "operator@example.test", "password": operatorPassword, "mfa_code": nextTOTP(operatorSecret),
-		}, http.StatusOK))
+		}](t, operatorLogin(opsURL, nextTOTP(operatorSecret), http.StatusOK))
 		if login.Access == "" || !strings.HasPrefix(login.UserID, "usr_") || !strings.HasPrefix(login.SessionID, "ops_") {
 			t.Fatal("operator login omitted access token or verified session identity")
 		}
@@ -368,7 +373,8 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 
 	return &publicAuthProcess{
 		principalURL: principalURL, peerURL: peerURL, serverURL: serverURL, peerServerURL: peerServerURL, opsURL: opsURL, peerOpsURL: peerOpsURL,
-		operatorToken: operatorToken, operatorSecret: operatorSecret, signInOperator: signInOperator, request: request, step: step, nextTOTP: nextTOTP, random: random,
+		operatorToken: operatorToken, operatorSecret: operatorSecret, signInOperator: signInOperator, operatorLogin: operatorLogin,
+		request: request, step: step, nextTOTP: nextTOTP, random: random,
 		client: client, harness: harness, database: database, primary: process, peer: peer, binary: binary,
 		startProcess: startProcess, startConfiguredProcess: startConfiguredProcess,
 	}

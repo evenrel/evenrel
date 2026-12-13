@@ -322,6 +322,36 @@ func (q *Queries) ListUserSessions(ctx context.Context, arg ListUserSessionsPara
 	return items, nil
 }
 
+const lockOperatorForRecovery = `-- name: LockOperatorForRecovery :one
+SELECT u.email, u.status, u.disabled_at, u.password_reset_required_at
+FROM operators o JOIN users u ON u.id = o.user_id
+WHERE o.user_id = $1
+FOR UPDATE OF o, u NOWAIT
+`
+
+type LockOperatorForRecoveryParams struct {
+	UserID string `json:"user_id"`
+}
+
+type LockOperatorForRecoveryRow struct {
+	Email                   string             `json:"email"`
+	Status                  string             `json:"status"`
+	DisabledAt              pgtype.Timestamptz `json:"disabled_at"`
+	PasswordResetRequiredAt pgtype.Timestamptz `json:"password_reset_required_at"`
+}
+
+func (q *Queries) LockOperatorForRecovery(ctx context.Context, arg LockOperatorForRecoveryParams) (LockOperatorForRecoveryRow, error) {
+	row := q.db.QueryRow(ctx, lockOperatorForRecovery, arg.UserID)
+	var i LockOperatorForRecoveryRow
+	err := row.Scan(
+		&i.Email,
+		&i.Status,
+		&i.DisabledAt,
+		&i.PasswordResetRequiredAt,
+	)
+	return i, err
+}
+
 const lockOperatorSession = `-- name: LockOperatorSession :one
 SELECT s.id, s.user_id, s.token_hash, s.created_at, s.last_seen_at, s.expires_at, s.idle_expires_at, s.access_expires_at, s.revoked_at, s.assurance_level, s.step_up_operation, s.step_up_digest, s.step_up_expires_at, s.ip, s.user_agent FROM operator_sessions s
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL
@@ -485,6 +515,20 @@ func (q *Queries) OperatorSessionIsCurrent(ctx context.Context, arg OperatorSess
 	return exists, err
 }
 
+const restoreOperator = `-- name: RestoreOperator :exec
+UPDATE operators SET active = true, capabilities = '["*"]'::jsonb, last_step_up_at = NULL
+WHERE user_id = $1
+`
+
+type RestoreOperatorParams struct {
+	UserID string `json:"user_id"`
+}
+
+func (q *Queries) RestoreOperator(ctx context.Context, arg RestoreOperatorParams) error {
+	_, err := q.db.Exec(ctx, restoreOperator, arg.UserID)
+	return err
+}
+
 const revokeBindingRefreshTokens = `-- name: RevokeBindingRefreshTokens :exec
 UPDATE refresh_tokens SET revoked_at = now()
 WHERE revoked_at IS NULL AND session_id IN (
@@ -530,6 +574,29 @@ type RevokeOperatorSessionParams struct {
 func (q *Queries) RevokeOperatorSession(ctx context.Context, arg RevokeOperatorSessionParams) error {
 	_, err := q.db.Exec(ctx, revokeOperatorSession, arg.ID)
 	return err
+}
+
+const revokeOperatorSessionsForUser = `-- name: RevokeOperatorSessionsForUser :execrows
+WITH locked_sessions AS (
+    SELECT s.id FROM operator_sessions s
+    WHERE s.user_id = $1 AND s.revoked_at IS NULL
+    FOR UPDATE NOWAIT
+)
+UPDATE operator_sessions
+SET revoked_at = clock_timestamp(), step_up_operation = NULL, step_up_digest = NULL, step_up_expires_at = NULL
+WHERE operator_sessions.id IN (SELECT locked_sessions.id FROM locked_sessions)
+`
+
+type RevokeOperatorSessionsForUserParams struct {
+	UserID string `json:"user_id"`
+}
+
+func (q *Queries) RevokeOperatorSessionsForUser(ctx context.Context, arg RevokeOperatorSessionsForUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeOperatorSessionsForUser, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const revokeRefreshFamily = `-- name: RevokeRefreshFamily :exec

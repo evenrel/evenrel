@@ -111,6 +111,40 @@ Stop the stack with `docker compose -f docker-compose.dev.yml down`. The databas
 persists. For an application example with its own database and online authorization checks,
 see the [Invoice SaaS backend](examples/invoice-saas/README.md).
 
+### Recover a locked-out deployment operator
+
+When all operators have lost access, verify the operator's identity and account ID
+against the deployment records. On the trusted deployment host, use the service's
+application database role and its existing encryption keys. Run in a private terminal
+with an owner-only temporary directory, preferably on memory-backed storage.
+
+```sh
+plystra-auth operator recover --user-id "$OPERATOR_USER_ID"
+```
+
+The command connects directly to PostgreSQL. It restores all capabilities of that
+existing operator, including a disabled operator, and revokes that operator's sessions
+and pending step-up proofs. It replaces every TOTP factor for the account and
+clears pending TOTP setup. The password, passkeys, backup codes, other operators and
+application keys are unchanged. Resolve a suspended or disabled account or a required
+password reset separately. Bootstrap remains closed even when all operators are disabled.
+
+The command reports the path of a private file in the host temporary directory
+(`0600` on Unix). Use a protected channel to register the new Base32 secret in the
+intended operator's authenticator. Remove the file immediately after enrollment.
+Keep it out of terminal output, logs and backups. Sign in with the existing password and
+a fresh code. Check `GET /ops/v1/audit-logs?action=ops.operator.recover` for a successful
+`deployment_host` event with the correct target. Both lost sessions and old TOTP codes
+must fail on every replica.
+
+An in-flight session or identity lock can return `CONFLICT`. Let the request finish
+before retrying. A failed audit insert rolls back the changes. After an uncertain
+database outcome, reconcile the audit record before retrying. If recovery committed
+but enrollment was lost or could not be saved, resolve the file error and repeat
+recovery for the same operator. Every successful run replaces the previous secret.
+No schema migration or HTTP recovery route is required.
+
+
 ### Set up workforce sign-in
 
 1. A Space administrator creates an OIDC or SAML connection at

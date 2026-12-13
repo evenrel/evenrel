@@ -38,3 +38,23 @@ RETURNING id;
 
 -- name: RevokeOperatorSession :exec
 UPDATE operator_sessions SET revoked_at = COALESCE(revoked_at, now()) WHERE id = sqlc.arg(id);
+
+-- name: LockOperatorForRecovery :one
+SELECT u.email, u.status, u.disabled_at, u.password_reset_required_at
+FROM operators o JOIN users u ON u.id = o.user_id
+WHERE o.user_id = sqlc.arg(user_id)
+FOR UPDATE OF o, u NOWAIT;
+
+-- name: RevokeOperatorSessionsForUser :execrows
+WITH locked_sessions AS (
+    SELECT s.id FROM operator_sessions s
+    WHERE s.user_id = sqlc.arg(user_id) AND s.revoked_at IS NULL
+    FOR UPDATE NOWAIT
+)
+UPDATE operator_sessions
+SET revoked_at = clock_timestamp(), step_up_operation = NULL, step_up_digest = NULL, step_up_expires_at = NULL
+WHERE operator_sessions.id IN (SELECT locked_sessions.id FROM locked_sessions);
+
+-- name: RestoreOperator :exec
+UPDATE operators SET active = true, capabilities = '["*"]'::jsonb, last_step_up_at = NULL
+WHERE user_id = sqlc.arg(user_id);

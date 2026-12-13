@@ -43,7 +43,7 @@ func (q *Queries) CountFullCapabilityOperators(ctx context.Context) (int32, erro
 }
 
 const countOperators = `-- name: CountOperators :one
-SELECT count(*)::int FROM operators WHERE active
+SELECT count(*)::int FROM operators
 `
 
 func (q *Queries) CountOperators(ctx context.Context) (int32, error) {
@@ -204,6 +204,7 @@ func (q *Queries) LockOperatorBootstrap(ctx context.Context) error {
 const lockOperatorIdentity = `-- name: LockOperatorIdentity :one
 SELECT o.user_id, o.capabilities, o.active, u.disabled_at, u.password_hash
 FROM operators o JOIN users u ON u.id = o.user_id WHERE o.user_id = $1
+  AND u.status = 'active' AND u.password_reset_required_at IS NULL
 FOR SHARE OF o, u
 `
 
@@ -228,42 +229,6 @@ func (q *Queries) LockOperatorIdentity(ctx context.Context, arg LockOperatorIden
 		&i.Active,
 		&i.DisabledAt,
 		&i.PasswordHash,
-	)
-	return i, err
-}
-
-const lockUserForOperator = `-- name: LockUserForOperator :one
-SELECT id, email, email_normalized, password_hash, email_verified_at, disabled_at, created_at, updated_at
-FROM users WHERE id = $1 FOR UPDATE
-`
-
-type LockUserForOperatorParams struct {
-	ID string `json:"id"`
-}
-
-type LockUserForOperatorRow struct {
-	ID              string             `json:"id"`
-	Email           string             `json:"email"`
-	EmailNormalized string             `json:"email_normalized"`
-	PasswordHash    string             `json:"password_hash"`
-	EmailVerifiedAt pgtype.Timestamptz `json:"email_verified_at"`
-	DisabledAt      pgtype.Timestamptz `json:"disabled_at"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) LockUserForOperator(ctx context.Context, arg LockUserForOperatorParams) (LockUserForOperatorRow, error) {
-	row := q.db.QueryRow(ctx, lockUserForOperator, arg.ID)
-	var i LockUserForOperatorRow
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.EmailNormalized,
-		&i.PasswordHash,
-		&i.EmailVerifiedAt,
-		&i.DisabledAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
 	)
 	return i, err
 }

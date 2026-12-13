@@ -430,10 +430,7 @@ func SetUserStatusTx(ctx context.Context, q *db.Queries, actorType, actorID, use
 		return err
 	}
 	if status == "suspended" || status == "disabled" {
-		if err := q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{UserID: user.ID}); err != nil {
-			return err
-		}
-		if err := q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: user.ID}); err != nil {
+		if err := RevokeAllUserSessionsTx(ctx, q, user.ID); err != nil {
 			return err
 		}
 	}
@@ -457,13 +454,23 @@ func RequirePasswordResetTx(ctx context.Context, q *db.Queries, actorType, actor
 	if err := q.RequirePasswordReset(ctx, db.RequirePasswordResetParams{ID: user.ID}); err != nil {
 		return err
 	}
-	if err := q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{UserID: user.ID}); err != nil {
-		return err
-	}
-	if err := q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: user.ID}); err != nil {
+	if err := RevokeAllUserSessionsTx(ctx, q, user.ID); err != nil {
 		return err
 	}
 	return audit.Write(ctx, q, actorType, actorID, "user.password_reset.require", user.ID, "success")
+}
+
+// RevokeAllUserSessionsTx requires the account row lock and includes the
+// separate operations sessions so a later reactivation cannot revive them.
+func RevokeAllUserSessionsTx(ctx context.Context, q *db.Queries, userID string) error {
+	if err := q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{UserID: userID}); err != nil {
+		return err
+	}
+	if err := q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: userID}); err != nil {
+		return err
+	}
+	_, err := q.RevokeOperatorSessionsForUser(ctx, db.RevokeOperatorSessionsForUserParams{UserID: userID})
+	return err
 }
 
 func toPublicUser(id, email string, verified bool, status string, createdAt time.Time) User {

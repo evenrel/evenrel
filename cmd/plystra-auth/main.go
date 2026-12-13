@@ -141,24 +141,11 @@ func operatorCommand() *cobra.Command {
 				return err
 			}
 		}
-		c, e := loadConfig()
-		if e != nil {
-			return e
-		}
-		st, e := store.OpenApplication(cmd.Context(), c)
-		if e != nil {
-			return e
-		}
-		defer st.Close()
-		dataKey, err := decodeDataKey(c.DataKey)
+		opsSvc, err := openOperatorService(cmd.Context())
 		if err != nil {
 			return err
 		}
-		factorSvc := &factor.Service{Store: st, DataKey: secret.New(dataKey), AccountName: c.AccountName}
-		opsSvc, err := operator.New(st, factorSvc, parseKeys(c.SessionHMACKeys))
-		if err != nil {
-			return err
-		}
+		defer opsSvc.Store.Close()
 		var result operator.BootstrapResult
 		if userID != "" {
 			result, err = opsSvc.Bootstrap(cmd.Context(), userID)
@@ -174,9 +161,32 @@ func operatorCommand() *cobra.Command {
 	bootstrap.Flags().StringVar(&userID, "user-id", "", "existing user ID to promote to the first operator")
 	bootstrap.Flags().StringVar(&email, "email", "", "email for a new first operator account")
 	bootstrap.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read the new operator password from standard input")
-	cmd.AddCommand(bootstrap, grantWorkspaceOwnerCommand())
+	cmd.AddCommand(bootstrap, recoverOperatorCommand(), grantWorkspaceOwnerCommand())
 	return cmd
 }
+
+func openOperatorService(ctx context.Context) (*operator.Service, error) {
+	c, err := loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	dataKey, err := decodeDataKey(c.DataKey)
+	if err != nil {
+		return nil, err
+	}
+	st, err := store.OpenApplication(ctx, c)
+	if err != nil {
+		return nil, errors.New("cannot connect to the operator database; check PLYSTRA_AUTH_DATABASE_URL and the application role")
+	}
+	factors := &factor.Service{Store: st, DataKey: secret.New(dataKey), AccountName: c.AccountName}
+	svc, err := operator.New(st, factors, parseKeys(c.SessionHMACKeys))
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	return svc, nil
+}
+
 func readBootstrapPassword(r io.Reader) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, security.MaxPasswordBytes+3))
 	if err != nil {

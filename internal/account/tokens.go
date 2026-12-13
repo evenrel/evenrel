@@ -292,10 +292,7 @@ func (s *Service) ResetPassword(ctx context.Context, raw, password string, ips .
 		if e = q.ClearPasswordResetRequired(ctx, db.ClearPasswordResetRequiredParams{ID: v}); e != nil {
 			return e
 		}
-		if e = q.RevokeUserSessions(ctx, db.RevokeUserSessionsParams{UserID: v}); e != nil {
-			return e
-		}
-		if e = q.RevokeUserRefreshTokens(ctx, db.RevokeUserRefreshTokensParams{UserID: v}); e != nil {
+		if e = RevokeAllUserSessionsTx(ctx, q, v); e != nil {
 			return e
 		}
 		return audit.Write(ctx, q, "public", v, "auth.password.reset", v, "success")

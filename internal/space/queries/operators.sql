@@ -1,5 +1,5 @@
 -- name: CountOperators :one
-SELECT count(*)::int FROM operators WHERE active;
+SELECT count(*)::int FROM operators;
 
 -- name: CountActiveMemberBindingsForUser :one
 SELECT count(*)::int
@@ -18,14 +18,11 @@ SELECT user_id, capabilities, active, created_at, last_step_up_at FROM operators
 -- name: LockOperatorIdentity :one
 SELECT o.user_id, o.capabilities, o.active, u.disabled_at, u.password_hash
 FROM operators o JOIN users u ON u.id = o.user_id WHERE o.user_id = sqlc.arg(user_id)
+  AND u.status = 'active' AND u.password_reset_required_at IS NULL
 FOR SHARE OF o, u;
 
 -- name: LockOperatorBootstrap :exec
 SELECT pg_advisory_xact_lock(723615832001);
-
--- name: LockUserForOperator :one
-SELECT id, email, email_normalized, password_hash, email_verified_at, disabled_at, created_at, updated_at
-FROM users WHERE id = sqlc.arg(id) FOR UPDATE;
 
 -- name: CountTOTPFactors :one
 SELECT count(*)::int FROM factors WHERE user_id = sqlc.arg(user_id) AND kind = 'totp';
