@@ -496,6 +496,35 @@ It takes a PostgreSQL logical backup before rotating the source token, restores 
 PostgreSQL instance and verifies independent credentials, SCIM data and rotation audits
 through the running EvenRel services.
 
+#### Reconcile application keys revoked after the backup
+
+Keep restored listeners isolated from customer traffic. An older backup
+can still contain a working key that the publisher revoked later.
+
+1. Use the independent security record for the affected issuer and publisher
+   Space. Match each successful `application.key.revoke` after the recovery
+   point to the original application, key ID and request ID. The Space audit
+   endpoint accepts `GET /v1/spaces/{space_id}/audit-logs?action=application.key.revoke`.
+   Review all pages. An audit from the restored database alone cannot reveal
+   missing events.
+2. With the publisher's current `auth.applications:manage` authority, read
+   `GET /v1/applications/{app_id}/api-keys`. Match the exact key ID. For a
+   matching active key, call `POST /v1/applications/{app_id}/api-keys/{key_id}/revoke`
+   with a new request ID. Skip keys already revoked. If the result is
+   uncertain, read the key list and audit before sending another write.
+   Investigate missing records or mismatched identities in isolation.
+3. Check the returned `revoked_at` and the recovery audit against the
+   original record. Complete reconciliation of all other post-backup changes
+   before reopening traffic. This procedure covers explicit revocations.
+   A rotation or change of grants requires its own review.
+
+Run `go test -race ./cmd/plystra-auth -run '^TestApplicationKeyRevocationAfterRestore$' -count=1`
+with Docker. The rehearsal backs up two active test keys, revokes one on the
+source and restores the older snapshot on another PostgreSQL instance.
+It checks that a different publisher cannot revoke the key, then applies the
+source audit decision and verifies HTTP 401 for the retired key and HTTP 200
+for the retained key at `GET /server/v1/key` on both deployments.
+
 ### Find and install an application
 
 Use `GET /v1/spaces/{id}/installable-applications` with `auth.applications:manage`
