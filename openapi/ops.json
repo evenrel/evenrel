@@ -634,6 +634,9 @@
               "null"
             ]
           },
+          "review_etag": {
+            "type": "string"
+          },
           "review_status": {
             "type": "string"
           },
@@ -654,7 +657,8 @@
           "human_oidc_enabled",
           "review_status",
           "status",
-          "created_at"
+          "created_at",
+          "review_etag"
         ],
         "type": "object"
       },
@@ -860,6 +864,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Single review_etag from the operations list. Include review_etag in the step-up request when supplied. Omit for an unconditional review.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Single review_etag from the operations list. Include review_etag in the step-up request when supplied. Omit for an unconditional review.",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -916,6 +929,15 @@
             "name": "id",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Single review_etag from the operations list. Include review_etag in the step-up request when supplied. Omit for an unconditional review.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Single review_etag from the operations list. Include review_etag in the step-up request when supplied. Omit for an unconditional review.",
               "type": "string"
             }
           }

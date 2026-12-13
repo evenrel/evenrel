@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"time"
 
@@ -91,10 +92,34 @@ type PublicApplicationOutput struct {
 		Data operator.PublicApplicationReview `json:"data"`
 	}
 }
-type PublicApplicationApprovalInput struct {
+type PublicApplicationReviewInput struct {
 	Authorization string `header:"Authorization"`
 	ID            string `path:"id"`
-	Body          struct {
+	IfMatch       string `header:"If-Match" doc:"Single review_etag from the operations list. Include review_etag in the step-up request when supplied. Omit for an unconditional review."`
+	match         *string
+}
+
+func (in *PublicApplicationReviewInput) Resolve(ctx huma.Context) []error {
+	in.match = route.SingleIfMatch(ctx, in.IfMatch)
+	return nil
+}
+
+var strongReviewETag = regexp.MustCompile(`^"[0-9a-f]{64}"$`)
+
+func (in *PublicApplicationReviewInput) digest(fields map[string]any) ([]byte, error) {
+	fields["application_id"] = in.ID
+	if in.match != nil {
+		if !strongReviewETag.MatchString(*in.match) {
+			return nil, apierr.New("PRECONDITION_FAILED", "Use a single review version from the public application list.")
+		}
+		fields["review_etag"] = *in.match
+	}
+	return canonicalDigestValue(fields)
+}
+
+type PublicApplicationApprovalInput struct {
+	PublicApplicationReviewInput
+	Body struct {
 		ManifestPermissions []string `json:"manifest_permissions" maxItems:"100"`
 	}
 }
@@ -210,11 +235,11 @@ func (a *API) approvePublicApplication(ctx context.Context, in *PublicApplicatio
 	if err != nil {
 		return nil, err
 	}
-	digest, err := canonicalDigestValue(map[string]any{"application_id": in.ID, "manifest_permissions": in.Body.ManifestPermissions})
+	digest, err := in.digest(map[string]any{"manifest_permissions": in.Body.ManifestPermissions})
 	if err != nil {
 		return nil, err
 	}
-	item, err := a.Operators.ApprovePublicApplication(ctx, token, in.ID, in.Body.ManifestPermissions, digest)
+	item, err := a.Operators.ApprovePublicApplicationIfMatch(ctx, token, in.ID, in.Body.ManifestPermissions, digest, in.match)
 	if err != nil {
 		return nil, err
 	}
@@ -222,16 +247,16 @@ func (a *API) approvePublicApplication(ctx context.Context, in *PublicApplicatio
 	out.Body.Data = item
 	return out, nil
 }
-func (a *API) rejectPublicApplication(ctx context.Context, in *UserActionInput) (*AcceptedOutput, error) {
+func (a *API) rejectPublicApplication(ctx context.Context, in *PublicApplicationReviewInput) (*AcceptedOutput, error) {
 	token, err := bearer(in.Authorization)
 	if err != nil {
 		return nil, err
 	}
-	digest, err := canonicalDigestValue(map[string]any{"application_id": in.ID})
+	digest, err := in.digest(map[string]any{})
 	if err != nil {
 		return nil, err
 	}
-	if err := a.Operators.RejectPublicApplication(ctx, token, in.ID, digest); err != nil {
+	if err := a.Operators.RejectPublicApplicationIfMatch(ctx, token, in.ID, digest, in.match); err != nil {
 		return nil, err
 	}
 	return accepted(), nil

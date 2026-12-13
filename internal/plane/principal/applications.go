@@ -2,7 +2,6 @@ package principal
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -77,36 +76,18 @@ type approveInstallationInput struct {
 	match          *string
 }
 
-func applicationMatch(ctx huma.Context, header string) *string {
-	// The ordinary header binding loses empty and repeated fields. Only a
-	// genuinely absent If-Match can request an unconditional change.
-	var count int
-	ctx.EachHeader(func(name, _ string) {
-		if strings.EqualFold(name, "If-Match") {
-			count++
-		}
-	})
-	if count == 0 {
-		return nil
-	}
-	if count > 1 {
-		header = ""
-	}
-	return &header
-}
-
 func (in *updateApplicationInput) Resolve(ctx huma.Context) []error {
-	in.match = applicationMatch(ctx, in.IfMatch)
+	in.match = route.SingleIfMatch(ctx, in.IfMatch)
 	return nil
 }
 
 func (in *installApplicationInput) Resolve(ctx huma.Context) []error {
-	in.match = applicationMatch(ctx, in.IfMatch)
+	in.match = route.SingleIfMatch(ctx, in.IfMatch)
 	return nil
 }
 
 func (in *approveInstallationInput) Resolve(ctx huma.Context) []error {
-	in.match = applicationMatch(ctx, in.IfMatch)
+	in.match = route.SingleIfMatch(ctx, in.IfMatch)
 	return nil
 }
 

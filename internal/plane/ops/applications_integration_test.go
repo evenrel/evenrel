@@ -179,6 +179,9 @@ func TestPublicApplicationReviewRequiresCapabilityAndRequestBoundStepUp(t *testi
 			t.Fatal("rejected expansion invalidated earlier login approval", err)
 		}
 	})
+	t.Run("ReviewedVersion", func(t *testing.T) {
+		testPublicReviewVersion(t, st, mux, reviewerToken, reviewerSession)
+	})
 	admin, err := pgx.Connect(ctx, database.URL)
 	if err != nil {
 		t.Fatal(err)

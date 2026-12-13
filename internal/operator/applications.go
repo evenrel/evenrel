@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ type PublicApplicationReview struct {
 	ReviewStatus               string    `json:"review_status"`
 	Status                     string    `json:"status"`
 	CreatedAt                  time.Time `json:"created_at"`
+	ReviewETag                 string    `json:"review_etag"`
 }
 
 func (s *Service) ListPublicApplications(ctx context.Context, raw string) ([]PublicApplicationReview, error) {
@@ -52,7 +54,33 @@ func (s *Service) ListPublicApplications(ctx context.Context, raw string) ([]Pub
 	return out, err
 }
 
+func lockPendingReview(ctx context.Context, q *db.Queries, applicationID string, match *string) (PublicApplicationReview, error) {
+	row, err := q.LockPublicApplicationReview(ctx, db.LockPublicApplicationReviewParams{ApplicationID: applicationID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PublicApplicationReview{}, apierr.New("NOT_FOUND", "public application was not found")
+	}
+	if err != nil {
+		return PublicApplicationReview{}, err
+	}
+	item, err := publicApplicationReview(row.ID, row.SpaceID, row.Name, row.ClientID, row.RedirectUris, row.ManifestPermissions,
+		row.PendingManifestPermissions, row.ReviewStatus, row.Status, row.CreatedAt.Time, row.HumanOidcEnabled)
+	if err != nil {
+		return PublicApplicationReview{}, err
+	}
+	if match != nil && *match != item.ReviewETag {
+		return PublicApplicationReview{}, apierr.New("PRECONDITION_FAILED", "Reload the application and review its current proposal before deciding.")
+	}
+	if item.PendingManifestPermissions == nil {
+		return PublicApplicationReview{}, apierr.New("CONFLICT", "application has no pending manifest review")
+	}
+	return item, nil
+}
+
 func (s *Service) ApprovePublicApplication(ctx context.Context, raw, applicationID string, permissions []string, digest []byte) (PublicApplicationReview, error) {
+	return s.ApprovePublicApplicationIfMatch(ctx, raw, applicationID, permissions, digest, nil)
+}
+
+func (s *Service) ApprovePublicApplicationIfMatch(ctx context.Context, raw, applicationID string, permissions []string, digest []byte, match *string) (PublicApplicationReview, error) {
 	if len(digest) != sha256.Size {
 		return PublicApplicationReview{}, apierr.New("STEP_UP_REQUIRED", "Verify MFA for this manifest review.")
 	}
@@ -72,29 +100,16 @@ func (s *Service) ApprovePublicApplication(ctx context.Context, raw, application
 	}
 	var out PublicApplicationReview
 	err = s.Run(ctx, raw, "ops.applications.approve", "ops:applications:manage", digest, func(q *db.Queries, current Session) error {
-		row, err := q.LockPublicApplicationReview(ctx, db.LockPublicApplicationReviewParams{ApplicationID: applicationID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apierr.New("NOT_FOUND", "public application was not found")
-		}
+		item, err := lockPendingReview(ctx, q, applicationID, match)
 		if err != nil {
 			return err
 		}
-		if len(row.PendingManifestPermissions) == 0 {
-			return apierr.New("CONFLICT", "application has no pending manifest review")
-		}
-		if len(permissions) == 0 && !row.HumanOidcEnabled {
+		if len(permissions) == 0 && !item.HumanOIDCEnabled {
 			return apierr.New("VALIDATION_FAILED", "an empty approved manifest requires human OIDC sign-in")
 		}
-		var requested []string
-		if err := json.Unmarshal(row.PendingManifestPermissions, &requested); err != nil {
-			return err
-		}
-		var previous []string
-		if err := json.Unmarshal(row.ManifestPermissions, &previous); err != nil {
-			return err
-		}
+		previous := item.ManifestPermissions
 		for _, key := range permissions {
-			if !slices.Contains(requested, key) {
+			if !slices.Contains(item.PendingManifestPermissions, key) {
 				return apierr.New("VALIDATION_FAILED", "approved manifest must be a subset of the request")
 			}
 			permission, err := q.GetPermissionByKey(ctx, db.GetPermissionByKeyParams{Key: key})
@@ -130,27 +145,26 @@ func (s *Service) ApprovePublicApplication(ctx context.Context, raw, application
 		if err := audit.Write(ctx, q, "operator_session", current.UserID, "ops.application.approve", applicationID, "success"); err != nil {
 			return err
 		}
-		out, err = publicApplicationReview(row.ID, row.SpaceID, row.Name, row.ClientID,
-			row.RedirectUris, approved, nil, "approved", row.Status, row.CreatedAt.Time, row.HumanOidcEnabled)
-		return err
+		out = item
+		out.ManifestPermissions = permissions
+		out.PendingManifestPermissions = nil
+		out.ReviewStatus = "approved"
+		return out.setReviewETag()
 	})
 	return out, err
 }
 
 func (s *Service) RejectPublicApplication(ctx context.Context, raw, applicationID string, digest []byte) error {
+	return s.RejectPublicApplicationIfMatch(ctx, raw, applicationID, digest, nil)
+}
+
+func (s *Service) RejectPublicApplicationIfMatch(ctx context.Context, raw, applicationID string, digest []byte, match *string) error {
 	if len(digest) != sha256.Size {
 		return apierr.New("STEP_UP_REQUIRED", "Verify MFA for this manifest review.")
 	}
 	return s.Run(ctx, raw, "ops.applications.reject", "ops:applications:manage", digest, func(q *db.Queries, current Session) error {
-		row, err := q.LockPublicApplicationReview(ctx, db.LockPublicApplicationReviewParams{ApplicationID: applicationID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return apierr.New("NOT_FOUND", "public application was not found")
-		}
-		if err != nil {
+		if _, err := lockPendingReview(ctx, q, applicationID, match); err != nil {
 			return err
-		}
-		if len(row.PendingManifestPermissions) == 0 {
-			return apierr.New("CONFLICT", "application has no pending manifest review")
 		}
 		changed, err := q.RejectPublicApplicationReview(ctx, db.RejectPublicApplicationReviewParams{ApplicationID: applicationID})
 		if err != nil {
@@ -245,5 +259,20 @@ func publicApplicationReview(id, spaceID, name, clientID string, redirectsJSON, 
 			return PublicApplicationReview{}, err
 		}
 	}
+	if err := out.setReviewETag(); err != nil {
+		return PublicApplicationReview{}, err
+	}
 	return out, nil
+}
+
+func (item *PublicApplicationReview) setReviewETag() error {
+	view := *item
+	view.CreatedAt = view.CreatedAt.UTC()
+	view.ReviewETag = ""
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	item.ReviewETag = fmt.Sprintf(`"%x"`, sha256.Sum256(encoded))
+	return nil
 }
