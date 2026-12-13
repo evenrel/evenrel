@@ -1951,31 +1951,44 @@ func (s *Service) Assignments(ctx context.Context, memberID string) ([]engine.As
 	return s.assignmentsQueries(ctx, s.Store.Queries(), memberID)
 }
 
-// ListEffectivePermissions returns the permissions currently usable by a
-// member for display in the principal plane. It intentionally evaluates each
-// candidate through Check so Agent owner envelopes and directory status have
-// the same semantics as every other authorization decision.
-func (s *Service) ListEffectivePermissions(ctx context.Context, memberID string) ([]EffectivePermission, error) {
-	member, err := s.GetMemberAnySpace(ctx, memberID)
-	if err != nil {
-		return nil, err
-	}
-	assignments, _, err := s.Assignments(ctx, memberID)
+// ListEffectivePermissionsTx evaluates each anchor in its own Space. The
+// caller checks session admission there before a grant can be displayed.
+func (s *Service) ListEffectivePermissionsTx(ctx context.Context, q *db.Queries, member Member, admit func(string) (bool, error)) ([]EffectivePermission, error) {
+	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, member.ID, member.SpaceID, "")
 	if err != nil {
 		return nil, err
 	}
 	out := make([]EffectivePermission, 0)
 	seen := make(map[string]struct{})
+	admitted := map[string]bool{member.SpaceID: true}
 	for _, assignment := range assignments {
 		for _, permission := range assignment.Envelope {
-			request := CheckRequest{MemberID: memberID, Permission: permission, ResourceSpace: member.SpaceID}
+			request := CheckRequest{MemberID: member.ID, Permission: permission, ResourceSpace: member.SpaceID}
 			switch assignment.Scope.Kind {
 			case "self":
-				request.ResourceOwner = memberID
+				request.ResourceOwner = member.ID
+			case "space", "space_tree":
+				request.ResourceSpace = assignment.Scope.Anchor
 			case "group", "group_tree":
 				request.ResourceGroup = assignment.Scope.Anchor
+				request.ResourceSpace, err = q.GetGroupSpaceForAuthorization(ctx, db.GetGroupSpaceForAuthorizationParams{ID: assignment.Scope.Anchor})
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
 			}
-			decision, _, err := s.Check(ctx, request)
+			if _, checked := admitted[request.ResourceSpace]; !checked {
+				admitted[request.ResourceSpace], err = admit(request.ResourceSpace)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !admitted[request.ResourceSpace] {
+				continue
+			}
+			decision, err := s.CheckTx(ctx, q, request)
 			if err != nil {
 				return nil, err
 			}

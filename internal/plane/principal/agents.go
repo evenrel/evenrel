@@ -258,12 +258,13 @@ func (a *API) currentMember(ctx context.Context, authorizationHeader string) (st
 	if spaceID == "" {
 		spaceID = account.DefaultSpaceID
 	}
+	q := a.Authorization.Store.RequestQueries(ctx)
 	if claims.MemberID != "" {
-		member, err := a.Authorization.GetMember(ctx, claims.MemberID, spaceID)
+		member, err := a.Authorization.GetMemberTx(ctx, q, claims.MemberID, spaceID)
 		if err != nil {
 			return "", "", ctx, err
 		}
-		bound, bindErr := a.Authorization.UserBoundToMember(ctx, claims.Subject, member.ID)
+		bound, bindErr := a.Authorization.UserBoundToMemberTx(ctx, q, claims.Subject, member.ID)
 		if bindErr != nil {
 			return "", "", ctx, bindErr
 		}
@@ -276,7 +277,7 @@ func (a *API) currentMember(ctx context.Context, authorizationHeader string) (st
 	if _, err := a.authenticatePrincipalForSpace(ctx, authorizationHeader, spaceID); err != nil {
 		return "", "", ctx, err
 	}
-	member, err := a.Authorization.GetMemberForUser(ctx, claims.Subject, spaceID)
+	member, err := a.Authorization.GetMemberForUserTx(ctx, q, claims.Subject, spaceID)
 	if err != nil {
 		return "", "", ctx, err
 	}

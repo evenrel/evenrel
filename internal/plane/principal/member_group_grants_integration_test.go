@@ -259,6 +259,15 @@ func TestMemberGroupGrantHTTPUsesRecipientPositionAndRecursiveActorAuthority(t *
 	}
 }
 
+type permissionDisplayPolicy struct {
+	session.SpaceSignInPolicy
+	denied string
+}
+
+func (p permissionDisplayPolicy) AllowsSpaceSession(_ context.Context, _ *db.Queries, _, spaceID, _ string) (bool, error) {
+	return spaceID != p.denied, nil
+}
+
 func TestMemberGroupGrantUsesDescendantAnchorSpaceAndItsEnvelope(t *testing.T) {
 	for _, scope := range []string{"group", "group_tree"} {
 		t.Run(scope, func(t *testing.T) {
@@ -272,6 +281,39 @@ func TestMemberGroupGrantUsesDescendantAnchorSpaceAndItsEnvelope(t *testing.T) {
 			if out.Code != http.StatusOK {
 				t.Fatalf("descendant anchor grant: status=%d body=%s", out.Code, out.Body.String())
 			}
+			seedTestInlineGrant(t, f.store, f.spaceID, f.owner.ID, f.target.ID, "self:read")
+			selected, err := f.sessions.CreateForMember(ctx, "usr_principal_actor", f.target.ID, nil, "test", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertDisplayed := func(want bool) {
+				t.Helper()
+				req := httptest.NewRequest(http.MethodGet, "/v1/me/permissions", nil)
+				req.Header.Set("Authorization", "Bearer "+selected.AccessToken)
+				response := httptest.NewRecorder()
+				f.handler.ServeHTTP(response, req)
+				var result PermissionsOutput
+				if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result.Body) != nil {
+					t.Fatalf("permission display returned HTTP %d", response.Code)
+				}
+				if !result.Body.DisplayOnly || result.Body.MemberID != f.target.ID || result.Body.SpaceID != f.spaceID ||
+					strings.Contains(response.Body.String(), "decision_id") {
+					t.Fatal("display is missing its identity or implies an execution decision")
+				}
+				found := false
+				for _, item := range result.Body.Data {
+					if item.Permission == "auth.members:manage" && item.Scope == scope && item.Anchor == "grp_member_anchor" {
+						found = true
+					}
+				}
+				if found != want {
+					t.Fatalf("permission display for descendant %s anchor = %t, want %t", scope, found, want)
+				}
+			}
+			assertDisplayed(true)
+			f.sessions.SpaceSignInPolicy = permissionDisplayPolicy{denied: "spc_member_anchor"}
+			assertDisplayed(false)
+			f.sessions.SpaceSignInPolicy = nil
 			for _, resource := range []struct {
 				space, group string
 				allow        bool
@@ -288,6 +330,7 @@ func TestMemberGroupGrantUsesDescendantAnchorSpaceAndItsEnvelope(t *testing.T) {
 			if err != nil || decision.Code != "ENVELOPE_EXCLUDED" {
 				t.Fatalf("descendant anchor envelope ignored: code=%s error=%v", decision.Code, err)
 			}
+			assertDisplayed(false)
 		})
 	}
 }

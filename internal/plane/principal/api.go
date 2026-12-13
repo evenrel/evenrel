@@ -12,6 +12,8 @@ import (
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/approval"
 	"github.com/plystra/auth/internal/authorization"
+	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/plystra/auth/internal/db"
 	"github.com/plystra/auth/internal/enterprise"
 	"github.com/plystra/auth/internal/factor"
 	"github.com/plystra/auth/internal/invitation"
@@ -21,6 +23,7 @@ import (
 	"github.com/plystra/auth/internal/security"
 	"github.com/plystra/auth/internal/session"
 	"github.com/plystra/auth/internal/stepup"
+	"github.com/plystra/auth/internal/store"
 )
 
 type API struct {
@@ -132,7 +135,10 @@ type MembersOutput struct {
 }
 type PermissionsOutput struct {
 	Body struct {
-		Data []authorization.EffectivePermission `json:"data"`
+		Data        []authorization.EffectivePermission `json:"data"`
+		MemberID    string                              `json:"member_id"`
+		SpaceID     string                              `json:"space_id"`
+		DisplayOnly bool                                `json:"display_only" doc:"For interface display only. Reauthorize every operation against its actual resource."`
 	}
 }
 type FactorsOutput struct {
@@ -743,16 +749,40 @@ func (a *API) removeCurrentMember(ctx context.Context, in *BearerInput) (*Generi
 }
 
 func (a *API) mePermissions(ctx context.Context, in *BearerInput) (*PermissionsOutput, error) {
-	member, _, ctx, err := a.authorizeCurrentMember(ctx, in.Authorization, "self:read")
-	if err != nil {
-		return nil, err
+	if a.Authorization == nil || a.Sessions == nil {
+		return nil, apierr.New("UNAVAILABLE", "authorization is unavailable")
 	}
-	permissions, err := a.Authorization.ListEffectivePermissions(ctx, member.ID)
-	if err != nil {
-		return nil, err
-	}
+	ctx = store.WithReadOnlySnapshot(ctx)
 	out := &PermissionsOutput{}
-	out.Body.Data = permissions
+	err := a.Authorization.Store.InTx(ctx, func(q *db.Queries) error {
+		memberID, _, actor, err := a.currentMember(ctx, in.Authorization)
+		if err != nil {
+			return err
+		}
+		member, err := a.Authorization.GetMemberAnySpaceTx(actor, q, memberID)
+		if err != nil {
+			return err
+		}
+		decision, err := a.Authorization.CheckTx(actor, q, authorization.CheckRequest{
+			MemberID: member.ID, Permission: "self:read", ResourceSpace: member.SpaceID, ResourceOwner: member.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if decision.Effect != engine.Allow {
+			return apierr.New(decision.Code, "The authorization engine denied this operation.")
+		}
+		token := strings.Fields(in.Authorization)[1]
+		out.Body.MemberID, out.Body.SpaceID, out.Body.DisplayOnly = member.ID, member.SpaceID, true
+		out.Body.Data, err = a.Authorization.ListEffectivePermissionsTx(actor, q, member, func(spaceID string) (bool, error) {
+			_, active, err := a.Sessions.IntrospectForSpaceTx(actor, q, token, security.DefaultApplicationAudience, spaceID)
+			return active, err
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

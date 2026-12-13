@@ -2497,6 +2497,10 @@
           "member_id": {
             "type": "string"
           },
+          "resume_etag": {
+            "description": "Only present while suspended. Send unchanged as If-Match to resume without approving new permissions.",
+            "type": "string"
+          },
           "scope": {
             "type": "string"
           },
@@ -3375,10 +3379,23 @@
               "array",
               "null"
             ]
+          },
+          "display_only": {
+            "description": "For interface display only. Reauthorize every operation against its actual resource.",
+            "type": "boolean"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "space_id": {
+            "type": "string"
           }
         },
         "required": [
-          "data"
+          "data",
+          "member_id",
+          "space_id",
+          "display_only"
         ],
         "type": "object"
       },
@@ -9386,6 +9403,15 @@
             "name": "ins_id",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Single resume_etag from a suspended installation. Stale or malformed values return 412. Omit for unconditional resume.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Single resume_etag from a suspended installation. Stale or malformed values return 412. Omit for unconditional resume.",
               "type": "string"
             }
           }
