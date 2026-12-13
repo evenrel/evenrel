@@ -400,8 +400,55 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	}
 
 	const reducedRequest = "req_saas_reduce_consent"
-	_, _, moreSecrets := consentPublicInvoiceOAuth(t, f, s.customer, s.clientID, []string{"auth.agents:create"}, reducedRequest)
-	s.secrets = append(s.secrets, moreSecrets...)
+	// The same two Auth nodes must honor the customer's consent reduction
+	// while the operator session store is offline on both of them.
+	nodes := []struct{ serverURL, opsURL, requestID string }{
+		{f.serverURL, f.peerOpsURL, "req_maintenance_primary"},
+		{f.peerServerURL, f.opsURL, "req_maintenance_peer"},
+	}
+	maintenanceDenials := make(map[string]audit.Event)
+	func() {
+		restore := beginOperatorSessionMaintenance(t, f)
+		defer restore()
+		check := server.CheckBody{
+			Subject: server.CheckSubject{Token: s.childToken}, Action: "invoice:read",
+			Resource: server.CheckResource{Type: "invoice", ID: invoiceID, SpaceID: s.customer.spaceID, GroupID: s.projectID},
+		}
+		for _, node := range nodes {
+			outage := checked(f.request(node.opsURL, http.MethodGet, "/ops/v1/audit-logs", f.operatorToken, "", "", nil, http.StatusServiceUnavailable))
+			rejection(outage, "UNAVAILABLE")
+			if bytes.Contains(outage.body, []byte("operator_sessions")) || bytes.Contains(outage.body, []byte(`"data"`)) {
+				t.Fatal("operator maintenance exposed storage details or audit data")
+			}
+			allowed := publicProcessData[server.CheckDecision](t, checked(f.request(node.serverURL, http.MethodPost,
+				"/server/v1/authz/check", s.serverKey, jsonType, "", check, http.StatusOK)))
+			if allowed.Decision != "allow" || allowed.DenyCode != "" || allowed.DecisionID == "" || allowed.PolicyVersion == "" {
+				t.Fatal("operator maintenance blocked an authorized invoice read")
+			}
+		}
+		_, _, moreSecrets := consentPublicInvoiceOAuth(t, f, s.customer, s.clientID, []string{"auth.agents:create"}, reducedRequest)
+		s.secrets = append(s.secrets, moreSecrets...)
+		for _, node := range nodes {
+			denied := publicProcessData[server.CheckDecision](t, checked(f.request(node.serverURL, http.MethodPost,
+				"/server/v1/authz/check", s.serverKey, jsonType, "", check, http.StatusOK, http.Header{"X-Request-Id": {node.requestID}})))
+			if denied.Decision != "deny" || denied.DenyCode != "OWNER_ENVELOPE_EXCLUDED" {
+				t.Fatal("operator maintenance hid a customer's consent reduction")
+			}
+			event := denyAudit("authz.check", denied.DecisionID, invoiceID, "invoice:read", s.childID, denied.DenyCode, agents[1].owners)
+			if event.RequestID != node.requestID || event.ApplicationID != s.appID || denied.PolicyVersion != strconv.FormatInt(event.PolicyVersion, 10) {
+				t.Fatal("the customer's decision audit did not identify the check during maintenance")
+			}
+			maintenanceDenials[node.requestID] = event
+		}
+	}()
+	for _, node := range nodes {
+		recorded := publicProcessData[[]audit.Event](t, checked(f.request(node.opsURL, http.MethodGet,
+			"/ops/v1/audit-logs?action=authz.check&request_id="+node.requestID, f.operatorToken, "", "", nil, http.StatusOK)))
+		want := maintenanceDenials[node.requestID]
+		if len(recorded) != 1 || recorded[0].ID != want.ID || recorded[0].DecisionID != want.DecisionID || recorded[0].DenyCode != want.DenyCode {
+			t.Fatal("the recovered operator listener did not return the other node's denial exactly once")
+		}
+	}
 	changed := events(url.Values{"action": {"oauth.consent.approve"}, "request_id": {reducedRequest}})
 	if len(changed) != 1 || changed[0].MemberID != s.parentID || changed[0].ApplicationID != s.appID ||
 		changed[0].UserID != s.customer.userID || len(changed[0].OwnerChain) != 1 || changed[0].OwnerChain[0].MemberID != s.customer.memberID {
@@ -709,5 +756,30 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	if exports := publicProcessData[[]audit.Event](t, logs); len(exports) != 1 || exports[0].Outcome != "success" ||
 		bytes.Contains(logs.body, []byte(stopRequest)) {
 		t.Fatal("the other Auth node did not observe a single export audit without request filters")
+	}
+}
+
+func beginOperatorSessionMaintenance(t *testing.T, f *publicAuthProcess) func() {
+	t.Helper()
+	for _, base := range []string{f.opsURL, f.peerOpsURL} {
+		f.request(base, http.MethodGet, "/ops/v1/audit-logs?limit=1", f.operatorToken, "", "", nil, http.StatusOK)
+	}
+	// Only the operator table's privileges in this disposable database
+	// change. No HTTP response or authorization decision is intercepted.
+	owner, err := pgx.Connect(t.Context(), f.database.OwnerURL)
+	if err != nil {
+		t.Fatal("connect to the isolated operator session store")
+	}
+	if _, err := owner.Exec(t.Context(), "REVOKE SELECT ON operator_sessions FROM plystra_auth_app"); err != nil {
+		_ = owner.Close(context.Background())
+		t.Fatal("isolate the operator session store")
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		defer func() { _ = owner.Close(ctx) }()
+		if _, err := owner.Exec(ctx, "GRANT SELECT ON operator_sessions TO plystra_auth_app"); err != nil {
+			t.Fatal("restore the operator session store")
+		}
 	}
 }
