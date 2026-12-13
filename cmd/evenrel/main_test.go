@@ -169,6 +169,9 @@ func TestHealthEndpointsReportLivenessAndReadiness(t *testing.T) {
 	if res.Code != http.StatusOK || res.Body.String() != `{"status":"ready"}` {
 		t.Fatalf("readyz = (%d, %q), want (200, ready)", res.Code, res.Body.String())
 	}
+	if res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("readiness cannot be cached across a drain")
+	}
 }
 
 func TestReadyEndpointReportsDependencyFailure(t *testing.T) {
@@ -259,6 +262,27 @@ func TestPlaneServersBindDistinctListeners(t *testing.T) {
 		}
 		listeners = append(listeners, listener)
 	}
+}
+
+func TestListenPlanesReleasesEarlierListenersOnConflict(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close()
+	opened, err := listenPlanes(t.Context(), []*http.Server{{Addr: addr}, {Addr: addr}})
+	if err == nil {
+		for _, ln := range opened {
+			_ = ln.Close()
+		}
+		t.Fatal("accepted a candidate with conflicting planes")
+	}
+	retry, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Fatal("candidate left an earlier listener bound", err)
+	}
+	_ = retry.Close()
 }
 
 func TestPlaneMaintenanceDoesNotAffectOtherPlanes(t *testing.T) {

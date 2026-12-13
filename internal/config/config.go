@@ -56,6 +56,7 @@ type Config struct {
 	AgentDelegationMaxDepth  int           `env:"EVENREL_AGENT_DELEGATION_MAX_DEPTH" envDefault:"8"`
 	WorkspaceBootstrapApp    string        `env:"EVENREL_WORKSPACE_BOOTSTRAP_APPLICATION_ID"`
 	WorkspaceBootstrapGrants []string      `env:"EVENREL_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS"`
+	DrainDelay               time.Duration `env:"EVENREL_DRAIN_DELAY" envDefault:"0s"`
 	ShutdownTimeout          time.Duration `env:"EVENREL_SHUTDOWN_TIMEOUT" envDefault:"10s"`
 	Environment              string        `env:"EVENREL_ENVIRONMENT" envDefault:"development"`
 
@@ -116,6 +117,9 @@ func (c Config) Validate() error {
 	signingKeyEncryptionKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(c.SigningKeyEncryptionKey))
 	if err != nil || len(signingKeyEncryptionKey) != 32 {
 		return errors.New("signing key encryption key must be base64 encoded 32 bytes")
+	}
+	if c.DrainDelay < 0 {
+		return errors.New("EVENREL_DRAIN_DELAY must be nonnegative")
 	}
 	if c.ShutdownTimeout <= 0 {
 		return errors.New("shutdown timeout must be positive")

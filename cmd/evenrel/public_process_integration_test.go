@@ -109,6 +109,11 @@ type publicAuthProcess struct {
 // database, initializes the operator through the CLI and enables test registration.
 func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 	t.Helper()
+	return startPublicAuthProcessWithPrimary(t, issuer, "")
+}
+
+func startPublicAuthProcessWithPrimary(t *testing.T, issuer, primaryBinary string) *publicAuthProcess {
+	t.Helper()
 	ctx := t.Context()
 	harness, err := testdb.Start(ctx)
 	if err != nil {
@@ -212,7 +217,10 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 		t.Helper()
 		return startConfiguredProcess(processBinary, db, nil)
 	}
-	process := startProcess(binary, database)
+	if primaryBinary == "" {
+		primaryBinary = binary
+	}
+	process := startProcess(primaryBinary, database)
 	cli := func(command ...string) string {
 		t.Helper()
 		status, output, err := process.Exec(ctx, command, tcexec.Multiplexed())

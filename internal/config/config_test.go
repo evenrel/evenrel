@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAllSettingsUseEvenRelNames(t *testing.T) {
@@ -123,6 +124,26 @@ func TestLoadProductionWithoutMigrationDatabaseURL(t *testing.T) {
 				t.Fatalf("expected error identifying %s, got %v", tt.want, err)
 			}
 		})
+	}
+}
+
+func TestLoadDrainDelay(t *testing.T) {
+	t.Setenv("EVENREL_DATABASE_URL", "postgres://localhost/auth")
+	t.Setenv("EVENREL_ISSUER", "https://auth.test")
+	t.Setenv("EVENREL_SESSION_HMAC_KEYS", strings.Repeat("k", 32))
+	t.Setenv("EVENREL_DATA_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("EVENREL_SIGNING_KEY_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("EVENREL_ENVIRONMENT", "development")
+	for _, delay := range []time.Duration{0, 1500 * time.Millisecond} {
+		t.Setenv("EVENREL_DRAIN_DELAY", delay.String())
+		c, err := Load()
+		if err != nil || c.DrainDelay != delay {
+			t.Fatalf("load drain delay %s: got %s, %v", delay, c.DrainDelay, err)
+		}
+	}
+	t.Setenv("EVENREL_DRAIN_DELAY", "-1s")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "EVENREL_DRAIN_DELAY") {
+		t.Fatalf("negative drain delay: %v", err)
 	}
 }
 

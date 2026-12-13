@@ -116,6 +116,50 @@ Publish the verification TXT record under `_evenrel` for new domain checks.
 People with a sign-in flow in progress may need to restart it after the
 interaction cookie changes. Use the new metric names in alert rules.
 
+### Rolling updates
+
+Keep the public issuer and client URLs stable. For one instance, run the
+candidate on a separate set of private ports with the same PostgreSQL database,
+issuer, signing seed, signing-key encryption key, session HMAC key ring, data
+key and authentication policy. Each customer instance needs its own database
+and credentials. An ephemeral development signing key cannot preserve sessions
+across replicas.
+
+1. Check that the two binaries support the same applied migration version,
+   stored data, background job payloads and client contracts. The readiness
+   check requires the exact migration version embedded in each binary.
+   Do not run a migration during this handoff. A schema change needs its own
+   tested multi-release transition before the old binary can be retired.
+2. Start the candidate while the existing replica stays in service. Startup
+   binds all four listeners before serving any HTTP requests. Wait for
+   `/readyz` to return 200, check the public issuer and signing keys, and
+   exercise an existing session and authorization on the candidate. Keep the
+   health listener private. A failed probe leaves the old routing in place.
+3. Switch all three API planes together at the ingress, keeping the old
+   replica available for rollback. Check login, token refresh, authorization
+   and denied access through the stable URLs. Restore the previous upstreams
+   on failure. Avoid replaying writes with an unknown result.
+4. Once the candidate is healthy under traffic, send SIGTERM to the previous
+   replica. `/readyz` returns 503 during `EVENREL_DRAIN_DELAY` while
+   `/healthz` and the API planes continue to serve traffic. Set the delay on
+   each replica before launch to cover the load balancer's removal interval.
+   The default `0s` starts shutdown immediately for deployments which already
+   drain traffic at the ingress. The process then closes listeners, waits
+   for in-flight requests and stops River. A drain timeout exits with failure.
+
+Allow the supervisor more than the drain delay plus twice
+`EVENREL_SHUTDOWN_TIMEOUT` (default `10s` for HTTP and another `10s`
+for background jobs), with room for connection and telemetry cleanup.
+Use a shutdown timeout longer than the slowest expected request.
+
+Run `go test -race -count=1 ./cmd/evenrel -run '^TestReplicaDrainThroughPublicProcess$'`
+with Docker to verify SIGTERM and a refresh crossing shutdown on a disposable
+database. Set `EVENREL_TEST_ROLLING_PREVIOUS_BINARY` to an absolute path to a
+trusted, statically linked Linux binary for the same architecture and schema
+to test sessions in both directions. The previous binary issues the original
+tokens and validates the refreshed session on rollback. Without that setting,
+all three processes use the current source. Check ingress switching separately.
+
 ### Separate production database credentials
 
 Run `evenrel migrate` in a migration job with the owner-role connection in

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -368,14 +369,23 @@ func serve(ctx context.Context) error {
 			return fmt.Errorf("validate %s routes: %w", name, err)
 		}
 	}
+	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	health := http.NewServeMux()
 	registerHealth(health, func(ctx context.Context) error {
-		return checkReadiness(ctx, st.Pool.Ping, func(ctx context.Context) error {
+		if err := sigCtx.Err(); err != nil {
+			return err
+		}
+		if err := checkReadiness(ctx, st.Pool.Ping, func(ctx context.Context) error {
 			return store.CheckMigrationVersion(ctx, st.Pool)
 		}, func() error {
 			_, err := sessionSvc.JWKS(ctx)
 			return err
-		})
+		}); err != nil {
+			return err
+		}
+		// A probe that began before SIGTERM must not put the replica back in rotation.
+		return sigCtx.Err()
 	})
 	health.Handle("/metrics", telemetry.MetricsHandler())
 	principalOriginPolicy := func(ctx context.Context, origin string) (bool, error) {
@@ -397,31 +407,62 @@ func serve(ctx context.Context) error {
 	serverHandler := otelhttp.NewHandler(route.MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(route.Server, serverMux, nil, st, validateCredential, auditCredentialFailure, limiter.Allow), "server", otelhttp.WithMeterProvider(telemetry.MeterProvider), otelhttp.WithTracerProvider(telemetry.TracerProvider))
 	opsHandler := otelhttp.NewHandler(route.MiddlewareWithOriginPolicyAndIdempotencyAndCredentialAuditAndRateLimit(route.Ops, opsMux, nil, st, validateCredential, auditCredentialFailure, limiter.Allow), "ops", otelhttp.WithMeterProvider(telemetry.MeterProvider), otelhttp.WithTracerProvider(telemetry.TracerProvider))
 	servers := planeServers(c, c.HealthAddr, telemetry.HTTP("principal", principalHandler), telemetry.HTTP("server", serverHandler), telemetry.HTTP("ops", opsHandler), health)
-	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	if err := st.Jobs.Start(sigCtx); err != nil {
+	listeners, err := listenPlanes(sigCtx, servers)
+	if err != nil {
+		return err
+	}
+	// River must stay available to in-flight handlers until HTTP drains.
+	if err := st.Jobs.Start(ctx); err != nil {
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
 		return fmt.Errorf("start background jobs: %w", err)
 	}
 	errs := make(chan error, len(servers))
-	for _, srv := range servers {
-		go func(srv *http.Server) { slog.Info("starting listener", "addr", srv.Addr); errs <- srv.ListenAndServe() }(srv)
+	for i, srv := range servers {
+		slog.Info("starting listener", "addr", listeners[i].Addr())
+		go func() { errs <- srv.Serve(listeners[i]) }()
 	}
 	select {
 	case <-sigCtx.Done():
-	case e := <-errs:
-		if !errors.Is(e, http.ErrServerClosed) {
-			return e
+		stop()
+		if c.DrainDelay > 0 {
+			slog.Info("withdrawing readiness before HTTP shutdown", "delay", c.DrainDelay)
+			time.Sleep(c.DrainDelay)
 		}
+	case err = <-errs:
+		stop()
 	}
-	if err := shutdownServers(servers, tasks, c.ShutdownTimeout); err != nil {
-		slog.Warn("graceful shutdown timed out", "error", err)
+	if shutdownErr := shutdownServers(servers, tasks, c.ShutdownTimeout); shutdownErr != nil {
+		err = errors.Join(err, fmt.Errorf("drain HTTP: %w", shutdownErr))
+		for _, srv := range servers {
+			_ = srv.Close()
+		}
 	}
 	jobCtx, cancelJobs := context.WithTimeout(context.Background(), c.ShutdownTimeout)
 	defer cancelJobs()
-	if err := st.Jobs.Stop(jobCtx); err != nil {
-		slog.Warn("background jobs shutdown timed out", "error", err)
+	if jobErr := st.Jobs.Stop(jobCtx); jobErr != nil {
+		err = errors.Join(err, fmt.Errorf("stop background jobs: %w", jobErr))
 	}
-	return nil
+	return err
+}
+
+// Bind every plane before starting workers or publishing readiness. A port
+// conflict must reject the entire candidate without serving partial traffic.
+func listenPlanes(ctx context.Context, servers []*http.Server) ([]net.Listener, error) {
+	var lc net.ListenConfig
+	listeners := make([]net.Listener, 0, len(servers))
+	for _, server := range servers {
+		listener, err := lc.Listen(ctx, "tcp", server.Addr)
+		if err != nil {
+			for _, opened := range listeners {
+				_ = opened.Close()
+			}
+			return nil, err
+		}
+		listeners = append(listeners, listener)
+	}
+	return listeners, nil
 }
 
 func shutdownServers(servers []*http.Server, tasks *jobs.Runner, timeout time.Duration) error {
@@ -464,6 +505,7 @@ func registerHealth(mux *http.ServeMux, ping func(context.Context) error) {
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		if err := ping(r.Context()); err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			http.Error(w, `{"status":"not_ready"}`, http.StatusServiceUnavailable)
