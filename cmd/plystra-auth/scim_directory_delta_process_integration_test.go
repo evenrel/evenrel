@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/plystra/auth/internal/audit"
 	"github.com/plystra/auth/internal/testdb"
 )
 
@@ -155,9 +156,11 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	if !revocation.Revoked {
 		t.Fatal("the device revocation was not acknowledged")
 	}
-	auditPath := "/ops/v1/audit-logs?" + url.Values{
+	auditFilter := url.Values{
 		"action": {"auth.session.revoke"}, "request_id": {sessionAuditRequestID}, "user_id": {account.userID},
 	}.Encode()
+	auditPath := "/ops/v1/audit-logs?" + auditFilter
+	exportPath := "/ops/v1/audit-exports?format=jsonl&" + auditFilter
 	checkSessionAudit := func(base, token string) {
 		t.Helper()
 		response := request(base, http.MethodGet, auditPath, token, "", "", nil, http.StatusOK,
@@ -183,6 +186,18 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 		for _, credential := range []string{f.operatorToken, token, admin, secondDevice.Access, secondDevice.Refresh} {
 			if credential != "" && strings.Contains(string(response.body), credential) {
 				t.Fatal("operator query exposed a session credential")
+			}
+		}
+		download := request(base, http.MethodGet, exportPath, token, "", "", nil, http.StatusOK,
+			http.Header{"X-Request-Id": {"req_process_session_export"}})
+		var exported audit.Event
+		if json.Unmarshal(download.body, &exported) != nil || exported.Action != events[0].Action || exported.UserID != account.userID ||
+			exported.RequestID != sessionAuditRequestID || exported.ResourceID != secondDevice.ID || exported.SpaceID != "" || download.nextCursor != "" {
+			t.Fatal("operator download lost the account-level revocation or exposed an unrelated event")
+		}
+		for _, private := range []string{actorSession, f.operatorToken, token, admin, secondDevice.Access, secondDevice.Refresh} {
+			if private != "" && bytes.Contains(download.body, []byte(private)) {
+				t.Fatal("operator download exposed a credential or the acting session")
 			}
 		}
 	}
@@ -1696,7 +1711,16 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	if limitedLogin.Access == "" {
 		t.Fatal("limited operator sign-in omitted its session")
 	}
-	request(peerOpsURL, http.MethodGet, auditPath, limitedLogin.Access, "", "", nil, http.StatusForbidden)
+	checkDenied := func(base string, status int) {
+		t.Helper()
+		for _, path := range []string{auditPath, exportPath} {
+			denied := request(base, http.MethodGet, path, limitedLogin.Access, "", "", nil, status)
+			if denied.nextCursor != "" || bytes.Contains(denied.body, []byte(secondDevice.ID)) || !bytes.Contains(denied.body, []byte(`"error"`)) {
+				t.Fatal("restricted operator received an audit event or cursor")
+			}
+		}
+	}
+	checkDenied(peerOpsURL, http.StatusForbidden)
 	updateCaps := func(capabilities []string) {
 		t.Helper()
 		step(opsURL, f.operatorToken, f.operatorSecret, "ops.operators.update", map[string]any{
@@ -1709,9 +1733,16 @@ func testSCIMDirectoryProcess(t *testing.T, recoverCredential bool) {
 	updateCaps([]string{"ops:session", "ops:audit:read"})
 	checkSessionAudit(peerOpsURL, limitedLogin.Access)
 	updateCaps([]string{"ops:session"})
-	request(peerOpsURL, http.MethodGet, auditPath, limitedLogin.Access, "", "", nil, http.StatusForbidden)
+	checkDenied(peerOpsURL, http.StatusForbidden)
 	request(peerOpsURL, http.MethodPost, "/ops/v1/auth/sign-out", limitedLogin.Access, "", "", nil, http.StatusOK)
-	request(opsURL, http.MethodGet, auditPath, limitedLogin.Access, "", "", nil, http.StatusUnauthorized)
+	checkDenied(opsURL, http.StatusUnauthorized)
+	exportLog := request(opsURL, http.MethodGet, "/ops/v1/audit-logs?action=ops.audit.export&request_id=req_process_session_export",
+		f.operatorToken, "", "", nil, http.StatusOK)
+	exportEvents := publicProcessData[[]audit.Event](t, exportLog)
+	if len(exportEvents) != 3 || exportEvents[0].Outcome != "success" || exportEvents[0].ActorID != limited.User.ID ||
+		bytes.Contains(exportLog.body, []byte(limitedLogin.Access)) || bytes.Contains(exportLog.body, []byte(sessionAuditRequestID)) {
+		t.Fatal("export audit omitted the limited operator or disclosed confidential query input")
+	}
 	queryAudit := request(opsURL, http.MethodGet, "/ops/v1/audit-logs?"+url.Values{
 		"action": {"ops.audit.list"}, "request_id": {"req_process_audit_query"},
 	}.Encode(), f.operatorToken, "", "", nil, http.StatusOK)

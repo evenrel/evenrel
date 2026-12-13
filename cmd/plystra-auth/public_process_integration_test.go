@@ -40,6 +40,7 @@ type publicProcessResponse struct {
 	replayed   bool
 	etag       string
 	location   string
+	nextCursor string
 }
 
 func publicProcessData[T any](t *testing.T, response publicProcessResponse) T {
@@ -312,7 +313,10 @@ func startPublicAuthProcess(t *testing.T, issuer string) *publicAuthProcess {
 			_ = json.Unmarshal(payload, &failure)
 			t.Fatalf("%s %s returned HTTP %d (%q), expected %d", method, req.URL.Path, res.StatusCode, failure.Error.Code, expected)
 		}
-		return publicProcessResponse{body: payload, decisionID: res.Header.Get("X-Auth-Decision-Id"), replayed: res.Header.Get("Idempotency-Replayed") != "", etag: res.Header.Get("ETag"), location: res.Header.Get("Location")}
+		return publicProcessResponse{
+			body: payload, decisionID: res.Header.Get("X-Auth-Decision-Id"), replayed: res.Header.Get("Idempotency-Replayed") != "",
+			etag: res.Header.Get("ETag"), location: res.Header.Get("Location"), nextCursor: res.Header.Get("X-Next-Cursor"),
+		}
 	}
 	const jsonType = "application/json"
 	lastSteps := make(map[string]int64)

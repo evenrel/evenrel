@@ -95,7 +95,12 @@ ORDER BY id;
 SELECT occurred_at FROM audit_logs
 WHERE id = sqlc.arg(id) AND space_id = sqlc.arg(space_id)
   AND ((resource_group_id IS NULL AND sqlc.arg(include_space_events)::boolean)
-       OR resource_group_id = ANY(sqlc.arg(visible_group_ids)::text[]));
+       OR resource_group_id = ANY(sqlc.arg(visible_group_ids)::text[]))
+  AND (sqlc.narg(action)::text IS NULL OR action = sqlc.narg(action))
+  AND (sqlc.narg(decision_id)::text IS NULL OR decision_id = sqlc.narg(decision_id))
+  AND (sqlc.narg(request_id)::text IS NULL OR request_id = sqlc.narg(request_id))
+  AND (sqlc.narg(member_id)::text IS NULL OR member_id = sqlc.narg(member_id)
+       OR owner_chain @> jsonb_build_array(jsonb_build_object('member_id', sqlc.narg(member_id)::text)));
 
 -- name: ListSpaceAudit :many
 SELECT * FROM audit_logs

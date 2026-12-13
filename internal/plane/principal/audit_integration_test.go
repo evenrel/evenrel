@@ -3,7 +3,9 @@ package principal
 import (
 	"context"
 	"encoding/base64"
+	"encoding/csv"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +28,267 @@ import (
 	"github.com/plystra/auth/internal/session"
 	"github.com/plystra/auth/internal/store"
 )
+
+func TestSpaceAuditExportDeclaresScopedDownload(t *testing.T) {
+	api := humago.New(http.NewServeMux(), route.HumaConfig("audit export test", "1.0.0"))
+	(&API{}).Register(api)
+	const path = "/v1/spaces/{id}/audit-exports"
+	for _, spec := range route.Specs() {
+		if spec.Name != "audit_logs.export" {
+			continue
+		}
+		if spec.Method != http.MethodGet || spec.Path != path || spec.Plane != route.Principal ||
+			spec.Permission != "auth.audit:read" || !spec.AuthoritativeCheck || !spec.NonJSON ||
+			len(spec.Subjects) != 1 || spec.Subjects[0] != route.HumanAgent {
+			t.Fatal("audit download must use the same authority as the Space audit query")
+		}
+		response := api.OpenAPI().Paths[path].Get.Responses["200"]
+		if response.Content["text/csv"] == nil || response.Content["application/x-ndjson"] == nil ||
+			response.Content["application/json"] != nil || response.Headers["X-Next-Cursor"] == nil {
+			t.Fatal("audit export schema does not declare both attachment types and pagination")
+		}
+		return
+	}
+	t.Fatal("Space audit export route is missing")
+}
+
+func TestSpaceAuditExportHTTPEnforcesCurrentScopeAndAtomicDownload(t *testing.T) {
+	ctx := context.Background()
+	st, authz, owner, spaceID, sessions, _ := newPrincipalFixture(t)
+	root, err := authz.CreateGroup(ctx, owner.ID, spaceID, "Export root", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := authz.CreateGroup(ctx, owner.ID, spaceID, "Export team", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := authz.CreateGroup(ctx, owner.ID, spaceID, "Export child", team.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := authz.CreateGroup(ctx, owner.ID, spaceID, "Separate team", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := authz.CreateMember(ctx, owner.ID, "usr_principal_actor", spaceID, "Export reader", "human", "single")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := seedAuditGroupReader(t, st, spaceID, owner.ID, reader.ID, team.ID)
+	readerToken, err := sessions.CreateForMember(ctx, "usr_principal_actor", reader.ID, nil, "test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminToken, err := sessions.CreateForMember(ctx, "usr_principal_actor", owner.ID, nil, "test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, _, err := (&agent.Service{Store: st}).Create(ctx, agent.CreateInput{
+		OwnerMemberID: reader.ID, Name: "Group export agent", ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedAuditGroupReader(t, st, spaceID, owner.ID, created.ID, team.ID)
+	delegated, err := sessions.CreateAgentDelegatedAccess(ctx, created.ID, spaceID, security.DefaultApplicationAudience, reader.ID, []string{"auth.audit:read"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted, err := sessions.CreateAgentDelegatedAccess(ctx, created.ID, spaceID, security.DefaultApplicationAudience, reader.ID, []string{"self:read"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const requestID = "req_space_export"
+	events := writeAuditFixtureEvents(t, st, created.ID, spaceID, requestID, "", team.ID, child.ID, sibling.ID)
+	other, otherOwner, err := authz.CreateSpace(ctx, "usr_principal_actor", "Other Space", "export-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := writeAuditFixtureEvents(t, st, otherOwner.ID, other.ID, requestID, "")[0]
+	handler := auditHTTPHandler(authz, sessions)
+	server := httptest.NewServer(handler)
+	defer server.Close()
+	download := func(token, space, query string, want int) (http.Header, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/spaces/"+space+"/audit-exports?"+query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != want {
+			t.Fatalf("export status=%d, want=%d, error=%v", res.StatusCode, want, err)
+		}
+		body := string(data)
+		if strings.Contains(body, foreign) || token != "" && strings.Contains(body, token) {
+			t.Fatal("export returned a foreign event or credential")
+		}
+		if token != adminToken.AccessToken && (strings.Contains(body, events[0]) || strings.Contains(body, events[3])) {
+			t.Fatal("group reader exported a Space or sibling event")
+		}
+		if want == http.StatusOK {
+			format := req.URL.Query().Get("format")
+			if res.Header.Get("Cache-Control") != "no-store" || res.Header.Get("X-Content-Type-Options") != "nosniff" ||
+				res.Header.Get("Content-Disposition") != `attachment; filename="audit.`+format+`"` {
+				t.Fatal("missing safe download headers")
+			}
+		} else if res.Header.Get("Content-Disposition") != "" || res.Header.Get("X-Next-Cursor") != "" ||
+			!strings.Contains(body, `"error"`) || strings.Contains(body, "aud_") {
+			t.Fatal("failed export leaked an attachment, event or cursor")
+		}
+		return res.Header, body
+	}
+
+	const filter = "format=jsonl&request_id=" + requestID
+	download("", spaceID, filter, http.StatusUnauthorized)
+	download(restricted.AccessToken, spaceID, filter, http.StatusForbidden)
+	download(readerToken.AccessToken, other.ID, filter, http.StatusForbidden)
+	download(readerToken.AccessToken, spaceID, filter+"&group_id="+sibling.ID, http.StatusForbidden)
+	for _, query := range []string{"", "format=html", filter + "&limit=101", filter + "&action=%00", filter + "&member_id=%FF",
+		filter + "&cursor=" + base64.RawURLEncoding.EncodeToString([]byte(events[0])),
+		filter + "&cursor=" + base64.RawURLEncoding.EncodeToString([]byte(foreign))} {
+		download(readerToken.AccessToken, spaceID, query, http.StatusBadRequest)
+	}
+	_, all := download(adminToken.AccessToken, spaceID, filter, http.StatusOK)
+	if strings.Count(all, "\n") != 4 || !strings.Contains(all, events[0]) || !strings.Contains(all, events[3]) {
+		t.Fatal("Space administrator did not receive all four local events")
+	}
+	expected := slices.Clone(events[1:3])
+	sort.Sort(sort.Reverse(sort.StringSlice(expected)))
+	page := filter + "&member_id=" + reader.ID + "&limit=1"
+	firstHeader, first := download(readerToken.AccessToken, spaceID, page, http.StatusOK)
+	cursor := firstHeader.Get("X-Next-Cursor")
+	var event audit.Event
+	if cursor == "" || firstHeader.Get("Content-Type") != "application/x-ndjson; charset=utf-8" ||
+		json.Unmarshal([]byte(first), &event) != nil || event.ID != expected[0] || len(event.OwnerChain) != 1 ||
+		event.OwnerChain[0].MemberID != reader.ID {
+		t.Fatal("first page did not preserve the authorized event and owner snapshot")
+	}
+	next := page + "&cursor=" + url.QueryEscape(cursor)
+	lastHeader, last := download(readerToken.AccessToken, spaceID, next, http.StatusOK)
+	if lastHeader.Get("X-Next-Cursor") != "" || json.Unmarshal([]byte(last), &event) != nil || event.ID != expected[1] {
+		t.Fatal("group export pagination skipped or repeated a visible event")
+	}
+	download(readerToken.AccessToken, spaceID, next+"&action=missing", http.StatusBadRequest)
+	csvHeader, content := download(delegated.AccessToken, spaceID, "format=csv&request_id="+requestID+"&group_id="+child.ID, http.StatusOK)
+	rows, err := csv.NewReader(strings.NewReader(content)).ReadAll()
+	if err != nil || csvHeader.Get("Content-Type") != "text/csv; charset=utf-8" || len(rows) != 2 || rows[1][0] != events[2] {
+		t.Fatal("Agent export did not respect the exact group filter")
+	}
+	logs := decodeAuditPage(t, getAuditHTTP(handler, adminToken.AccessToken, "/v1/spaces/"+spaceID+"/audit-logs?action=audit.export"))
+	if len(logs.Body.Data) != 4 {
+		t.Fatalf("got %d successful exports, want 4", len(logs.Body.Data))
+	}
+	snapshot := logs.Body.Data[0]
+	if snapshot.RequestID != csvHeader.Get("X-Request-ID") || snapshot.MemberID != created.ID || snapshot.ResourceGroupID != child.ID ||
+		snapshot.PermissionKey != "auth.audit:read" || len(snapshot.OwnerChain) != 1 || snapshot.OwnerChain[0].MemberID != reader.ID ||
+		strings.Contains(string(snapshot.Metadata), requestID) || !strings.Contains(string(snapshot.Metadata), "csv") {
+		t.Fatal("Agent export audit is missing its caller, resource or safe metadata")
+	}
+	if _, err := st.Pool.Exec(ctx, `CREATE FUNCTION reject_space_export() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.action='audit.export' THEN RAISE EXCEPTION 'audit unavailable'; END IF; RETURN NEW; END; $$;
+		CREATE TRIGGER reject_space_export BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_space_export()`); err != nil {
+		t.Fatal(err)
+	}
+	download(readerToken.AccessToken, spaceID, page, http.StatusServiceUnavailable)
+	if err := authz.RevokeGrant(ctx, owner.ID, spaceID, grant); err != nil {
+		t.Fatal(err)
+	}
+	download(readerToken.AccessToken, spaceID, next, http.StatusForbidden)
+	download(delegated.AccessToken, spaceID, filter+"&group_id="+child.ID, http.StatusForbidden)
+}
+
+func TestSpaceAuditExportRechecksAuthorityAfterAuditWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"session revoked", http.StatusUnauthorized},
+		{"permission disabled", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			st, authz, owner, spaceID, sessions, _ := newPrincipalFixture(t)
+			tokens, err := sessions.CreateForMember(ctx, "usr_principal_actor", owner.ID, nil, "audit wait", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := writeAuditFixtureEvents(t, st, owner.ID, spaceID, "req_wait_export", "")[0]
+			gate, err := st.Pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gate.Release()
+			if _, err := gate.Exec(ctx, `CREATE FUNCTION wait_space_export() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN IF NEW.action='audit.export' THEN PERFORM pg_advisory_xact_lock(694245); END IF; RETURN NEW; END; $$;
+				CREATE TRIGGER wait_space_export BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION wait_space_export();
+				SELECT pg_advisory_lock(694245)`); err != nil {
+				t.Fatal(err)
+			}
+			held := true
+			defer func() {
+				if held {
+					_, _ = gate.Exec(context.Background(), `SELECT pg_advisory_unlock(694245)`)
+				}
+			}()
+			handler := auditHTTPHandler(authz, sessions)
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/spaces/"+spaceID+"/audit-exports?format=jsonl&limit=1&action=authz.check", nil)
+				req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+				res := httptest.NewRecorder()
+				handler.ServeHTTP(res, req)
+				done <- res
+			}()
+			for {
+				var waiting bool
+				if err := gate.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+					AND wait_event_type='Lock' AND query LIKE '%AppendSecurityEventAudit%')`).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+				if waiting {
+					break
+				}
+				select {
+				case res := <-done:
+					t.Fatalf("export completed before its audit wait, HTTP %d", res.Code)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if tc.want == http.StatusUnauthorized {
+				_, err = gate.Exec(ctx, `UPDATE sessions SET revoked_at=clock_timestamp() WHERE id=$1`, tokens.SessionID)
+			} else {
+				_, err = gate.Exec(ctx, `UPDATE permissions SET status='disabled' WHERE key='auth.audit:read'`)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := gate.Exec(ctx, `SELECT pg_advisory_unlock(694245)`); err != nil {
+				t.Fatal(err)
+			}
+			held = false
+			res := <-done
+			if res.Code != tc.want || strings.Contains(res.Body.String(), record) || res.Header().Get("Content-Disposition") != "" || res.Header().Get("X-Next-Cursor") != "" {
+				t.Fatalf("changed authority returned HTTP %d or a partial download, want %d", res.Code, tc.want)
+			}
+			var count int
+			if err := gate.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action='audit.export' AND outcome='success'`).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("rejected download retained %d success records: %v", count, err)
+			}
+		})
+	}
+}
 
 func TestSpaceAuditHTTPFiltersScopeBeforeCursorPagination(t *testing.T) {
 	ctx := context.Background()

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -652,5 +654,60 @@ func TestPublicOAuthInvoiceApprovalAcrossProcesses(t *testing.T) {
 	if len(consumed) != 1 || consumed[0].ResourceID != item.ID || consumed[0].ApplicationID != s.appID || consumed[0].MemberID != stopped[0].MemberID ||
 		len(consumed[0].OwnerChain) != 1 || consumed[0].OwnerChain[0].MemberID != stopped[0].OwnerChain[0].MemberID {
 		t.Fatal("stopping the Agent changed the original approval consumption audit or its owner chain")
+	}
+
+	// Traverse the same history across both processes after revocation. The
+	// customer's installation must not give its publisher an audit download.
+	exportPath := "/v1/spaces/" + s.customer.spaceID + "/audit-exports?"
+	for _, action := range []string{"oauth.consent.approve", "agent.token.exchange", "approval.consume", "authz.explain", "agent.stop"} {
+		filter := url.Values{"member_id": {s.parentID}, "action": {action}}
+		want := events(filter)
+		if len(want) == 0 || action == "authz.explain" && len(want) < 2 {
+			t.Fatalf("customer audit is missing the %s history", action)
+		}
+		filter.Set("format", "jsonl")
+		filter.Set("limit", "1")
+		for i, original := range want {
+			node := f.peerURL
+			if i%2 != 0 {
+				node = f.principalURL
+			}
+			page := checked(f.request(node, http.MethodGet, exportPath+filter.Encode(), s.customer.token, "", "", nil, http.StatusOK))
+			var row audit.Event
+			if json.Unmarshal(page.body, &row) != nil || row.ID != original.ID || row.SpaceID != s.customer.spaceID ||
+				row.Action != action || row.MemberID != original.MemberID || !slices.Equal(row.OwnerChain, original.OwnerChain) ||
+				row.DecisionID != original.DecisionID || row.DenyCode != original.DenyCode || row.PolicyVersion != original.PolicyVersion ||
+				row.Outcome != original.Outcome || row.ResourceID != original.ResourceID || row.RequestID != original.RequestID {
+				t.Fatalf("download lost the %s event or historical authority on page %d", action, i+1)
+			}
+			if (page.nextCursor != "") != (i+1 < len(want)) {
+				t.Fatalf("incorrect cursor for %s page %d", action, i+1)
+			}
+			filter.Set("cursor", page.nextCursor)
+		}
+	}
+	foreign := "format=jsonl&request_id=" + stopRequest
+	checked(f.request(f.peerURL, http.MethodGet, exportPath+foreign, s.publisher.token, "", "", nil, http.StatusForbidden))
+	empty := checked(f.request(f.principalURL, http.MethodGet, "/v1/spaces/"+s.publisher.spaceID+"/audit-exports?"+foreign, s.publisher.token, "", "", nil, http.StatusOK))
+	if len(empty.body) != 0 || empty.nextCursor != "" {
+		t.Fatal("publisher download contained the customer's stop event or cursor")
+	}
+	opsDownload := checked(f.request(f.peerOpsURL, http.MethodGet, "/ops/v1/audit-exports?format=csv&action=agent.stop&request_id="+stopRequest,
+		f.operatorToken, "", "", nil, http.StatusOK, http.Header{"X-Request-Id": {"req_invoice_stop_export"}}))
+	records, err := csv.NewReader(bytes.NewReader(opsDownload.body)).ReadAll()
+	if err != nil || len(records) != 2 || opsDownload.nextCursor != "" {
+		t.Fatal("operator did not download the single matching stop event")
+	}
+	for field, value := range map[string]string{"id": stopped[0].ID, "space_id": s.customer.spaceID, "member_id": s.parentID, "request_id": stopRequest} {
+		column := slices.Index(records[0], field)
+		if column < 0 || records[1][column] != value {
+			t.Fatalf("operator download differs from the customer audit in %s", field)
+		}
+	}
+	logs := checked(f.request(f.opsURL, http.MethodGet, "/ops/v1/audit-logs?action=ops.audit.export&request_id=req_invoice_stop_export",
+		f.operatorToken, "", "", nil, http.StatusOK))
+	if exports := publicProcessData[[]audit.Event](t, logs); len(exports) != 1 || exports[0].Outcome != "success" ||
+		bytes.Contains(logs.body, []byte(stopRequest)) {
+		t.Fatal("the other Auth node did not observe a single export audit without request filters")
 	}
 }

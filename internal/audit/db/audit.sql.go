@@ -336,6 +336,11 @@ SELECT occurred_at FROM audit_logs
 WHERE id = $1 AND space_id = $2
   AND ((resource_group_id IS NULL AND $3::boolean)
        OR resource_group_id = ANY($4::text[]))
+  AND ($5::text IS NULL OR action = $5)
+  AND ($6::text IS NULL OR decision_id = $6)
+  AND ($7::text IS NULL OR request_id = $7)
+  AND ($8::text IS NULL OR member_id = $8
+       OR owner_chain @> jsonb_build_array(jsonb_build_object('member_id', $8::text)))
 `
 
 type GetSpaceAuditCursorParams struct {
@@ -343,6 +348,10 @@ type GetSpaceAuditCursorParams struct {
 	SpaceID            pgtype.Text `json:"space_id"`
 	IncludeSpaceEvents bool        `json:"include_space_events"`
 	VisibleGroupIds    []string    `json:"visible_group_ids"`
+	Action             pgtype.Text `json:"action"`
+	DecisionID         pgtype.Text `json:"decision_id"`
+	RequestID          pgtype.Text `json:"request_id"`
+	MemberID           pgtype.Text `json:"member_id"`
 }
 
 func (q *Queries) GetSpaceAuditCursor(ctx context.Context, arg GetSpaceAuditCursorParams) (pgtype.Timestamptz, error) {
@@ -351,6 +360,10 @@ func (q *Queries) GetSpaceAuditCursor(ctx context.Context, arg GetSpaceAuditCurs
 		arg.SpaceID,
 		arg.IncludeSpaceEvents,
 		arg.VisibleGroupIds,
+		arg.Action,
+		arg.DecisionID,
+		arg.RequestID,
+		arg.MemberID,
 	)
 	var occurred_at pgtype.Timestamptz
 	err := row.Scan(&occurred_at)

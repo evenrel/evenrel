@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -16,14 +18,15 @@ import (
 )
 
 type AuditQuery struct {
-	SpaceID    string
-	GroupID    string
-	MemberID   string
-	DecisionID string
-	RequestID  string
-	Action     string
-	Cursor     string
-	Limit      int
+	SpaceID        string
+	GroupID        string
+	MemberID       string
+	DecisionID     string
+	RequestID      string
+	Action         string
+	Cursor         string
+	Limit          int
+	RecheckSession func(context.Context, *db.Queries) error
 }
 
 type AuditPage struct {
@@ -32,17 +35,58 @@ type AuditPage struct {
 }
 
 func (s *Service) ListAuditLogs(ctx context.Context, actorID string, in AuditQuery) (AuditPage, error) {
+	var out AuditPage
+	err := s.readAuditLogs(ctx, actorID, in, func(_ *db.Queries, page AuditPage) error {
+		out = page
+		return nil
+	})
+	if err != nil {
+		return AuditPage{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) ExportAuditLogs(ctx context.Context, actorID string, in AuditQuery, format string) (audit.Export, error) {
+	var out audit.Export
+	err := s.readAuditLogs(ctx, actorID, in, func(q *db.Queries, page AuditPage) error {
+		content, err := audit.EncodeExport(page.Events, format)
+		if err != nil {
+			return err
+		}
+		if err := audit.WriteSecurityEvent(ctx, q, audit.SecurityEvent{
+			ActorType: "member", ActorID: actorID, MemberID: actorID, Action: "audit.export",
+			Outcome: "success", Permission: "auth.audit:read",
+			Resource: audit.Resource{Type: "audit_export", ID: in.SpaceID, SpaceID: in.SpaceID, GroupID: in.GroupID},
+			Metadata: map[string]string{"format": format, "count": strconv.Itoa(len(page.Events))},
+		}); err != nil {
+			return err
+		}
+		out = audit.Export{Content: content, NextCursor: page.NextCursor}
+		return nil
+	})
+	if err != nil {
+		return audit.Export{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) readAuditLogs(ctx context.Context, actorID string, in AuditQuery, prepare func(*db.Queries, AuditPage) error) error {
 	if s == nil || s.Store == nil {
-		return AuditPage{}, apierr.New("UNAVAILABLE", "audit queries are unavailable")
+		return apierr.New("UNAVAILABLE", "audit queries are unavailable")
 	}
 	if in.Limit == 0 {
 		in.Limit = 50
 	}
 	if in.Limit < 1 || in.Limit > 100 || len(in.Cursor) > 512 {
-		return AuditPage{}, apierr.New("VALIDATION_FAILED", "limit must be between 1 and 100 and cursor must be valid")
+		return apierr.New("VALIDATION_FAILED", "limit must be between 1 and 100 and cursor must be valid")
 	}
-	var out AuditPage
-	err := s.Store.InTx(ctx, func(q *db.Queries) error {
+	for _, filter := range []string{in.Action, in.MemberID, in.DecisionID, in.RequestID, in.GroupID} {
+		if !utf8.ValidString(filter) || utf8.RuneCountInString(filter) > 128 || strings.ContainsRune(filter, '\x00') {
+			return apierr.New("VALIDATION_FAILED", "audit filters are invalid")
+		}
+	}
+	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		var out AuditPage
 		if in.GroupID != "" {
 			if _, err := q.GetGroupInSpace(ctx, db.GetGroupInSpaceParams{ID: in.GroupID, SpaceID: in.SpaceID}); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -52,7 +96,7 @@ func (s *Service) ListAuditLogs(ctx context.Context, actorID string, in AuditQue
 			}
 		}
 		base := CheckRequest{MemberID: actorID, Permission: "auth.audit:read", ResourceSpace: in.SpaceID, ResourceGroup: in.GroupID}
-		decision, err := s.CheckTx(ctx, q, base)
+		decision, err := s.CheckNodeTx(ctx, q, base)
 		if err != nil {
 			return err
 		}
@@ -90,11 +134,12 @@ func (s *Service) ListAuditLogs(ctx context.Context, actorID string, in AuditQue
 		}
 		if in.Cursor != "" {
 			raw, err := base64.RawURLEncoding.Strict().DecodeString(in.Cursor)
-			if err != nil || !ids.AuditID(raw).Valid() || strings.ContainsAny(string(raw), "\x00\r\n") {
+			if err != nil || !utf8.Valid(raw) || !ids.AuditID(raw).Valid() || strings.ContainsAny(string(raw), "\x00\r\n") {
 				return apierr.New("VALIDATION_FAILED", "audit cursor is invalid for this query")
 			}
 			cursorAt, err := q.GetSpaceAuditCursor(ctx, db.GetSpaceAuditCursorParams{
 				ID: string(raw), SpaceID: auditNullableText(in.SpaceID), IncludeSpaceEvents: includeSpace, VisibleGroupIds: visibleGroups,
+				Action: params.Action, MemberID: params.MemberID, DecisionID: params.DecisionID, RequestID: params.RequestID,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return apierr.New("VALIDATION_FAILED", "audit cursor is invalid for this query")
@@ -113,12 +158,31 @@ func (s *Service) ListAuditLogs(ctx context.Context, actorID string, in AuditQue
 			out.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(rows[len(rows)-1].ID))
 		}
 		out.Events = make([]audit.Event, 0, len(rows))
+		nodes := make(map[string]struct{})
 		for _, row := range rows {
-			// READ COMMITTED can observe a revocation between collecting visible
-			// nodes and reading this page. Recheck each returned node and fail
-			// closed rather than returning a page built from obsolete authority.
+			event, err := audit.EventFromRow(row)
+			if err != nil {
+				return err
+			}
+			out.Events = append(out.Events, event)
+			nodes[row.ResourceGroupID.String] = struct{}{}
+		}
+		if err := prepare(q, out); err != nil {
+			return err
+		}
+		// Encoding or the audit insert can block after the initial decision.
+		// Check every returned node once before releasing the page, including
+		// a witness for the original authority when there are no matching rows.
+		if len(nodes) == 0 {
+			if includeSpace {
+				nodes[""] = struct{}{}
+			} else {
+				nodes[visibleGroups[0]] = struct{}{}
+			}
+		}
+		for groupID := range nodes {
 			rowRequest := base
-			rowRequest.ResourceGroup = row.ResourceGroupID.String
+			rowRequest.ResourceGroup = groupID
 			current, err := s.CheckTx(ctx, q, rowRequest)
 			if err != nil {
 				return err
@@ -126,18 +190,15 @@ func (s *Service) ListAuditLogs(ctx context.Context, actorID string, in AuditQue
 			if current.Effect != engine.Allow {
 				return &apierr.Error{Code: current.Code, Message: "Audit access changed; restart the query with current authority."}
 			}
-			event, err := audit.EventFromRow(row)
-			if err != nil {
-				return err
-			}
-			out.Events = append(out.Events, event)
+		}
+		if err := validateHumanActorTx(ctx, q, actorID); err != nil {
+			return err
+		}
+		if in.RecheckSession != nil {
+			return in.RecheckSession(ctx, q)
 		}
 		return nil
 	})
-	if err != nil {
-		return AuditPage{}, err
-	}
-	return out, nil
 }
 
 func auditNullableText(value string) pgtype.Text {

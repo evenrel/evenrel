@@ -8,6 +8,29 @@ import (
 	"github.com/plystra/auth/internal/route"
 )
 
+func TestOpsAuditExportDeclaresCapabilityAndDownloadTypes(t *testing.T) {
+	api := humago.New(http.NewServeMux(), route.HumaConfig("audit export test", "1.0.0"))
+	(&API{}).Register(api)
+	const path = "/ops/v1/audit-exports"
+	for _, spec := range route.Specs() {
+		if spec.Name != "ops.audit.export" {
+			continue
+		}
+		if spec.Method != http.MethodGet || spec.Path != path || spec.Plane != route.Ops ||
+			spec.Permission != "ops:audit:read" || spec.StepUp || !spec.NonJSON ||
+			len(spec.Subjects) != 1 || spec.Subjects[0] != route.Human {
+			t.Fatal("audit download route declaration does not match the operations contract")
+		}
+		response := api.OpenAPI().Paths[path].Get.Responses["200"]
+		if response.Content["text/csv"] == nil || response.Content["application/x-ndjson"] == nil ||
+			response.Content["application/json"] != nil || response.Headers["X-Next-Cursor"] == nil {
+			t.Fatal("audit download OpenAPI does not describe both formats and pagination")
+		}
+		return
+	}
+	t.Fatal("audit export route is not registered")
+}
+
 func TestUserDispositionRoutesDeclareHumanOperatorStepUpAndCapability(t *testing.T) {
 	api := &API{}
 	api.Register(humago.New(http.NewServeMux(), route.HumaConfig("ops test", "1.0.0")))

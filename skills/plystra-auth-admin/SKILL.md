@@ -40,6 +40,15 @@ and secret rotation. After a lost response, check current state and audit record
 before requesting fresh credentials. For a directory edit that keeps the token,
 retain the current version in `If-Match` on retries.
 
+For audit downloads, use `GET /v1/spaces/{id}/audit-exports` with the current
+Member's `auth.audit:read` or `GET /ops/v1/audit-exports` with the Operator's
+`ops:audit:read`. Require an explicit `format=csv` or `format=jsonl`. Retain
+the active audit filters and pass `X-Next-Cursor` as `cursor` until the response
+omits it. Each CSV page includes a header. Check the status and media type
+before saving each attachment. Keep errors out of the downloaded file, stop
+on lost access and keep the request ID for audit correlation. Never fall back
+to an Operator session to complete a denied Space export.
+
 For publisher settings, read `token_endpoint_auth_method` from
 `GET /v1/spaces/{id}/applications`. Offer OAuth secret rotation only for an
 active client with `client_secret_basic`. Check the publisher's current authority

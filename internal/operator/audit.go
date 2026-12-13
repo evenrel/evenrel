@@ -28,8 +28,38 @@ type AuditPage struct {
 }
 
 func (s *Service) ListAuditLogs(ctx context.Context, raw string, in AuditQuery) (AuditPage, error) {
+	var out AuditPage
+	err := s.readAuditLogs(ctx, raw, in, "ops.audit.list", func(page AuditPage) error {
+		out = page
+		return nil
+	})
+	if err != nil {
+		return AuditPage{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) ExportAuditLogs(ctx context.Context, raw string, in AuditQuery, format string) (audit.Export, error) {
+	var out audit.Export
+	err := s.readAuditLogs(ctx, raw, in, "ops.audit.export", func(page AuditPage) error {
+		content, err := audit.EncodeExport(page.Events, format)
+		if err != nil {
+			return err
+		}
+		out = audit.Export{Content: content, NextCursor: page.NextCursor}
+		return nil
+	})
+	if err != nil {
+		return audit.Export{}, err
+	}
+	return out, nil
+}
+
+// Prepare the complete page before the success audit and final session check.
+// Neither a failed encoding nor a rolled-back read can release an attachment.
+func (s *Service) readAuditLogs(ctx context.Context, raw string, in AuditQuery, operation string, prepare func(AuditPage) error) error {
 	if s == nil || s.Store == nil {
-		return AuditPage{}, apierr.New("UNAVAILABLE", "audit queries are unavailable")
+		return apierr.New("UNAVAILABLE", "audit queries are unavailable")
 	}
 	if in.Limit == 0 {
 		in.Limit = 50
@@ -38,10 +68,10 @@ func (s *Service) ListAuditLogs(ctx context.Context, raw string, in AuditQuery) 
 		len(in.Action) > 128 || len(in.RequestID) > 128 || len(in.UserID) > 128 ||
 		!utf8.ValidString(in.Action) || !utf8.ValidString(in.RequestID) || !utf8.ValidString(in.UserID) ||
 		strings.ContainsRune(in.Action+in.RequestID+in.UserID, '\x00') {
-		return AuditPage{}, apierr.New("VALIDATION_FAILED", "audit filters or pagination are invalid")
+		return apierr.New("VALIDATION_FAILED", "audit filters or pagination are invalid")
 	}
-	var out AuditPage
-	err := s.run(ctx, raw, "ops.audit.list", "ops:audit:read", nil, true, func(q *db.Queries, _ Session) error {
+	return s.run(ctx, raw, operation, "ops:audit:read", nil, true, func(q *db.Queries, _ Session) error {
+		var out AuditPage
 		params := db.ListGlobalAuditParams{
 			Action: nullable(in.Action), RequestID: nullable(in.RequestID), UserID: nullable(in.UserID), LimitCount: int32(in.Limit + 1),
 		}
@@ -77,10 +107,6 @@ func (s *Service) ListAuditLogs(ctx context.Context, raw string, in AuditQuery) 
 			}
 			out.Events = append(out.Events, event)
 		}
-		return nil
+		return prepare(out)
 	})
-	if err != nil {
-		return AuditPage{}, err
-	}
-	return out, nil
 }
