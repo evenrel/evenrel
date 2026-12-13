@@ -46,6 +46,30 @@ func (s *Service) TopHumanOwnerTx(ctx context.Context, q *db.Queries, agentMembe
 	return "", apierr.New("OWNER_INACTIVE", "the Agent owner chain is too deep")
 }
 
+// ApprovalAuthorityCurrentTx checks the original target and policy without
+// selecting, locking or using an approval for a new operation.
+func (s *Service) ApprovalAuthorityCurrentTx(ctx context.Context, q *db.Queries, row db.ApprovalRequest) (bool, error) {
+	if row.Kind == "governance" && row.ResourceID != row.ResourceSpaceID {
+		group, err := resourceGroupForMemberTx(ctx, q, row.ResourceID, row.ResourceSpaceID)
+		var public *apierr.Error
+		if errors.As(err, &public) && public.Code == "NOT_FOUND" {
+			return false, nil
+		}
+		if err != nil || group != row.ResourceGroupID.String {
+			return false, err
+		}
+	}
+	active, err := q.MemberApplicationIsActive(ctx, db.MemberApplicationIsActiveParams{MemberID: row.AgentMemberID})
+	if err != nil || !active.Bool {
+		return false, err
+	}
+	decision, err := s.CheckTx(ctx, q, CheckRequest{
+		MemberID: row.AgentMemberID, Permission: row.PermissionKey, ResourceSpace: row.ResourceSpaceID,
+		ResourceGroup: row.ResourceGroupID.String, ResourceOwner: row.ResourceOwnerMemberID.String,
+	})
+	return decision.Effect == engine.Allow || decision.Code == "APPROVAL_REQUIRED", err
+}
+
 // CheckBusiness consumes a persisted approval only when current policy still
 // allows the Agent action. A normal Check, explain, or management preflight
 // cannot consume a business approval.

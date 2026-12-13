@@ -24,8 +24,8 @@ VALUES (
 )
 RETURNING *;
 
--- name: ListPendingApprovalRequestsForUser :many
-WITH RECURSIVE pending AS (
+-- name: ListApprovalRequestsForUser :many
+WITH RECURSIVE candidates AS (
     SELECT a.id, a.agent_member_id FROM approval_requests a
     JOIN user_members um ON um.member_id = a.approver_member_id
     JOIN users u ON u.id = um.user_id
@@ -35,11 +35,15 @@ WITH RECURSIVE pending AS (
       AND (um.expires_at IS NULL OR um.expires_at > now())
       AND u.status = 'active' AND u.disabled_at IS NULL
       AND approver.type = 'human' AND approver.status = 'active'
-      AND a.status = 'pending' AND a.expires_at > now()
+      AND ((NOT sqlc.arg(history)::boolean AND a.status = 'pending' AND a.expires_at > now())
+        OR (sqlc.arg(history)::boolean AND a.approver_member_id = sqlc.arg(approver_id)::text
+            AND (sqlc.narg(approval_id)::text IS NULL OR a.id = sqlc.narg(approval_id))))
+    ORDER BY a.created_at DESC, a.id DESC
+    LIMIT CASE WHEN sqlc.arg(history)::boolean THEN 50 ELSE NULL END
 ), chain AS (
     SELECT p.id AS approval_id, m.id, m.space_id, m.name, m.type, m.status,
            m.home_group_id, m.source, m.oauth_client_id, 0 AS depth, ARRAY[m.id] AS visited
-    FROM pending p JOIN members m ON m.id = p.agent_member_id
+    FROM candidates p JOIN members m ON m.id = p.agent_member_id
     UNION ALL
     SELECT c.approval_id, m.id, m.space_id, m.name, m.type, m.status,
            m.home_group_id, m.source, m.oauth_client_id, c.depth + 1, c.visited || m.id
@@ -48,7 +52,14 @@ WITH RECURSIVE pending AS (
     JOIN members m ON m.id = g.owner_member_id AND m.space_id = c.space_id
     WHERE c.type = 'agent' AND c.depth < 64 AND NOT m.id = ANY(c.visited)
 )
-SELECT sqlc.embed(a), (
+SELECT sqlc.embed(a), now()::timestamptz AS evaluated_at,
+    NOT EXISTS (
+        SELECT 1 FROM chain c
+        JOIN members m ON m.id = c.id
+        JOIN groups g ON g.id = c.home_group_id
+        WHERE c.approval_id = a.id AND c.type = 'agent'
+          AND (m.status <> 'active' OR m.expires_at <= now() OR g.status <> 'active')
+    ) AS chain_active, (
     SELECT jsonb_agg(jsonb_build_object(
         'id', c.id, 'space_id', c.space_id, 'name', c.name, 'type', c.type, 'status', c.status,
         'source', CASE WHEN c.type = 'agent' THEN c.source ELSE '' END,
@@ -56,7 +67,7 @@ SELECT sqlc.embed(a), (
     ) ORDER BY c.depth)
     FROM chain c WHERE c.approval_id = a.id
 )::jsonb AS delegation_chain
-FROM approval_requests a JOIN pending p ON p.id = a.id
+FROM approval_requests a JOIN candidates p ON p.id = a.id
 ORDER BY a.created_at DESC, a.id DESC;
 
 -- name: LockApprovalRequest :one

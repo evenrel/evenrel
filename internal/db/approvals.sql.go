@@ -353,8 +353,8 @@ func (q *Queries) IsApprovedApprovalRequestCurrent(ctx context.Context, arg IsAp
 	return exists, err
 }
 
-const listPendingApprovalRequestsForUser = `-- name: ListPendingApprovalRequestsForUser :many
-WITH RECURSIVE pending AS (
+const listApprovalRequestsForUser = `-- name: ListApprovalRequestsForUser :many
+WITH RECURSIVE candidates AS (
     SELECT a.id, a.agent_member_id FROM approval_requests a
     JOIN user_members um ON um.member_id = a.approver_member_id
     JOIN users u ON u.id = um.user_id
@@ -364,11 +364,15 @@ WITH RECURSIVE pending AS (
       AND (um.expires_at IS NULL OR um.expires_at > now())
       AND u.status = 'active' AND u.disabled_at IS NULL
       AND approver.type = 'human' AND approver.status = 'active'
-      AND a.status = 'pending' AND a.expires_at > now()
+      AND ((NOT $2::boolean AND a.status = 'pending' AND a.expires_at > now())
+        OR ($2::boolean AND a.approver_member_id = $3::text
+            AND ($4::text IS NULL OR a.id = $4)))
+    ORDER BY a.created_at DESC, a.id DESC
+    LIMIT CASE WHEN $2::boolean THEN 50 ELSE NULL END
 ), chain AS (
     SELECT p.id AS approval_id, m.id, m.space_id, m.name, m.type, m.status,
            m.home_group_id, m.source, m.oauth_client_id, 0 AS depth, ARRAY[m.id] AS visited
-    FROM pending p JOIN members m ON m.id = p.agent_member_id
+    FROM candidates p JOIN members m ON m.id = p.agent_member_id
     UNION ALL
     SELECT c.approval_id, m.id, m.space_id, m.name, m.type, m.status,
            m.home_group_id, m.source, m.oauth_client_id, c.depth + 1, c.visited || m.id
@@ -377,7 +381,14 @@ WITH RECURSIVE pending AS (
     JOIN members m ON m.id = g.owner_member_id AND m.space_id = c.space_id
     WHERE c.type = 'agent' AND c.depth < 64 AND NOT m.id = ANY(c.visited)
 )
-SELECT a.id, a.agent_member_id, a.approver_member_id, a.permission_key, a.resource_type, a.resource_id, a.resource_space_id, a.resource_group_id, a.resource_owner_member_id, a.request_digest, a.reason, a.status, a.expires_at, a.decided_by_user_id, a.decided_at, a.approved_expires_at, a.consumed_at, a.created_at, a.kind, a.operation, a.request_details, (
+SELECT a.id, a.agent_member_id, a.approver_member_id, a.permission_key, a.resource_type, a.resource_id, a.resource_space_id, a.resource_group_id, a.resource_owner_member_id, a.request_digest, a.reason, a.status, a.expires_at, a.decided_by_user_id, a.decided_at, a.approved_expires_at, a.consumed_at, a.created_at, a.kind, a.operation, a.request_details, now()::timestamptz AS evaluated_at,
+    NOT EXISTS (
+        SELECT 1 FROM chain c
+        JOIN members m ON m.id = c.id
+        JOIN groups g ON g.id = c.home_group_id
+        WHERE c.approval_id = a.id AND c.type = 'agent'
+          AND (m.status <> 'active' OR m.expires_at <= now() OR g.status <> 'active')
+    ) AS chain_active, (
     SELECT jsonb_agg(jsonb_build_object(
         'id', c.id, 'space_id', c.space_id, 'name', c.name, 'type', c.type, 'status', c.status,
         'source', CASE WHEN c.type = 'agent' THEN c.source ELSE '' END,
@@ -385,28 +396,38 @@ SELECT a.id, a.agent_member_id, a.approver_member_id, a.permission_key, a.resour
     ) ORDER BY c.depth)
     FROM chain c WHERE c.approval_id = a.id
 )::jsonb AS delegation_chain
-FROM approval_requests a JOIN pending p ON p.id = a.id
+FROM approval_requests a JOIN candidates p ON p.id = a.id
 ORDER BY a.created_at DESC, a.id DESC
 `
 
-type ListPendingApprovalRequestsForUserParams struct {
-	UserID string `json:"user_id"`
+type ListApprovalRequestsForUserParams struct {
+	UserID     string      `json:"user_id"`
+	History    bool        `json:"history"`
+	ApproverID string      `json:"approver_id"`
+	ApprovalID pgtype.Text `json:"approval_id"`
 }
 
-type ListPendingApprovalRequestsForUserRow struct {
-	ApprovalRequest ApprovalRequest `json:"approval_request"`
-	DelegationChain []byte          `json:"delegation_chain"`
+type ListApprovalRequestsForUserRow struct {
+	ApprovalRequest ApprovalRequest    `json:"approval_request"`
+	EvaluatedAt     pgtype.Timestamptz `json:"evaluated_at"`
+	ChainActive     bool               `json:"chain_active"`
+	DelegationChain []byte             `json:"delegation_chain"`
 }
 
-func (q *Queries) ListPendingApprovalRequestsForUser(ctx context.Context, arg ListPendingApprovalRequestsForUserParams) ([]ListPendingApprovalRequestsForUserRow, error) {
-	rows, err := q.db.Query(ctx, listPendingApprovalRequestsForUser, arg.UserID)
+func (q *Queries) ListApprovalRequestsForUser(ctx context.Context, arg ListApprovalRequestsForUserParams) ([]ListApprovalRequestsForUserRow, error) {
+	rows, err := q.db.Query(ctx, listApprovalRequestsForUser,
+		arg.UserID,
+		arg.History,
+		arg.ApproverID,
+		arg.ApprovalID,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListPendingApprovalRequestsForUserRow{}
+	items := []ListApprovalRequestsForUserRow{}
 	for rows.Next() {
-		var i ListPendingApprovalRequestsForUserRow
+		var i ListApprovalRequestsForUserRow
 		if err := rows.Scan(
 			&i.ApprovalRequest.ID,
 			&i.ApprovalRequest.AgentMemberID,
@@ -429,6 +450,8 @@ func (q *Queries) ListPendingApprovalRequestsForUser(ctx context.Context, arg Li
 			&i.ApprovalRequest.Kind,
 			&i.ApprovalRequest.Operation,
 			&i.ApprovalRequest.RequestDetails,
+			&i.EvaluatedAt,
+			&i.ChainActive,
 			&i.DelegationChain,
 		); err != nil {
 			return nil, err

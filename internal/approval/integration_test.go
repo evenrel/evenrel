@@ -413,6 +413,133 @@ func TestApprovalInboxShowsDelegationChainOnlyToActiveApprovers(t *testing.T) {
 	assertEmpty("usr_approval_owner", "revoked binding")
 }
 
+func TestApprovalHistoryRechecksCurrentAuthorityAndTarget(t *testing.T) {
+	f := newApprovalFixture(t)
+	ctx := t.Context()
+	const user = "usr_approval_owner"
+	create := func(resourceID string, approve bool) Request {
+		t.Helper()
+		digest := sha256.Sum256([]byte(resourceID))
+		item, err := f.service.CreateBusiness(ctx, "key_approval_test", f.agentID, "auth.bindings:manage", f.resource(resourceID), digest[:], "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if approve {
+			if _, err := f.service.Decide(f.stepUpContext(t, item.ID, "approvals.approve"), user, item.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return item
+	}
+	assertStatus := func(ctx context.Context, item Request, want string) {
+		t.Helper()
+		rows, err := f.service.HistoryForUser(ctx, user, f.ownerID, item.ID)
+		if err != nil || want == "" && len(rows) != 0 || want != "" && (len(rows) != 1 || rows[0].Status != want || rows[0].ExecutionStatus != "unknown") {
+			t.Fatalf("expected history %q, got %+v, error %v", want, rows, err)
+		}
+	}
+	pending, approved := create("inv_pending", false), create("inv_approved", true)
+	if _, err := f.store.Pool.Exec(ctx, `UPDATE approval_requests SET expires_at = now() - interval '1 minute' WHERE id IN ($1, $2)`, pending.ID, approved.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ctx, pending, "expired")
+	assertStatus(ctx, approved, "approved")
+	if _, err := f.store.Pool.Exec(ctx, `UPDATE approval_requests SET approved_expires_at = now() WHERE id = $1`, approved.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ctx, approved, "expired")
+
+	target, err := f.authz.CreateMember(ctx, f.ownerID, "usr_approval_other", f.spaceID, "Approval target", "human", "single")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := f.authz.CreateGroup(ctx, f.ownerID, f.spaceID, "Moved here", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := json.RawMessage(fmt.Sprintf(`{"operation":"members.update","space_id":%q,"member_id":%q,"binding_policy":"shared"}`, f.spaceID, target.ID))
+	digest, err := stepup.Digest(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	governance, err := f.service.CreateGovernance(ctx, GovernanceInput{
+		AgentMemberID: f.agentID, Permission: "auth.bindings:manage", Operation: "members.update",
+		SpaceID: f.spaceID, ResourceID: target.ID, RequestDigest: digest, RequestDetails: details,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.Decide(f.stepUpContext(t, governance.ID, "approvals.approve"), user, governance.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ctx, governance, "approved")
+	if err := f.authz.AddMemberToGroup(ctx, f.ownerID, f.spaceID, group.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ctx, governance, "revoked")
+	current := create("inv_current", true)
+	assertStatus(ctx, current, "approved")
+	if err := f.authz.RevokeGrant(ctx, f.ownerID, f.spaceID, "grt_approval_agent"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ctx, current, "revoked")
+	if rows, err := f.service.HistoryForUser(ctx, "usr_approval_other", f.ownerID, ""); err != nil || len(rows) != 0 {
+		t.Fatal("another user saw approval history")
+	}
+	// Agent group ownership is immutable. Simulate a mismatched historical
+	// record without bypassing the trigger that prevents group transfers.
+	if _, err := f.store.Pool.Exec(ctx, `UPDATE approval_requests SET approver_member_id = $2 WHERE id = $1`, current.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ctx, current, "")
+	if rows, err := f.service.HistoryForUser(ctx, "usr_approval_other", target.ID, current.ID); err != nil || len(rows) != 0 {
+		t.Fatal("historical approver saw another member's current delegation chain")
+	}
+	var untouched bool
+	if err := f.store.Pool.QueryRow(ctx, `SELECT bool_and(status = 'approved' AND consumed_at IS NULL) FROM approval_requests WHERE id IN ($1,$2,$3)`, current.ID, approved.ID, governance.ID).Scan(&untouched); err != nil || !untouched {
+		t.Fatalf("history changed stored decisions, error %v", err)
+	}
+}
+
+func TestApprovalHistoryBoundsAndBinding(t *testing.T) {
+	ctx := t.Context()
+	f := newApprovalFixture(t)
+	const user = "usr_approval_owner"
+	digest := sha256.Sum256([]byte("invoice"))
+	for range 51 {
+		if _, err := f.service.CreateBusiness(ctx, "key_approval_test", f.agentID, "auth.bindings:manage", f.resource("inv_history"), digest[:], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.Pool.Exec(ctx, `UPDATE approval_requests SET created_at = now(), expires_at = now() WHERE agent_member_id = $1`, f.agentID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.service.HistoryForUser(ctx, user, f.ownerID, "")
+	if err != nil || len(rows) != 50 {
+		t.Fatalf("history page size=%d, error=%v", len(rows), err)
+	}
+	for i := 1; i < len(rows); i++ {
+		if rows[i].ID >= rows[i-1].ID {
+			t.Fatal("tied timestamps were not ordered by descending ID")
+		}
+	}
+	var oldest string
+	if err := f.store.Pool.QueryRow(ctx, `SELECT min(id) FROM approval_requests WHERE agent_member_id = $1`, f.agentID).Scan(&oldest); err != nil || oldest >= rows[len(rows)-1].ID {
+		t.Fatalf("incorrect history boundary, error=%v", err)
+	}
+	if rows, err := f.service.HistoryForUser(ctx, user, f.ownerID, oldest); err != nil || len(rows) != 1 || rows[0].ID != oldest {
+		t.Fatal("authorized detail outside the most recent 50 was hidden")
+	}
+	if _, err := f.store.Pool.Exec(ctx, `UPDATE user_members SET status = 'revoked', revoked_at = now() WHERE user_id = $1 AND member_id = $2`, user, f.ownerID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", oldest} {
+		if rows, err := f.service.HistoryForUser(ctx, user, f.ownerID, id); err != nil || len(rows) != 0 {
+			t.Fatal("revoked binding retained approval history")
+		}
+	}
+}
+
 func TestGovernanceApprovalRequiresMatchingDetailsAndDigest(t *testing.T) {
 	f := newApprovalFixture(t)
 	details := json.RawMessage(fmt.Sprintf(`{"operation":"members.update","space_id":%q,"member_id":%q,"binding_policy":"shared"}`, f.spaceID, f.ownerID))

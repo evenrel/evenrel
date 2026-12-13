@@ -14,6 +14,7 @@ import (
 	"github.com/plystra/auth/internal/agent"
 	"github.com/plystra/auth/internal/approval"
 	"github.com/plystra/auth/internal/authorization"
+	"github.com/plystra/auth/internal/authz/engine"
 	"github.com/plystra/auth/internal/enterprise"
 	"github.com/plystra/auth/internal/factor"
 	"github.com/plystra/auth/internal/route"
@@ -75,7 +76,8 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 		handler.ServeHTTP(response, req)
 		return response
 	}
-	for _, path := range []string{"/v1/approvals", "/v1/approvals/" + first.ID + "/approve"} {
+	const historyPath = "/v1/approvals?view=history"
+	for _, path := range []string{"/v1/approvals", historyPath, "/v1/approvals/" + first.ID, "/v1/approvals/" + first.ID + "/approve"} {
 		method := http.MethodGet
 		if strings.HasSuffix(path, "/approve") {
 			method = http.MethodPost
@@ -83,6 +85,42 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 		denied := request(method, path, agentTokens.AccessToken, "")
 		if denied.Code != http.StatusForbidden || !strings.Contains(denied.Body.String(), "USER_ACCOUNT_REQUIRED") {
 			t.Fatalf("Agent %s = %d %s", path, denied.Code, denied.Body.String())
+		}
+	}
+	for _, path := range []string{"/v1/approvals?view=all", "/v1/approvals/apr_short", "/v1/approvals/apr_8" + first.ID[5:], "/v1/approvals/apr_0" + strings.Repeat("I", 25)} {
+		response := request(http.MethodGet, path, userTokens.AccessToken, "")
+		if response.Code != http.StatusBadRequest && response.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("invalid history request %s returned %d", path, response.Code)
+		}
+	}
+	detail := func(id, status string) approval.InboxRequest {
+		t.Helper()
+		response := request(http.MethodGet, "/v1/approvals/"+id, userTokens.AccessToken, "")
+		var out approvalDetailOutput
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &out.Body) != nil ||
+			out.Body.Data.ID != id || out.Body.Data.Status != status || out.Body.Data.ExecutionStatus != "unknown" ||
+			len(out.Body.Data.DelegationChain) != 2 || strings.Contains(response.Body.String(), "decided_by_user_id") {
+			t.Fatalf("expected %s history, got HTTP %d, status %q", status, response.Code, out.Body.Data.Status)
+		}
+		return out.Body.Data
+	}
+	if pending := detail(first.ID, "pending"); pending.DecidedAt != nil || pending.ApprovedExpiresAt != nil || pending.ConsumedAt != nil {
+		t.Fatal("pending request has a decision")
+	}
+	_, otherMember, err := authz.CreateSpace(ctx, "usr_principal_actor", "Other approval Space", "other-approval-space")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, memberID := range []string{"", otherMember.ID} {
+		other, err := sessions.CreateForMember(ctx, "usr_principal_actor", memberID, nil, "test", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := request(http.MethodGet, "/v1/approvals/"+first.ID, other.AccessToken, "")
+		list := request(http.MethodGet, historyPath, other.AccessToken, "")
+		if row.Code != http.StatusNotFound || !strings.Contains(row.Body.String(), "NOT_FOUND") ||
+			list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"data":[]`) {
+			t.Fatalf("another selected member saw the approval: detail %d, list %d", row.Code, list.Code)
 		}
 	}
 	inbox := request(http.MethodGet, "/v1/approvals", userTokens.AccessToken, "")
@@ -152,6 +190,50 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 	if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM approval_requests WHERE id IN ($1, $2) AND decided_by_user_id = $3`, first.ID, second.ID, "usr_principal_actor").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("approval decisions = %d, %v", count, err)
 	}
+	auditCount := func() int {
+		t.Helper()
+		var n int
+		if err := st.Pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	beforeRead := auditCount()
+	row := detail(first.ID, "approved")
+	if row.DecidedAt == nil || row.ApprovedExpiresAt == nil || row.ApprovedExpiresAt.Sub(*row.DecidedAt) != 15*time.Minute || row.ConsumedAt != nil {
+		t.Fatal("incorrect approval use window")
+	}
+	if denied := detail(second.ID, "rejected"); denied.DecidedAt == nil || denied.ApprovedExpiresAt != nil || denied.ConsumedAt != nil {
+		t.Fatal("incorrect rejection timestamps")
+	}
+	list := request(http.MethodGet, historyPath, userTokens.AccessToken, "")
+	var history approvalListOutput
+	if list.Code != http.StatusOK || json.Unmarshal(list.Body.Bytes(), &history.Body) != nil ||
+		len(history.Body.Data) != 2 || history.Body.Data[0].ID != second.ID || history.Body.Data[1].ID != first.ID || auditCount() != beforeRead {
+		t.Fatalf("incorrect or mutating approval history HTTP %d", list.Code)
+	}
+	decision, _, err := authz.CheckBusiness(ctx, authorization.CheckRequest{
+		MemberID: createdAgent.ID, Permission: first.Action, ResourceSpace: spaceID,
+	}, first.Resource.Type, first.Resource.ID)
+	if err != nil || decision.Effect != engine.Allow {
+		t.Fatalf("read consumed the approval: %v, %v", decision.Code, err)
+	}
+	if _, err := st.Pool.Exec(ctx, `UPDATE approval_requests SET expires_at = now() - interval '1 hour',
+		approved_expires_at = CASE WHEN status = 'consumed' THEN now() - interval '1 minute' END
+		WHERE id IN ($1,$2)`, first.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	beforeRead = auditCount()
+	for range 2 {
+		if consumed := detail(first.ID, "consumed"); consumed.ConsumedAt == nil || consumed.DecidedAt == nil || consumed.ApprovedExpiresAt == nil {
+			t.Fatal("missing consumption timestamps")
+		}
+		detail(second.ID, "rejected")
+		if history := request(http.MethodGet, historyPath, userTokens.AccessToken, ""); history.Code != http.StatusOK ||
+			!strings.Contains(history.Body.String(), `"status":"consumed"`) || auditCount() != beforeRead {
+			t.Fatal("history changed the consumed approval or its audit")
+		}
+	}
 
 	t.Run("a local account without enterprise admission cannot approve", func(t *testing.T) {
 		const userID = "usr_principal_actor"
@@ -183,6 +265,11 @@ func TestApprovalPrincipalHTTPInboxStepUpAndUserOnlyDecision(t *testing.T) {
 			t.Fatal(err)
 		}
 		sessions.SpaceSignInPolicy = enterpriseSvc
+		for _, path := range []string{historyPath, "/v1/approvals/" + pending.ID} {
+			if response := request(http.MethodGet, path, userTokens.AccessToken, ""); response.Code != http.StatusUnauthorized || strings.Contains(response.Body.String(), pending.ID) {
+				t.Fatalf("member without SSO admission saw approval history: HTTP %d", response.Code)
+			}
+		}
 		inbox := request(http.MethodGet, "/v1/approvals", unbound.AccessToken, "")
 		if inbox.Code != http.StatusOK || strings.Contains(inbox.Body.String(), pending.ID) {
 			t.Fatalf("account-only session saw managed approval: HTTP %d", inbox.Code)

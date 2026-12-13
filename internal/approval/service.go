@@ -66,7 +66,11 @@ type Participant struct {
 
 type InboxRequest struct {
 	Request
-	DelegationChain []Participant `json:"delegation_chain"`
+	DelegationChain   []Participant `json:"delegation_chain"`
+	DecidedAt         *time.Time    `json:"decided_at,omitempty"`
+	ApprovedExpiresAt *time.Time    `json:"approved_expires_at,omitempty"`
+	ConsumedAt        *time.Time    `json:"consumed_at,omitempty"`
+	ExecutionStatus   string        `json:"execution_status,omitempty" enum:"unknown"`
 }
 
 type GovernanceInput struct {
@@ -216,8 +220,32 @@ func (s *Service) ListForUser(ctx context.Context, userID string) ([]InboxReques
 	if s == nil || s.Store == nil {
 		return nil, apierr.New("UNAVAILABLE", "approvals are unavailable")
 	}
-	q := s.Store.Queries()
-	rows, err := q.ListPendingApprovalRequestsForUser(ctx, db.ListPendingApprovalRequestsForUserParams{UserID: userID})
+	return s.listRequests(ctx, s.Store.Queries(), db.ListApprovalRequestsForUserParams{UserID: userID})
+}
+
+// HistoryForUser restricts the read to the selected human approver. An empty
+// approvalID requests their most recent page, including pending requests.
+func (s *Service) HistoryForUser(ctx context.Context, userID, memberID, approvalID string) ([]InboxRequest, error) {
+	if s == nil || s.Store == nil || s.Authorization == nil {
+		return nil, apierr.New("UNAVAILABLE", "approvals are unavailable")
+	}
+	if memberID == "" {
+		return []InboxRequest{}, nil
+	}
+	ctx = store.WithReadOnlySnapshot(ctx)
+	var items []InboxRequest
+	err := s.Store.InTx(ctx, func(q *db.Queries) error {
+		var err error
+		items, err = s.listRequests(ctx, q, db.ListApprovalRequestsForUserParams{
+			UserID: userID, ApproverID: memberID, ApprovalID: nullableText(approvalID), History: true,
+		})
+		return err
+	})
+	return items, err
+}
+
+func (s *Service) listRequests(ctx context.Context, q *db.Queries, params db.ListApprovalRequestsForUserParams) ([]InboxRequest, error) {
+	rows, err := q.ListApprovalRequestsForUser(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +256,9 @@ func (s *Service) ListForUser(ctx context.Context, userID string) ([]InboxReques
 			return nil, err
 		}
 		if len(chain) < 2 || chain[0].ID != row.ApprovalRequest.AgentMemberID || chain[0].Type != "agent" || chain[len(chain)-1].ID != row.ApprovalRequest.ApproverMemberID || chain[len(chain)-1].Type != "human" {
+			if params.History {
+				continue
+			}
 			return nil, apierr.New("OWNER_INACTIVE", "the approval owner chain is unavailable")
 		}
 		allowed, err := allowsUserSpace(ctx, q, chain[len(chain)-1].SpaceID, row.ApprovalRequest.ResourceSpaceID)
@@ -237,9 +268,56 @@ func (s *Service) ListForUser(ctx context.Context, userID string) ([]InboxReques
 		if !allowed {
 			continue
 		}
-		out = append(out, InboxRequest{Request: publicRequest(row.ApprovalRequest), DelegationChain: chain})
+		item := InboxRequest{Request: publicRequest(row.ApprovalRequest), DelegationChain: chain}
+		if params.History {
+			if err := s.describeHistory(ctx, q, row, &item); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, item)
 	}
 	return out, nil
+}
+
+func (s *Service) describeHistory(ctx context.Context, q *db.Queries, row db.ListApprovalRequestsForUserRow, item *InboxRequest) error {
+	request := row.ApprovalRequest
+	// Consumption proves that EvenRel allowed an attempt, not its product outcome.
+	item.ExecutionStatus = "unknown"
+	if request.DecidedAt.Valid {
+		item.DecidedAt = &request.DecidedAt.Time
+	}
+	if request.ApprovedExpiresAt.Valid {
+		item.ApprovedExpiresAt = &request.ApprovedExpiresAt.Time
+	}
+	if request.ConsumedAt.Valid {
+		item.ConsumedAt = &request.ConsumedAt.Time
+	}
+	switch request.Status {
+	case "rejected", "consumed":
+		return nil
+	case "pending":
+		if !request.ExpiresAt.Time.After(row.EvaluatedAt.Time) {
+			item.Status = "expired"
+			return nil
+		}
+	case "approved":
+		if !request.ApprovedExpiresAt.Valid || !request.ApprovedExpiresAt.Time.After(row.EvaluatedAt.Time) {
+			item.Status = "expired"
+			return nil
+		}
+	}
+	if !row.ChainActive {
+		item.Status = "revoked"
+		return nil
+	}
+	current, err := s.Authorization.ApprovalAuthorityCurrentTx(ctx, q, request)
+	if err != nil {
+		return err
+	}
+	if !current {
+		item.Status = "revoked"
+	}
+	return nil
 }
 
 func (s *Service) Decide(ctx context.Context, userID, approvalID string, approve bool) (Request, error) {

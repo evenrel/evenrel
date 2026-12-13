@@ -298,6 +298,18 @@
         ],
         "type": "object"
       },
+      "ApprovalDetailOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InboxRequest"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "ApprovalListOutputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2255,7 +2267,19 @@
           "agent_member_id": {
             "type": "string"
           },
+          "approved_expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "consumed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decided_at": {
             "format": "date-time",
             "type": "string"
           },
@@ -2267,6 +2291,12 @@
               "array",
               "null"
             ]
+          },
+          "execution_status": {
+            "enum": [
+              "unknown"
+            ],
+            "type": "string"
           },
           "expires_at": {
             "format": "date-time",
@@ -4912,6 +4942,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Omit for the account inbox. History lists up to 50 requests for the selected human member.",
+            "explode": false,
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "description": "Omit for the account inbox. History lists up to 50 requests for the selected human member.",
+              "enum": [
+                "history"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4940,6 +4983,56 @@
           }
         },
         "summary": "approvals.list"
+      }
+    },
+    "/v1/approvals/{id}": {
+      "get": {
+        "operationId": "approvals.get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 30,
+              "pattern": "^apr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalDetailOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "approvals.get"
       }
     },
     "/v1/approvals/{id}/approve": {

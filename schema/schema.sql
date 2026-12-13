@@ -2241,3 +2241,7 @@ ALTER TABLE oidc_workspace_bootstraps
 CREATE INDEX invitation_tokens_pending_new_member_email_idx
     ON invitation_tokens (email_normalized, expires_at)
     WHERE member_id IS NULL AND consumed_at IS NULL;
+
+
+CREATE INDEX approval_requests_history_idx
+    ON approval_requests (approver_member_id, created_at DESC, id DESC);
