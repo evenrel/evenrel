@@ -272,7 +272,13 @@ func (q *Queries) GetMemberForAuthorization(ctx context.Context, arg GetMemberFo
 }
 
 const getMemberForUser = `-- name: GetMemberForUser :one
-SELECT m.id, m.space_id, m.name, m.type, m.binding_policy, m.status, m.created_at FROM members m JOIN user_members um ON um.member_id=m.id WHERE um.user_id=$1 AND um.status = 'active' AND (um.expires_at IS NULL OR um.expires_at > now()) AND um.revoked_at IS NULL AND m.status = 'active' AND m.space_id=$2 LIMIT 1
+SELECT m.id, m.space_id, m.name, m.type, m.binding_policy, m.status, m.created_at
+FROM members m
+JOIN user_members um ON um.member_id = m.id
+WHERE um.user_id = $1 AND um.status = 'active'
+  AND (um.expires_at IS NULL OR um.expires_at > clock_timestamp())
+  AND um.revoked_at IS NULL AND m.status = 'active' AND m.space_id = $2
+LIMIT 1
 `
 
 type GetMemberForUserParams struct {
@@ -565,7 +571,7 @@ FROM members m
 JOIN user_members um ON um.member_id = m.id
 WHERE um.user_id = $1
   AND um.status = 'active'
-  AND (um.expires_at IS NULL OR um.expires_at > now())
+  AND (um.expires_at IS NULL OR um.expires_at > clock_timestamp())
   AND um.revoked_at IS NULL
   AND m.status = 'active'
 ORDER BY m.created_at, m.id
@@ -619,7 +625,7 @@ FROM members m
 JOIN user_members um ON um.member_id = m.id
 WHERE um.user_id = $1
   AND um.status = 'active'
-  AND (um.expires_at IS NULL OR um.expires_at > now())
+  AND (um.expires_at IS NULL OR um.expires_at > clock_timestamp())
   AND um.revoked_at IS NULL
   AND m.status = 'active'
   AND m.type = $2

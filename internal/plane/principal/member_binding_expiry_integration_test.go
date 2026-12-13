@@ -2,12 +2,14 @@ package principal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/plystra/auth/internal/apierr"
 	"github.com/plystra/auth/internal/db"
 )
 
@@ -101,10 +103,36 @@ func TestMemberBindingExpiryUsesTimeAfterLock(t *testing.T) {
 				}
 			}()
 			waitForGrantIdentityLock(t, ctx, f.store, done)
-			time.Sleep(time.Until(expires.Add(10 * time.Millisecond)))
+			time.Sleep(time.Until(expires))
 			if expiring == "existing_binding" {
-				if _, err := f.authz.GetMemberForUser(ctx, userID, f.spaceID); err == nil {
-					t.Fatal("expired binding still allowed the user to act")
+				// The application and the database container can have different clocks.
+				if _, err := f.store.Pool.Exec(ctx, "SELECT pg_sleep_until($1::timestamptz)", expires); err != nil {
+					t.Fatal(err)
+				}
+				var denied *apierr.Error
+				if _, err := f.authz.GetMemberForUser(ctx, userID, f.spaceID); !errors.As(err, &denied) || denied.Code != "PERMISSION_DENIED" {
+					t.Fatalf("expired binding lookup returned %v", err)
+				}
+				// The request transaction began before expiration and is still holding the Space lock.
+				if err := f.store.InTx(barrier.Context(ctx), func(q *db.Queries) error {
+					_, err := f.authz.GetMemberForUserTx(ctx, q, userID, f.spaceID)
+					if !errors.As(err, &denied) || denied.Code != "PERMISSION_DENIED" {
+						return fmt.Errorf("expired binding in open transaction returned %v", err)
+					}
+					all, err := q.ListMembersForUser(ctx, db.ListMembersForUserParams{UserID: userID})
+					if err != nil {
+						return err
+					}
+					humans, err := q.ListMembersForUserByType(ctx, db.ListMembersForUserByTypeParams{UserID: userID, MemberType: "human"})
+					if err != nil {
+						return err
+					}
+					if len(all) != 0 || len(humans) != 0 {
+						return errors.New("expired binding remained visible in member lists")
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if err := barrier.Commit(ctx); err != nil {
