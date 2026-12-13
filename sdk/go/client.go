@@ -13,7 +13,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/plystra/auth/sdk/go/internal/authhttp"
+	"github.com/evenrel/evenrel/sdk/go/internal/authhttp"
 )
 
 var (

@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	evenrel "github.com/evenrel/evenrel/sdk/go"
+	evenrelmcp "github.com/evenrel/evenrel/sdk/go/mcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	evenrel "github.com/plystra/auth/sdk/go"
-	evenrelmcp "github.com/plystra/auth/sdk/go/mcp"
 )
 
 type bearer struct{ token evenrel.Credential }

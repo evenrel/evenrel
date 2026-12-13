@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"os"
 
-	evenrel "github.com/plystra/auth/sdk/go"
+	evenrel "github.com/evenrel/evenrel/sdk/go"
 )
 
 func main() {

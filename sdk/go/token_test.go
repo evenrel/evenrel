@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	evenrel "github.com/evenrel/evenrel/sdk/go"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
-	evenrel "github.com/plystra/auth/sdk/go"
 )
 
 type testKey struct {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	evenrel "github.com/plystra/auth/sdk/go"
+	evenrel "github.com/evenrel/evenrel/sdk/go"
 )
 
 func TestGoSDKMatchesPublishedServerOpenAPI(t *testing.T) {

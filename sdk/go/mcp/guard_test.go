@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
+	evenrel "github.com/evenrel/evenrel/sdk/go"
+	evenrelmcp "github.com/evenrel/evenrel/sdk/go/mcp"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	evenrel "github.com/plystra/auth/sdk/go"
-	evenrelmcp "github.com/plystra/auth/sdk/go/mcp"
 )
 
 func TestMCPAuthorizationOrderAndFailureResults(t *testing.T) {

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/sdk/go/internal/authhttp"
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
-	"github.com/plystra/auth/sdk/go/internal/authhttp"
 )
 
 // Identity describes a verified access token. MemberID can be empty for an

@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	evenrel "github.com/plystra/auth/sdk/go"
+	evenrel "github.com/evenrel/evenrel/sdk/go"
 )
 
 func clientFor(t *testing.T, server *httptest.Server) *evenrel.Client {

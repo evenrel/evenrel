@@ -6,7 +6,7 @@ It is available in this checkout. No module version has been published.
 
 For local development, add this checkout's `sdk/go` directory to your Go
 workspace alongside your application with `go work use`. Import
-`github.com/plystra/auth/sdk/go` as `evenrel`. Keep the application API key
+`github.com/evenrel/evenrel/sdk/go` as `evenrel`. Keep the application API key
 in a server-side secret store. It needs `auth.authz:check` and an active
 installation covering the requested resource.
 
@@ -23,7 +23,7 @@ import (
     "context"
     "os"
 
-    evenrel "github.com/plystra/auth/sdk/go"
+    evenrel "github.com/evenrel/evenrel/sdk/go"
 )
 
 func NewClient() (*evenrel.Client, error) {
@@ -81,7 +81,7 @@ member ID must match. A user JWT without a selected member yields an empty
 
 ## Protect an MCP tool
 
-The optional `github.com/plystra/auth/sdk/go/mcp` package wraps a typed
+The optional `github.com/evenrel/evenrel/sdk/go/mcp` package wraps a typed
 handler from the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk).
 Use Streamable HTTP with a trusted application issuer. Keep the OAuth
 resource-server authentication and discovery middleware on the MCP endpoint.
@@ -96,8 +96,8 @@ import (
     "context"
 
     "github.com/modelcontextprotocol/go-sdk/mcp"
-    evenrel "github.com/plystra/auth/sdk/go"
-    evenrelmcp "github.com/plystra/auth/sdk/go/mcp"
+    evenrel "github.com/evenrel/evenrel/sdk/go"
+    evenrelmcp "github.com/evenrel/evenrel/sdk/go/mcp"
 )
 
 type ApproveInput struct {

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
+	evenrel "github.com/evenrel/evenrel/sdk/go"
+	"github.com/evenrel/evenrel/sdk/go/internal/authhttp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	evenrel "github.com/plystra/auth/sdk/go"
-	"github.com/plystra/auth/sdk/go/internal/authhttp"
 )
 
 // Guard shares signing keys across tools for one application.
