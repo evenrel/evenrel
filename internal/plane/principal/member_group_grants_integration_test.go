@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/store"
 )
 
 func memberGroupGrantHTTP(f groupRemovalFixture, token, memberID string, input authorization.GrantInput) *httptest.ResponseRecorder {

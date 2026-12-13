@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/requestinfo"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func assertOneTimeKeyResponse(t *testing.T, st *store.Store, handler http.Handler, path, token string, body []byte) *httptest.ResponseRecorder {

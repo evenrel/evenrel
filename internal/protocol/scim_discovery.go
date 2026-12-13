@@ -5,9 +5,9 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 const (

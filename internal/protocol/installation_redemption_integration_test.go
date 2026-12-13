@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
+	"github.com/evenrel/evenrel/internal/session"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
-	"github.com/plystra/auth/internal/session"
 )
 
 func TestOAuthInstallationLifecycleSerializesWithRedemption(t *testing.T) {

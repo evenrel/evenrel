@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 func TestExplainTraceDescribesEveryAuthorizationDenyCode(t *testing.T) {

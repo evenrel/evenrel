@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/plystra/auth/internal/config"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
 )
 
 var _ *testdb.Harness
@@ -36,8 +36,8 @@ func TestApplicationRoleCanOnlyInsertAndSelectAuditLogs(t *testing.T) {
 	if err := app.Pool.QueryRow(ctx, "SELECT current_user").Scan(&currentRole); err != nil {
 		t.Fatal(err)
 	}
-	if currentRole != "plystra_auth_app" {
-		t.Fatalf("application connection role = %q, want plystra_auth_app", currentRole)
+	if currentRole != "evenrel_app" {
+		t.Fatalf("application connection role = %q, want evenrel_app", currentRole)
 	}
 	const auditID = "aud_role_privilege_test"
 	if _, err := app.Pool.Exec(ctx, `
@@ -87,7 +87,7 @@ func TestProductionRuntimePoolVerifiesPostgreSQLRoles(t *testing.T) {
 	dbName := pgx.Identifier{admin.Config().Database}.Sanitize()
 	_, err = admin.Exec(ctx, `
 		CREATE ROLE runtime_pool_login LOGIN PASSWORD '`+password+`';
-		GRANT plystra_auth_app TO runtime_pool_login WITH INHERIT FALSE, SET TRUE, ADMIN FALSE;
+		GRANT evenrel_app TO runtime_pool_login WITH INHERIT FALSE, SET TRUE, ADMIN FALSE;
 		GRANT CONNECT ON DATABASE `+dbName+` TO runtime_pool_login
 	`)
 	if err != nil {
@@ -183,7 +183,7 @@ func TestProductionRuntimePoolVerifiesPostgreSQLRoles(t *testing.T) {
 		rejected(t, "owns a database")
 	})
 
-	const grantApplicationRole = "GRANT plystra_auth_app TO runtime_pool_login WITH "
+	const grantApplicationRole = "GRANT evenrel_app TO runtime_pool_login WITH "
 	for _, membership := range []struct {
 		name, options, expected string
 	}{
@@ -217,7 +217,7 @@ func TestProductionRuntimePoolVerifiesPostgreSQLRoles(t *testing.T) {
 		t.Fatal("the production pool did not use the dedicated login and application role")
 	}
 	if _, err := admin.Exec(ctx, `
-		GRANT plystra_auth_owner TO runtime_pool_login WITH INHERIT FALSE, SET FALSE, ADMIN FALSE
+		GRANT evenrel_owner TO runtime_pool_login WITH INHERIT FALSE, SET FALSE, ADMIN FALSE
 	`); err != nil {
 		t.Fatal("grant the migration role to the disposable login", err)
 	}

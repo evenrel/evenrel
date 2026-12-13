@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/plystra/auth/internal/db"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 )

@@ -12,9 +12,10 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/jobs"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/jobs"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 type Sender interface {
@@ -31,6 +32,7 @@ type Service struct {
 	jobs         *jobs.Client
 	sender       Sender
 	aead         cipher.AEAD
+	scope        []byte
 	presentation AccountPresentation
 }
 
@@ -49,7 +51,8 @@ func NewWithAccountPresentation(dataKey secret.String, jobClient *jobs.Client, s
 	if len(dataKey.Value()) != 32 || jobClient == nil || sender == nil {
 		return nil, errors.New("mail delivery requires a 32-byte data key, jobs, and SMTP sender")
 	}
-	key, err := hkdf.Key(sha256.New, []byte(dataKey.Value()), nil, "plystra-auth-email-delivery-v1", 32)
+	scope := config.StorageNamespace() + "-email-delivery-v1"
+	key, err := hkdf.Key(sha256.New, []byte(dataKey.Value()), nil, scope, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +67,7 @@ func NewWithAccountPresentation(dataKey secret.String, jobClient *jobs.Client, s
 	if presentation.Name == "" {
 		presentation.Name = "EvenRel"
 	}
-	return &Service{jobs: jobClient, sender: sender, aead: aead, presentation: presentation}, nil
+	return &Service{jobs: jobClient, sender: sender, aead: aead, scope: []byte(scope), presentation: presentation}, nil
 }
 
 func (s *Service) EnqueueVerificationTx(ctx context.Context, q *db.Queries, to string, token secret.String, expiresAt time.Time) error {
@@ -90,7 +93,7 @@ func (s *Service) enqueueTx(ctx context.Context, q *db.Queries, kind, to string,
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	ciphertext := s.aead.Seal(nonce, nonce, plain, []byte("plystra-auth-email-delivery-v1"))
+	ciphertext := s.aead.Seal(nonce, nonce, plain, s.scope)
 	return s.jobs.InsertTx(ctx, q, jobs.EmailDeliveryArgs{Ciphertext: ciphertext})
 }
 
@@ -99,7 +102,7 @@ func (s *Service) DeliverEmail(ctx context.Context, ciphertext []byte) error {
 		return errors.New("email delivery payload is invalid")
 	}
 	nonceSize := s.aead.NonceSize()
-	plain, err := s.aead.Open(nil, ciphertext[:nonceSize], ciphertext[nonceSize:], []byte("plystra-auth-email-delivery-v1"))
+	plain, err := s.aead.Open(nil, ciphertext[:nonceSize], ciphertext[nonceSize:], s.scope)
 	if err != nil {
 		return errors.New("email delivery payload authentication failed")
 	}

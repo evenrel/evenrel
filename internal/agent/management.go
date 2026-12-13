@@ -3,8 +3,8 @@ package agent
 import (
 	"context"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 // MutationAuthorizer evaluates current authority in the lifecycle transaction.

@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
 )
 
 // A new top-level Space has the default envelope: active delegable permissions

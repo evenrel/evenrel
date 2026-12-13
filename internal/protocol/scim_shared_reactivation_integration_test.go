@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/plane/principal"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/plane/principal"
+	"github.com/evenrel/evenrel/internal/route"
 	"github.com/pquerna/otp/totp"
 )
 

@@ -31,30 +31,31 @@ import (
 	"github.com/russellhaering/gosaml2/types"
 	"golang.org/x/oauth2"
 
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/stepup"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/stepup"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 const (
 	stateLifetime         = 5 * time.Minute
-	clientSecretAAD       = "plystra-auth-sso-client-secret-v1"
-	pkceVerifierAAD       = "plystra-auth-sso-pkce-verifier-v1"
+	clientSecretAAD       = "-sso-client-secret-v1"
+	pkceVerifierAAD       = "-sso-pkce-verifier-v1"
 	defaultGroupsClaim    = "groups"
 	maxRoleMappings       = 100
 	maxIdentityGroups     = 200
 	maxExternalSubjectLen = 512
 	maxDiscoveryBytes     = 256 << 10
-	domainTXTLabel        = "_plystra-auth"
+	domainTXTLabel        = "_evenrel"
 )
 
 type Service struct {
@@ -1616,7 +1617,7 @@ func (s *Service) seal(plain []byte, aad string) ([]byte, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	return aead.Seal(nonce, nonce, plain, []byte(aad)), nil
+	return aead.Seal(nonce, nonce, plain, []byte(config.StorageNamespace()+aad)), nil
 }
 
 func (s *Service) open(ciphertext []byte, aad string) ([]byte, error) {
@@ -1627,7 +1628,7 @@ func (s *Service) open(ciphertext []byte, aad string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	return aead.Open(nil, ciphertext[:aead.NonceSize()], ciphertext[aead.NonceSize():], []byte(aad))
+	return aead.Open(nil, ciphertext[:aead.NonceSize()], ciphertext[aead.NonceSize():], []byte(config.StorageNamespace()+aad))
 }
 
 func (s *Service) aead() (cipher.AEAD, error) {

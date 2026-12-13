@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
 )
 
 func TestGovernanceManagementHTTPRechecksIdentityAfterWaitingForLocks(t *testing.T) {

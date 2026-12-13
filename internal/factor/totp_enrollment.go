@@ -8,14 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/stepup"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/stepup"
-	"github.com/plystra/auth/internal/store"
 )
 
 type TOTPEnrollment struct {
@@ -78,7 +79,7 @@ func (s *Service) ConfirmTOTPEnrollment(ctx context.Context, userID, sessionID, 
 	if !ids.FactorID(setupID).Valid() || len(code) != 6 || strings.Trim(code, "0123456789") != "" {
 		return apierr.New("VALIDATION_FAILED", "an authenticator setup and six-digit code are required")
 	}
-	digest := sha256.Sum256([]byte("plystra-auth-confirm-totp:" + userID))
+	digest := sha256.Sum256([]byte(config.StorageNamespace() + "-confirm-totp:" + userID))
 	allowed, retryAfter, err := (store.RateLimiter{Store: s.Store}).Allow(
 		store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute,
 	)

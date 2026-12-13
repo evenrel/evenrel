@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 func TestOpsAuditExportDeclaresCapabilityAndDownloadTypes(t *testing.T) {

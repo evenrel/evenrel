@@ -14,7 +14,7 @@ test("verified workforce email signs in at Keycloak and resumes Auth consent", a
   await page.goto(fixture("URL"));
   const redirected = page.waitForRequest(req => req.isNavigationRequest() && req.url().startsWith(upstream.href));
   await submitWorkforceEmail(page, "workforce-optional-mobile.png");
-  expect((await (await redirected).allHeaders()).cookie ?? "").not.toContain("__Host-plystra-oidc");
+  expect((await (await redirected).allHeaders()).cookie ?? "").not.toContain("__Host-evenrel-oidc");
   await expect(page.locator("#username")).toBeVisible();
   await page.locator("#username").fill(fixture("USER"));
   await page.locator("#password").fill(fixture("PASSWORD"));
@@ -42,14 +42,14 @@ test("verified workforce email signs in at Keycloak and resumes Auth consent", a
   } finally {
     await other.close();
   }
-  const screenshotDirectory = process.env.PLYSTRA_HOSTED_BROWSER_SCREENSHOTS;
+  const screenshotDirectory = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
   if (screenshotDirectory) {
     const screenshot = optionalWorkforceSignIn ? "workforce-optional-consent.png" : "workforce-consent.png";
     await page.screenshot({ path: join(screenshotDirectory, screenshot) });
   }
   await page.getByRole("button", { name: "Allow sign-in" }).click();
   await expect(page.getByText("Returned to the workforce application.")).toBeVisible();
-  expect((await page.context().cookies(issuer)).some(cookie => cookie.name === "__Host-plystra-oidc")).toBe(false);
+  expect((await page.context().cookies(issuer)).some(cookie => cookie.name === "__Host-evenrel-oidc")).toBe(false);
   expect(pageErrors).toHaveLength(0);
 });
 
@@ -86,7 +86,7 @@ if (optionalWorkforceSignIn) {
     }
     expect(navigationRequests).toHaveLength(0);
 
-    const screenshotDirectory = process.env.PLYSTRA_HOSTED_BROWSER_SCREENSHOTS;
+    const screenshotDirectory = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
     if (screenshotDirectory) {
       await page.screenshot({ path: join(screenshotDirectory, "workforce-optional-mobile-error.png") });
     }

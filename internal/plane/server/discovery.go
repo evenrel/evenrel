@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/plystra/auth/internal/application"
+	"github.com/evenrel/evenrel/internal/application"
 )
 
 type keyIdentityInput struct {

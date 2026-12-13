@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authz/delta"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authz/delta"
-	"github.com/plystra/auth/internal/db"
 )
 
 type envelopeFacts struct {

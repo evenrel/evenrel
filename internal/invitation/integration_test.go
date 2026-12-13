@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/mail"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/space"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/mail"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/space"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 var invitationDB *testdb.Harness

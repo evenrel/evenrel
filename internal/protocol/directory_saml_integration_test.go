@@ -20,10 +20,10 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/enterprise"
 	dsig "github.com/russellhaering/goxmldsig"
 )
 

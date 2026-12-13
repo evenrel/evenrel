@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
-	"github.com/plystra/auth/internal/session"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
+	"github.com/evenrel/evenrel/internal/session"
 )
 
 func TestAgentExchangeRechecksCredentialsAfterConcurrentRevocation(t *testing.T) {

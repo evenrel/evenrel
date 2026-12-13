@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/secret"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/oauth2"
 )

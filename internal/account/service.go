@@ -10,18 +10,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/mail"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/space"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/mail"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/space"
-	"github.com/plystra/auth/internal/store"
 )
 
 type User struct {
@@ -325,7 +326,7 @@ func (s *Service) allowRateLimit(ctx context.Context, kind, value string, limit 
 	if s.Limiter == nil {
 		return nil
 	}
-	digest := sha256.Sum256([]byte("plystra-auth-rate:" + kind + ":" + value))
+	digest := sha256.Sum256([]byte(config.StorageNamespace() + "-rate:" + kind + ":" + value))
 	ok, retryAfter, err := s.Limiter.Allow(ctx, "auth:"+base64.RawURLEncoding.EncodeToString(digest[:]), limit, window)
 	if err != nil {
 		return err

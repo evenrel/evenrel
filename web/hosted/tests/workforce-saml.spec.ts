@@ -15,7 +15,7 @@ test("signs in at Keycloak with SAML and resumes the original Auth consent", asy
   await submitWorkforceEmail(page, "workforce-optional-desktop.png");
   const navigation = await upstreamNavigation;
   expect(navigation.method()).toBe(fixture("SAML_METHOD"));
-  expect(((await navigation.allHeaders()).cookie ?? "").includes("__Host-plystra-oidc")).toBe(false);
+  expect(((await navigation.allHeaders()).cookie ?? "").includes("__Host-evenrel-oidc")).toBe(false);
   const start = navigation.method() === "POST"
     ? new URLSearchParams(navigation.postData() ?? "")
     : new URL(navigation.url()).searchParams;
@@ -35,7 +35,7 @@ test("signs in at Keycloak with SAML and resumes the original Auth consent", asy
   const acsHeaders = await acs.request().allHeaders();
   expect(acsHeaders["sec-fetch-site"]).toBe("cross-site");
   expect(acsHeaders["sec-fetch-mode"]).toBe("navigate");
-  expect((acsHeaders.cookie ?? "").includes("__Host-plystra-oidc")).toBe(false);
+  expect((acsHeaders.cookie ?? "").includes("__Host-evenrel-oidc")).toBe(false);
   expect(acs.headers()).toMatchObject({ "cache-control": "no-store", "referrer-policy": "no-referrer" });
   const resume = new URL(acs.headers().location, issuer);
   expect(resume.origin).toBe(issuer);
@@ -51,7 +51,7 @@ test("signs in at Keycloak with SAML and resumes the original Auth consent", asy
     issuer + "/v1/auth/oidc-interactions/" + resumeFields.get("interaction") + "/sso/saml/complete");
   const confirmationHeaders = await confirmation.allHeaders();
   expect(confirmationHeaders.origin).toBe(issuer);
-  expect((confirmationHeaders.cookie ?? "").includes("__Host-plystra-oidc")).toBe(true);
+  expect((confirmationHeaders.cookie ?? "").includes("__Host-evenrel-oidc")).toBe(true);
   await expect(page.getByRole("heading", { name: "Allow sign-in?" })).toBeVisible();
   await expect(page.getByText(fixture("EMAIL"), { exact: true })).toBeVisible();
   await expect(page).toHaveURL(issuer + "/oidc/upstream");
@@ -79,6 +79,6 @@ test("signs in at Keycloak with SAML and resumes the original Auth consent", asy
 
   await page.getByRole("button", { name: "Allow sign-in" }).click();
   await expect(page.getByText("Returned to the workforce application.")).toBeVisible();
-  expect((await page.context().cookies(issuer)).some(cookie => cookie.name === "__Host-plystra-oidc")).toBe(false);
+  expect((await page.context().cookies(issuer)).some(cookie => cookie.name === "__Host-evenrel-oidc")).toBe(false);
   expect(pageErrors).toHaveLength(0);
 });

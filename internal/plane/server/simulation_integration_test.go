@@ -10,11 +10,11 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/credential"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/credential"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 func simulationClient(t *testing.T, api *API, key string) func(SimulateInput, int) SimulateOutput {

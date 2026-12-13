@@ -9,7 +9,7 @@ type UpstreamAuthorization = components["schemas"]["OidcBrowserSSOInputBody"];
 
 const api = createClient<paths>({ credentials: "same-origin", redirect: "error" });
 api.use({ onError: () => new Error("Auth could not be reached. Check your connection and try again.") });
-const upstreamInteractionKey = "plystra-auth:upstream-interaction";
+const upstreamInteractionKey = "evenrel:upstream-interaction";
 
 export function authorizationParameters(search: URLSearchParams): components["schemas"]["OidcBrowserStartInputBody"] {
   const maxAge = search.get("max_age");

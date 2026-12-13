@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 const samlBrowserFormLimit = 64 << 10

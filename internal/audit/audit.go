@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/requestinfo"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/requestinfo"
 )
 
 func Write(ctx context.Context, q *db.Queries, actorType, actorID, action, target, outcome string) error {

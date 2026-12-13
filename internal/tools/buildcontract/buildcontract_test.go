@@ -2,6 +2,7 @@ package buildcontract
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +21,7 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 		"check: gen",
 		"git diff --exit-code",
 		"$(MAKE) web-check",
-		"$(GO) run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted",
+		"$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted",
 		"$(MAKE) go-sdk-check",
 		"$(MAKE) js-sdk-check",
 		"$(MAKE) python-sdk-check",
@@ -39,7 +40,7 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 		"$(MAKE) -j2 check-race",
 		"check-race: check-race-workspace check-race-scim",
 		"$(GO) test -race ./...",
-		"$(GO) test -race ./cmd/plystra-auth",
+		"$(GO) test -race ./cmd/evenrel",
 		`-skip "$(SCIM_RACE_TEST)"`,
 		`-run "$(SCIM_RACE_TEST)"`,
 		"$(GO) tool govulncheck ./...",
@@ -57,19 +58,19 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 	}
 }
 
-func TestRepositoryModuleAndLayoutMatchTechStack(t *testing.T) {
+func TestRepositoryModuleAndLayout(t *testing.T) {
 	root := repositoryRoot(t)
 	goMod, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, required := range []string{"module github.com/plystra/auth", "go 1.26"} {
+	for _, required := range []string{"module github.com/evenrel/evenrel", "go 1.26"} {
 		if !strings.Contains(string(goMod), required) {
 			t.Errorf("go.mod is missing %q", required)
 		}
 	}
 	for _, directory := range []string{
-		"cmd/plystra-auth",
+		"cmd/evenrel",
 		"internal/route",
 		"internal/plane/principal",
 		"internal/plane/server",
@@ -83,11 +84,11 @@ func TestRepositoryModuleAndLayoutMatchTechStack(t *testing.T) {
 		"sdk/go",
 		"sdk/js",
 		"sdk/python",
-		"skills/plystra-auth-app",
-		"skills/plystra-auth-admin",
+		"skills/evenrel-app",
+		"skills/evenrel-admin",
 	} {
 		if info, statErr := os.Stat(filepath.Join(root, directory)); statErr != nil || !info.IsDir() {
-			t.Errorf("tech-stack directory %q is missing", directory)
+			t.Errorf("required directory %q is missing", directory)
 		}
 	}
 }
@@ -138,11 +139,11 @@ func TestCIChecksMinimumAndLatestPostgresImages(t *testing.T) {
 	}
 	source := string(workflow)
 	for _, required := range []string{
-		"PLYSTRA_TEST_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine",
+		"EVENREL_TEST_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine",
 		"postgres: [17, 18]",
 		"run: make check",
-		"run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1",
-		"run: go test -tags 'browser distribution' -race ./cmd/plystra-auth -run '^TestHostedDistributionThroughPublicProcess$' -count=1",
+		"run: go test -tags browser -race ./cmd/evenrel -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1",
+		"run: go test -tags 'browser distribution' -race ./cmd/evenrel -run '^TestHostedDistributionThroughPublicProcess$' -count=1",
 	} {
 		if !strings.Contains(source, required) {
 			t.Errorf("CI workflow is missing %q", required)
@@ -158,8 +159,11 @@ func TestAgentsGuideMapsChangesToSourcesAndVerification(t *testing.T) {
 	}
 	source := string(guide)
 	for _, required := range []string{
-		"https://github.com/plystra/auth-docs/blob/main/tech-stack.md",
-		"../../auth-workspace/auth-docs",
+		"README.md#run-locally",
+		"go.mod",
+		"openapi/principal.json",
+		"openapi/ops.json",
+		"openapi/server.json",
 		"migrations/",
 		"internal/<domain>/queries/",
 		"route.Register",
@@ -168,6 +172,69 @@ func TestAgentsGuideMapsChangesToSourcesAndVerification(t *testing.T) {
 	} {
 		if !strings.Contains(source, required) {
 			t.Errorf("AGENTS.md is missing change-map entry %q", required)
+		}
+	}
+}
+
+func TestPublicDocumentationLinksResolveInOneCheckout(t *testing.T) {
+	root := repositoryRoot(t)
+	var files []string
+	docs := make(map[string]bool)
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if entry.Name() == "node_modules" || (path != root && strings.HasPrefix(entry.Name(), ".") && entry.Name() != ".github") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		switch filepath.Ext(path) {
+		case ".md":
+			docs[entry.Name()] = true
+			files = append(files, path)
+		case ".go", ".sql", ".yml", ".yaml", ".ts", ".py":
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Comments and CLI help can reference a guide without a Markdown link.
+	guide := regexp.MustCompile(`\b[\w.-]+\.md\b`)
+	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range guide.FindAllString(string(data), -1) {
+			if !docs[name] {
+				t.Errorf("%s references an unavailable guide: %s", file, name)
+			}
+		}
+		if filepath.Ext(file) != ".md" {
+			continue
+		}
+		for _, match := range link.FindAllStringSubmatch(string(data), -1) {
+			target, _, _ := strings.Cut(match[1], "#")
+			if target == "" || strings.HasPrefix(target, "https://") || strings.HasPrefix(target, "mailto:") {
+				continue
+			}
+			dest := filepath.Join(filepath.Dir(file), target)
+			rel, err := filepath.Rel(root, dest)
+			if err != nil || !filepath.IsLocal(rel) || strings.HasPrefix(target, "/") || strings.ContainsAny(target, ":\\") {
+				t.Errorf("%s links outside the repository: %s", file, target)
+				continue
+			}
+			if _, err := os.Stat(dest); err != nil {
+				t.Errorf("%s has a missing link target: %s", file, target)
+			}
 		}
 	}
 }
@@ -222,7 +289,7 @@ func TestMakeDevUsesDockerComposeDevelopmentStack(t *testing.T) {
 			t.Errorf("Makefile is missing dev entry %q", required)
 		}
 	}
-	for _, required := range []string{"postgres:17-alpine", "condition: service_healthy", "plystra-auth migrate", "PLYSTRA_AUTH_ENVIRONMENT: development"} {
+	for _, required := range []string{"postgres:17-alpine", "condition: service_healthy", "evenrel migrate", "EVENREL_ENVIRONMENT: development"} {
 		if !strings.Contains(string(compose), required) {
 			t.Errorf("development compose file is missing %q", required)
 		}
@@ -244,7 +311,7 @@ func TestTestDBUsesDockerTemplateDatabaseClones(t *testing.T) {
 	for _, required := range []string{
 		"testcontainers-go/modules/postgres",
 		"postgres.Run(ctx, image",
-		"PLYSTRA_TEST_POSTGRES_IMAGE",
+		"EVENREL_TEST_POSTGRES_IMAGE",
 		"CREATE DATABASE ",
 		" TEMPLATE ",
 	} {
@@ -367,7 +434,7 @@ func TestIntegrationSkillsReferencePublishedOperations(t *testing.T) {
 		contracts[plane] = document.Paths
 	}
 	operation := regexp.MustCompile("`(GET|POST|PATCH|PUT|DELETE) (/[^`? ]+)(?:[?][^`]*)?`")
-	for _, skill := range []string{"plystra-auth-app", "plystra-auth-admin"} {
+	for _, skill := range []string{"evenrel-app", "evenrel-admin"} {
 		t.Run(skill, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(root, "skills", skill, "SKILL.md"))
 			if err != nil {

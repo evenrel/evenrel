@@ -10,13 +10,13 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
 )
 
 func TestAgentLifecycleHTTPRechecksAuthorityAfterWaitingForLocks(t *testing.T) {

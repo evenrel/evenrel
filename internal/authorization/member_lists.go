@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
 )
 
 func (s *Service) ListMembers(ctx context.Context, actorMemberID, spaceID, memberType string) ([]Member, error) {

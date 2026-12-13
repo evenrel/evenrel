@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/session"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/session"
 )
 
 type consentAuditFixture struct {

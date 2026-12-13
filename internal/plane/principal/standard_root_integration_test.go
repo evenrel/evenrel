@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 func TestStandardRootPromotionHTTPReturnsConflictWithoutChangingState(t *testing.T) {

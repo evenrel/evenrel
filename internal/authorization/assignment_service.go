@@ -8,14 +8,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/authz/delta"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/authz/delta"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
 )
 
 type AssignmentRight struct {
@@ -154,7 +154,7 @@ func (s *Service) CreateAssignmentRight(ctx context.Context, actorMemberID, spac
 	return out, err
 }
 
-// G8: an Agent may use an assignment right only while every owner in its
+// An Agent may use an assignment right only while every owner in its
 // chain still has a covering right. This keeps delegated authority bounded by
 // the owner's current authority without copying owner state onto the Agent.
 func (s *Service) requireOwnerAssignmentCoverageTx(ctx context.Context, q *db.Queries, agentMemberID string, candidate delta.Right, graph delta.Graph, expiresAt *time.Time) error {

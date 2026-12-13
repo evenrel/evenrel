@@ -3,7 +3,7 @@ package authorization
 import (
 	"testing"
 
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 func TestDecisionCacheCopiesStructuredTraceOnReadAndWrite(t *testing.T) {

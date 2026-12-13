@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/stepup"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/stepup"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 var approvalDB *testdb.Harness

@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/session"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/session"
 )
 
 func TestGoSDKUsesLiveDecisionsAcrossOutageAndRevocation(t *testing.T) {

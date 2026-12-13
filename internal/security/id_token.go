@@ -5,8 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 // HumanIDToken identifies the authenticated account to the client that obtained

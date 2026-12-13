@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/plystra/auth/web"
+	"github.com/evenrel/evenrel/web"
 )
 
 func acceptsHostedPage(header []string) bool {

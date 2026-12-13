@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -15,50 +17,64 @@ import (
 )
 
 const (
-	ApplicationDatabaseRole = "plystra_auth_app"
-	MigrationDatabaseRole   = "plystra_auth_owner"
+	ApplicationDatabaseRole = "evenrel_app"
+	MigrationDatabaseRole   = "evenrel_owner"
 )
 
+// StorageNamespace stays fixed for the life of a deployment. Older installations
+// need the same authenticated data and rate-limit keys during a rolling update.
+func StorageNamespace() string {
+	if previous := os.Getenv("EVENREL_PREVIOUS_STORAGE_NAMESPACE"); previous != "" {
+		return previous
+	}
+	return "evenrel"
+}
+
+var validStorageNamespace = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
 type Config struct {
-	HTTPAddr                 string        `env:"PLYSTRA_AUTH_HTTP_ADDR" envDefault:":8080"`
-	ServerAddr               string        `env:"PLYSTRA_AUTH_SERVER_ADDR" envDefault:":8081"`
-	OpsAddr                  string        `env:"PLYSTRA_AUTH_OPS_ADDR" envDefault:"127.0.0.1:8082"`
-	HealthAddr               string        `env:"PLYSTRA_AUTH_HEALTH_ADDR" envDefault:":8090"`
-	DatabaseURL              string        `env:"PLYSTRA_AUTH_DATABASE_URL,required"`
-	MigrationDatabaseURL     string        `env:"PLYSTRA_AUTH_MIGRATION_DATABASE_URL"`
-	Issuer                   string        `env:"PLYSTRA_AUTH_ISSUER,required"`
-	SessionHMACKeys          string        `env:"PLYSTRA_AUTH_SESSION_HMAC_KEYS,required"`
-	DataKey                  string        `env:"PLYSTRA_AUTH_DATA_KEY,required"`
-	SigningKeyFile           string        `env:"PLYSTRA_AUTH_SIGNING_KEY_FILE"`
-	SigningKeyEncryptionKey  string        `env:"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY,required"`
-	SMTPHost                 string        `env:"PLYSTRA_AUTH_SMTP_HOST"`
-	SMTPPort                 int           `env:"PLYSTRA_AUTH_SMTP_PORT" envDefault:"587"`
-	SMTPImplicitTLS          bool          `env:"PLYSTRA_AUTH_SMTP_IMPLICIT_TLS"`
-	SMTPFrom                 string        `env:"PLYSTRA_AUTH_SMTP_FROM"`
-	SMTPUsername             string        `env:"PLYSTRA_AUTH_SMTP_USERNAME"`
-	SMTPPassword             string        `env:"PLYSTRA_AUTH_SMTP_PASSWORD"`
-	AccountName              string        `env:"PLYSTRA_AUTH_ACCOUNT_NAME" envDefault:"EvenRel"`
-	EmailVerifyURL           string        `env:"PLYSTRA_AUTH_EMAIL_VERIFY_URL"`
-	PasswordResetURL         string        `env:"PLYSTRA_AUTH_PASSWORD_RESET_URL"`
-	AgentDelegationMaxDepth  int           `env:"PLYSTRA_AUTH_AGENT_DELEGATION_MAX_DEPTH" envDefault:"8"`
-	WorkspaceBootstrapApp    string        `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_APPLICATION_ID"`
-	WorkspaceBootstrapGrants []string      `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS"`
-	ShutdownTimeout          time.Duration `env:"PLYSTRA_AUTH_SHUTDOWN_TIMEOUT" envDefault:"10s"`
-	Environment              string        `env:"PLYSTRA_AUTH_ENVIRONMENT" envDefault:"development"`
+	HTTPAddr                 string        `env:"EVENREL_HTTP_ADDR" envDefault:":8080"`
+	ServerAddr               string        `env:"EVENREL_SERVER_ADDR" envDefault:":8081"`
+	OpsAddr                  string        `env:"EVENREL_OPS_ADDR" envDefault:"127.0.0.1:8082"`
+	HealthAddr               string        `env:"EVENREL_HEALTH_ADDR" envDefault:":8090"`
+	DatabaseURL              string        `env:"EVENREL_DATABASE_URL,required"`
+	MigrationDatabaseURL     string        `env:"EVENREL_MIGRATION_DATABASE_URL"`
+	Issuer                   string        `env:"EVENREL_ISSUER,required"`
+	SessionHMACKeys          string        `env:"EVENREL_SESSION_HMAC_KEYS,required"`
+	DataKey                  string        `env:"EVENREL_DATA_KEY,required"`
+	SigningKeyFile           string        `env:"EVENREL_SIGNING_KEY_FILE"`
+	SigningKeyEncryptionKey  string        `env:"EVENREL_SIGNING_KEY_ENCRYPTION_KEY,required"`
+	SMTPHost                 string        `env:"EVENREL_SMTP_HOST"`
+	SMTPPort                 int           `env:"EVENREL_SMTP_PORT" envDefault:"587"`
+	SMTPImplicitTLS          bool          `env:"EVENREL_SMTP_IMPLICIT_TLS"`
+	SMTPFrom                 string        `env:"EVENREL_SMTP_FROM"`
+	SMTPUsername             string        `env:"EVENREL_SMTP_USERNAME"`
+	SMTPPassword             string        `env:"EVENREL_SMTP_PASSWORD"`
+	AccountName              string        `env:"EVENREL_ACCOUNT_NAME" envDefault:"EvenRel"`
+	EmailVerifyURL           string        `env:"EVENREL_EMAIL_VERIFY_URL"`
+	PasswordResetURL         string        `env:"EVENREL_PASSWORD_RESET_URL"`
+	AgentDelegationMaxDepth  int           `env:"EVENREL_AGENT_DELEGATION_MAX_DEPTH" envDefault:"8"`
+	WorkspaceBootstrapApp    string        `env:"EVENREL_WORKSPACE_BOOTSTRAP_APPLICATION_ID"`
+	WorkspaceBootstrapGrants []string      `env:"EVENREL_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS"`
+	ShutdownTimeout          time.Duration `env:"EVENREL_SHUTDOWN_TIMEOUT" envDefault:"10s"`
+	Environment              string        `env:"EVENREL_ENVIRONMENT" envDefault:"development"`
 
-	WorkspaceBootstrapVerifyEmail     bool `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_VERIFY_EMAIL"`
-	WorkspaceBootstrapAdditionalLimit int  `env:"PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT"`
+	WorkspaceBootstrapVerifyEmail     bool `env:"EVENREL_WORKSPACE_BOOTSTRAP_VERIFY_EMAIL"`
+	WorkspaceBootstrapAdditionalLimit int  `env:"EVENREL_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT"`
 
-	TrustedPrincipalProxies []netip.Prefix `env:"PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS"`
+	TrustedPrincipalProxies []netip.Prefix `env:"EVENREL_PRINCIPAL_TRUSTED_PROXY_CIDRS"`
 }
 
 func Load() (Config, error) {
+	if name := StorageNamespace(); len(name) > 63 || !validStorageNamespace.MatchString(name) {
+		return Config{}, errors.New("EVENREL_PREVIOUS_STORAGE_NAMESPACE must be a lowercase binary name of at most 63 bytes")
+	}
 	var c Config
 	if err := env.Parse(&c); err != nil {
 		return Config{}, fmt.Errorf("config: %w", err)
 	}
 	if strings.TrimSpace(c.HealthAddr) == "" {
-		return Config{}, errors.New("PLYSTRA_AUTH_HEALTH_ADDR must be a listen address")
+		return Config{}, errors.New("EVENREL_HEALTH_ADDR must be a listen address")
 	}
 	if err := c.Validate(); err != nil {
 		return Config{}, err
@@ -69,23 +85,23 @@ func Load() (Config, error) {
 func (c Config) Validate() error {
 	for _, prefix := range c.TrustedPrincipalProxies {
 		if !prefix.IsValid() || prefix.Bits() == 0 || prefix.Addr().Is4In6() {
-			return errors.New("PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS requires IPv4 or IPv6 CIDRs with a nonzero prefix length")
+			return errors.New("EVENREL_PRINCIPAL_TRUSTED_PROXY_CIDRS requires IPv4 or IPv6 CIDRs with a nonzero prefix length")
 		}
 	}
 	if strings.TrimSpace(c.DatabaseURL) == "" {
-		return errors.New("PLYSTRA_AUTH_DATABASE_URL is required")
+		return errors.New("EVENREL_DATABASE_URL is required")
 	}
 	if strings.TrimSpace(c.Issuer) == "" {
-		return errors.New("PLYSTRA_AUTH_ISSUER is required")
+		return errors.New("EVENREL_ISSUER is required")
 	}
 	if strings.TrimSpace(c.SessionHMACKeys) == "" {
-		return errors.New("PLYSTRA_AUTH_SESSION_HMAC_KEYS is required")
+		return errors.New("EVENREL_SESSION_HMAC_KEYS is required")
 	}
 	if strings.TrimSpace(c.DataKey) == "" {
-		return errors.New("PLYSTRA_AUTH_DATA_KEY is required")
+		return errors.New("EVENREL_DATA_KEY is required")
 	}
 	if strings.TrimSpace(c.SigningKeyEncryptionKey) == "" {
-		return errors.New("PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY is required")
+		return errors.New("EVENREL_SIGNING_KEY_ENCRYPTION_KEY is required")
 	}
 	keys := strings.Split(c.SessionHMACKeys, ",")
 	for i, key := range keys {
@@ -130,18 +146,18 @@ func (c Config) Validate() error {
 		}
 	}
 	if c.SMTPPort < 1 || c.SMTPPort > 65535 {
-		return errors.New("PLYSTRA_AUTH_SMTP_PORT must be between 1 and 65535")
+		return errors.New("EVENREL_SMTP_PORT must be between 1 and 65535")
 	}
 	if (c.SMTPHost == "") != (c.SMTPFrom == "") || (c.SMTPUsername == "") != (c.SMTPPassword == "") {
 		return errors.New("SMTP host/from and username/password must be configured together")
 	}
 	if len(c.AccountName) > 100 || strings.TrimSpace(c.AccountName) != c.AccountName ||
 		strings.ContainsFunc(c.AccountName, func(r rune) bool { return r == ':' || !unicode.IsPrint(r) }) {
-		return errors.New("PLYSTRA_AUTH_ACCOUNT_NAME must be a display name of at most 100 bytes without colons, control characters, or surrounding whitespace")
+		return errors.New("EVENREL_ACCOUNT_NAME must be a display name of at most 100 bytes without colons, control characters, or surrounding whitespace")
 	}
 	for _, link := range []struct{ name, value string }{
-		{"PLYSTRA_AUTH_EMAIL_VERIFY_URL", c.EmailVerifyURL},
-		{"PLYSTRA_AUTH_PASSWORD_RESET_URL", c.PasswordResetURL},
+		{"EVENREL_EMAIL_VERIFY_URL", c.EmailVerifyURL},
+		{"EVENREL_PASSWORD_RESET_URL", c.PasswordResetURL},
 	} {
 		if link.value == "" {
 			continue
@@ -160,7 +176,7 @@ func (c Config) Validate() error {
 			return err
 		}
 		if c.SMTPHost == "" {
-			return errors.New("PLYSTRA_AUTH_SMTP_HOST and PLYSTRA_AUTH_SMTP_FROM are required in production")
+			return errors.New("EVENREL_SMTP_HOST and EVENREL_SMTP_FROM are required in production")
 		}
 	}
 	return nil
@@ -173,7 +189,7 @@ func (c Config) RequiresApplicationDatabaseRole() bool {
 func (c Config) validateProductionDatabaseRoles() error {
 	applicationURL, err := url.Parse(c.DatabaseURL)
 	if err != nil || applicationURL.User == nil || applicationURL.User.Username() == "" {
-		return errors.New("PLYSTRA_AUTH_DATABASE_URL must identify the application role in production")
+		return errors.New("EVENREL_DATABASE_URL must identify the application role in production")
 	}
 	applicationRole := applicationURL.User.Username()
 	if c.RequiresApplicationDatabaseRole() {
@@ -186,7 +202,7 @@ func (c Config) validateProductionDatabaseRoles() error {
 				return nil
 			}
 		}
-		return fmt.Errorf("PLYSTRA_AUTH_DATABASE_URL must log in as %s or request role=%s from a dedicated login in production when the migration URL is omitted",
+		return fmt.Errorf("EVENREL_DATABASE_URL must log in as %s or request role=%s from a dedicated login in production when the migration URL is omitted",
 			ApplicationDatabaseRole, ApplicationDatabaseRole)
 	}
 	migrationURL, err := url.Parse(c.MigrationDatabaseURL)

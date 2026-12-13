@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
 )
 
 type PublicApplicationReview struct {

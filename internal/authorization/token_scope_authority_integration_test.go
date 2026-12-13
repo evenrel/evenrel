@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/plystra/auth/internal/agent"
+	"github.com/evenrel/evenrel/internal/agent"
 )
 
 func TestTokenScopeValidationUsesLiveResourceAuthority(t *testing.T) {

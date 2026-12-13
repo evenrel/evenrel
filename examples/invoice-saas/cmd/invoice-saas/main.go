@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/plystra/auth/examples/invoice-saas"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/examples/invoice-saas"
+	"github.com/evenrel/evenrel/internal/secret"
 	"github.com/spf13/cobra"
 )
 

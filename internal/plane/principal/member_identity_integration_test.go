@@ -11,12 +11,12 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/approval"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
+	"github.com/evenrel/evenrel/internal/route"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/approval"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
-	"github.com/plystra/auth/internal/route"
 )
 
 var memberIdentityOperations = []string{

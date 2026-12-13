@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 func TestRoleUpdateRejectsUncoveredPositiveDeltaAndRollsBack(t *testing.T) {

@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authz/delta"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/stepup"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authz/delta"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/stepup"
 )
 
 const DirectoryGroupGrantOperation = "directory_groups.grants.create"

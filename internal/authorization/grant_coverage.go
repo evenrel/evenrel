@@ -6,11 +6,11 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authz/delta"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authz/delta"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
 )
 
 func validateMemberGrantAnchorTx(ctx context.Context, q *db.Queries, memberSpaceID, scope, anchorSpaceID string) error {
@@ -45,8 +45,8 @@ func (s *Service) coverPositiveGrantDeltaTx(ctx context.Context, q *db.Queries, 
 }
 
 // CoverApplicationInstallationTx evaluates the complete authority gained by an
-// activated installation member. Only this path may cover an application recipient;
-// ordinary grants to application members remain blocked by G8.
+// activated installation member. Application members can receive these
+// permissions through installation only. Ordinary grants are rejected.
 func (s *Service) CoverApplicationInstallationTx(ctx context.Context, q *db.Queries, actorMemberID, memberID, spaceID string) error {
 	after, err := s.grantAuthoritySnapshotTx(ctx, q, memberID, spaceID, "application")
 	if err != nil {

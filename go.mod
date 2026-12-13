@@ -1,4 +1,4 @@
-module github.com/plystra/auth
+module github.com/evenrel/evenrel
 
 go 1.26.0
 

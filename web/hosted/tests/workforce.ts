@@ -1,10 +1,10 @@
 import { expect, type Page, type Request } from "@playwright/test";
 import { join } from "node:path";
 
-export const optionalWorkforceSignIn = process.env.PLYSTRA_TEST_WORKFORCE_FORCE_SSO === "false";
+export const optionalWorkforceSignIn = process.env.EVENREL_TEST_WORKFORCE_FORCE_SSO === "false";
 
 export function fixture(name: string): string {
-  const value = process.env["PLYSTRA_TEST_WORKFORCE_" + name];
+  const value = process.env["EVENREL_TEST_WORKFORCE_" + name];
   if (!value) throw new Error("Missing workforce browser fixture: " + name);
   return value;
 }
@@ -27,7 +27,7 @@ export async function submitWorkforceEmail(page: Page, screenshotName: string): 
     await expect(continueButton).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(enterprise).toBeFocused();
-    const screenshotDirectory = process.env.PLYSTRA_HOSTED_BROWSER_SCREENSHOTS;
+    const screenshotDirectory = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
     if (screenshotDirectory) {
       await page.screenshot({ path: join(screenshotDirectory, screenshotName) });
     }

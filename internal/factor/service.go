@@ -13,15 +13,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/stepup"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/stepup"
-	"github.com/plystra/auth/internal/store"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )
@@ -222,7 +223,7 @@ func (s *Service) VerifyTOTP(ctx context.Context, userID, factorID, code string)
 	if !errors.Is(err, ErrInvalidCode) || s.Limiter == nil {
 		return err
 	}
-	digest := sha256.Sum256([]byte("plystra-auth-totp-failure:" + userID + ":" + factorID))
+	digest := sha256.Sum256([]byte(config.StorageNamespace() + "-totp-failure:" + userID + ":" + factorID))
 	allowed, retryAfter, limitErr := s.Limiter.Allow(store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute)
 	if limitErr != nil {
 		return limitErr
@@ -285,7 +286,7 @@ func (s *Service) VerifyTOTPTxRateLimited(ctx context.Context, q *db.Queries, us
 	if !errors.Is(err, ErrInvalidCode) || s.Limiter == nil {
 		return err
 	}
-	digest := sha256.Sum256([]byte("plystra-auth-totp-failure:" + userID + ":" + factorID))
+	digest := sha256.Sum256([]byte(config.StorageNamespace() + "-totp-failure:" + userID + ":" + factorID))
 	allowed, retryAfter, limitErr := s.Limiter.Allow(store.WithoutRequestTransaction(ctx), base64.RawURLEncoding.EncodeToString(digest[:]), 5, 5*time.Minute)
 	if limitErr != nil {
 		return limitErr

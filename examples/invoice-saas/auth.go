@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 type AuthConfig struct {

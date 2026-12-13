@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/pquerna/otp/totp"
 )
 

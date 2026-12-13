@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 func TestApplicationGrantPositiveDeltaRemainsRejectedAndUncommitted(t *testing.T) {

@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
 )
 
 func TestLogoutRejectsAgentAccessTokenWithUserAccountRequired(t *testing.T) {

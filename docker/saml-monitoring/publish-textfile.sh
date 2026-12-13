@@ -11,15 +11,15 @@ case "$1" in
 esac
 
 umask 077
-pending=$(mktemp "$directory/.plystra-auth-saml-signing-trust.XXXXXX")
+pending=$(mktemp "$directory/.evenrel-saml-signing-trust.XXXXXX")
 trap 'rm -f "$pending"' EXIT
 trap 'exit 1' HUP INT TERM
 
 status=0
-plystra-auth sso check-saml-certificates --format prometheus --within "${2:-720h}" >"$pending" || status=$?
+evenrel sso check-saml-certificates --format prometheus --within "${2:-720h}" >"$pending" || status=$?
 case "$status" in
     0|2) test -s "$pending" ;;
     *) exit "$status" ;;
 esac
 chmod 0644 "$pending"
-mv -f "$pending" "$directory/plystra-auth-saml-signing-trust.prom"
+mv -f "$pending" "$directory/evenrel-saml-signing-trust.prom"

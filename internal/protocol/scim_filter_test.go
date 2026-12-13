@@ -8,9 +8,9 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/enterprise"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/enterprise"
 )
 
 func TestSCIMConjunctiveCollectionFilters(t *testing.T) {

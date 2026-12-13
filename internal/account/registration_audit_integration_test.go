@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/requestinfo"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/space"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/space"
 )
 
 func TestRegistrationAuditFailureRollsBackIdentityVerificationAndMail(t *testing.T) {

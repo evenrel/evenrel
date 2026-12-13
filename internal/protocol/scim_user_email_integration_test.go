@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/enterprise"
 )
 
 func TestSCIMEmailProfileIsVersionedAndIndependentFromLogin(t *testing.T) {

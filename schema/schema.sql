@@ -523,7 +523,6 @@ CREATE TABLE group_envelope_entries (
 );
 
 
--- Keep the built-in governance catalog in lockstep with authorization-model.md.
 -- These rows are upserted so the migration is safe for installations that
 -- already received the older, incomplete seed catalog.
 INSERT INTO permissions (id, key, description, delegable, principal_kinds, agent_approval, risk)
@@ -727,25 +726,25 @@ CREATE INDEX sign_in_attempts_active_idx
 -- least privilege needed by the service.
 DO $$
 BEGIN
-    IF current_user <> 'plystra_auth_owner' THEN
-        RAISE EXCEPTION 'database migrations must run as plystra_auth_owner (current role: %)', current_user;
+    IF current_user <> 'evenrel_owner' THEN
+        RAISE EXCEPTION 'database migrations must run as evenrel_owner (current role: %)', current_user;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plystra_auth_app') THEN
-        RAISE EXCEPTION 'required role plystra_auth_app does not exist';
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'evenrel_app') THEN
+        RAISE EXCEPTION 'required role evenrel_app does not exist';
     END IF;
 END
 $$;
 
-GRANT USAGE ON SCHEMA public TO plystra_auth_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO plystra_auth_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO plystra_auth_app;
-GRANT SELECT, INSERT ON TABLE audit_logs TO plystra_auth_app;
-REVOKE UPDATE, DELETE ON TABLE audit_logs FROM plystra_auth_app;
+GRANT USAGE ON SCHEMA public TO evenrel_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO evenrel_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO evenrel_app;
+GRANT SELECT, INSERT ON TABLE audit_logs TO evenrel_app;
+REVOKE UPDATE, DELETE ON TABLE audit_logs FROM evenrel_app;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO plystra_auth_app;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO evenrel_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
-    GRANT USAGE, SELECT ON SEQUENCES TO plystra_auth_app;
+    GRANT USAGE, SELECT ON SEQUENCES TO evenrel_app;
 
 
 -- River's PostgreSQL schema is kept in the application's forward-only
@@ -2057,12 +2056,12 @@ CREATE TABLE signing_keys (
 CREATE UNIQUE INDEX signing_keys_current_status_idx
     ON signing_keys (status) WHERE status IN ('next', 'active');
 
-REVOKE UPDATE, DELETE ON TABLE signing_keys FROM plystra_auth_app;
+REVOKE UPDATE, DELETE ON TABLE signing_keys FROM evenrel_app;
 ALTER TABLE signing_keys ENABLE ROW LEVEL SECURITY;
 CREATE POLICY signing_keys_read ON signing_keys
-    FOR SELECT TO plystra_auth_app USING (true);
+    FOR SELECT TO evenrel_app USING (true);
 CREATE POLICY signing_keys_bootstrap ON signing_keys
-    FOR INSERT TO plystra_auth_app WITH CHECK (status = 'active');
+    FOR INSERT TO evenrel_app WITH CHECK (status = 'active');
 
 -- Publisher-managed secrets follow a fixed authentication method. Keeping their
 -- digests separate from the original client_secret_hash preserves outstanding
@@ -2209,8 +2208,8 @@ CREATE TABLE oidc_workspace_bootstraps (
     PRIMARY KEY (application_id, user_id)
 );
 
-GRANT SELECT, INSERT ON oidc_workspace_bootstraps TO plystra_auth_app;
-REVOKE UPDATE, DELETE ON oidc_workspace_bootstraps FROM plystra_auth_app;
+GRANT SELECT, INSERT ON oidc_workspace_bootstraps TO evenrel_app;
+REVOKE UPDATE, DELETE ON oidc_workspace_bootstraps FROM evenrel_app;
 
 CREATE INDEX email_verification_tokens_pending_user_idx
     ON email_verification_tokens (user_id, expires_at)

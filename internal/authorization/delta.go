@@ -7,10 +7,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authz/delta"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authz/delta"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 func (s *Service) bindingAuthorityDeltaTx(ctx context.Context, q *db.Queries, memberID, userID, spaceID string) (delta.Result, error) {
@@ -103,9 +103,8 @@ func permissionSnapshot(assignments []engine.Assignment, subject string, positio
 	return snapshot
 }
 
-// G8 applies the same positive-delta evaluator to human and Agent grants and
-// binding authority. Application-recipient coverage remains explicitly
-// tracked as unfinished G8 work in auth-docs/roadmap.md.
+// Human and Agent grants and binding authority share the positive-delta
+// evaluator. It does not yet cover application recipients.
 func (s *Service) coverGrantDeltaTx(ctx context.Context, q *db.Queries, before delta.Snapshot, actorMemberID, memberID, spaceID, principalKind string) error {
 	after, err := s.grantAuthoritySnapshotTx(ctx, q, memberID, spaceID, principalKind)
 	if err != nil {

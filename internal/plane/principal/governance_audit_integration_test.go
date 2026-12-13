@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/store"
 )
 
 type governanceAuditFixture struct {

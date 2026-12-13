@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/audit"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/audit"
 )
 
 func TestMemberCreationAndBindingAuditHTTPPreservesTargetAndActorChains(t *testing.T) {

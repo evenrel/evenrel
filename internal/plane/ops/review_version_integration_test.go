@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func testPublicReviewVersion(t *testing.T, st *store.Store, mux http.Handler, token, session string) {

@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/db"
 )
 
 // LockChainsTx uses one lock order for authorization writes, Agent creation,

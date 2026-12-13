@@ -8,12 +8,12 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/examples/invoice-saas"
-	"github.com/plystra/auth/internal/plane/ops"
-	"github.com/plystra/auth/internal/plane/principal"
-	"github.com/plystra/auth/internal/plane/server"
-	"github.com/plystra/auth/internal/protocol"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/examples/invoice-saas"
+	"github.com/evenrel/evenrel/internal/plane/ops"
+	"github.com/evenrel/evenrel/internal/plane/principal"
+	"github.com/evenrel/evenrel/internal/plane/server"
+	"github.com/evenrel/evenrel/internal/protocol"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 func main() {
@@ -60,7 +60,7 @@ func build(register func(huma.API)) *huma.OpenAPI {
 		op.Responses["429"] = &huma.Response{Ref: "#/components/responses/RateLimited"}
 	})
 	register(api)
-	protocol.HTTP{Issuer: "https://auth.plystra.com"}.Register(mux)
+	protocol.HTTP{Issuer: "https://issuer.example.test"}.Register(mux)
 	return doc
 }
 func write(name string, v any) {

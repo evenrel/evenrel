@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 func TestSettingsValidateAllowsOperationalAccessTTLRangeAndRejectsOutsideIt(t *testing.T) {

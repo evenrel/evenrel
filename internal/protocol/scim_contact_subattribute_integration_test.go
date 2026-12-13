@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/enterprise"
 )
 
 func TestSCIMContactSubattributePatchIsAtomicAndVersioned(t *testing.T) {

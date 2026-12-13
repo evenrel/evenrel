@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/enterprise"
 )
 
 var scimProjectionPath = regexp.MustCompile(`^(?:urn:[a-z0-9:.-]+:)?[a-z][a-z0-9_$-]*(?:\.[a-z$][a-z0-9_$-]*)?$`)

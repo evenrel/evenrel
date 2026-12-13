@@ -13,11 +13,11 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist/hosted ./web/dist/hosted
-RUN CGO_ENABLED=0 go build -trimpath -o /out/plystra-auth ./cmd/plystra-auth
+RUN CGO_ENABLED=0 go build -trimpath -o /out/evenrel ./cmd/evenrel
 
 FROM alpine:3.22
 
-RUN addgroup -S auth && adduser -S -G auth auth
-COPY --from=build /out/plystra-auth /usr/local/bin/plystra-auth
-USER auth
-ENTRYPOINT ["/usr/local/bin/plystra-auth"]
+RUN addgroup -S evenrel && adduser -S -G evenrel evenrel
+COPY --from=build /out/evenrel /usr/local/bin/evenrel
+USER evenrel
+ENTRYPOINT ["/usr/local/bin/evenrel"]

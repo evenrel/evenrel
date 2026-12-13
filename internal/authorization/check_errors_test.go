@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/db"
 )
 
 type failingAuthorizationDB struct {

@@ -19,9 +19,9 @@ import (
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jws"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
 )
 
 const testIssuer = "https://auth.example.test"

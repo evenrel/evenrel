@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/agent"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/agent"
 )
 
 func TestMemberRevocationAuditHTTPPreservesTargetAndActorChains(t *testing.T) {

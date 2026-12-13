@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 func TestServerDiscoveryReturnsOnlyAuthenticatedKeyMetadata(t *testing.T) {

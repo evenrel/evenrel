@@ -13,11 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
-	"github.com/plystra/auth/internal/store"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
@@ -45,7 +45,7 @@ type Database struct {
 
 func Start(ctx context.Context) (*Harness, error) {
 	ensureDockerHost()
-	image := strings.TrimSpace(os.Getenv("PLYSTRA_TEST_POSTGRES_IMAGE"))
+	image := strings.TrimSpace(os.Getenv("EVENREL_TEST_POSTGRES_IMAGE"))
 	if image == "" {
 		image = DefaultPostgresImage
 	}
@@ -81,8 +81,8 @@ func Start(ctx context.Context) (*Harness, error) {
 		return nil, err
 	}
 	templateName := fmt.Sprintf("auth_template_%d", os.Getpid())
-	ownerURL := roleDatabaseURL(adminURL, "plystra_auth_owner", "test-owner-password")
-	appURL := roleDatabaseURL(adminURL, "plystra_auth_app", "test-app-password")
+	ownerURL := roleDatabaseURL(adminURL, "evenrel_owner", "test-owner-password")
+	appURL := roleDatabaseURL(adminURL, "evenrel_app", "test-app-password")
 	h := &Harness{container: container, adminURL: adminURL, ownerURL: ownerURL, appURL: appURL, template: templateName}
 	if err := h.createDatabase(ctx, templateName, "postgres"); err != nil {
 		_ = h.Close(ctx)
@@ -249,19 +249,19 @@ func createRoles(ctx context.Context, adminURL string) error {
 	if _, err := conn.Exec(ctx, `
 		DO $$
 		BEGIN
-			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plystra_auth_owner') THEN
-				CREATE ROLE plystra_auth_owner LOGIN PASSWORD 'test-owner-password';
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'evenrel_owner') THEN
+				CREATE ROLE evenrel_owner LOGIN PASSWORD 'test-owner-password';
 			ELSE
-				ALTER ROLE plystra_auth_owner LOGIN PASSWORD 'test-owner-password';
+				ALTER ROLE evenrel_owner LOGIN PASSWORD 'test-owner-password';
 			END IF;
-			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'plystra_auth_app') THEN
-				CREATE ROLE plystra_auth_app LOGIN PASSWORD 'test-app-password';
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'evenrel_app') THEN
+				CREATE ROLE evenrel_app LOGIN PASSWORD 'test-app-password';
 			ELSE
-				ALTER ROLE plystra_auth_app LOGIN PASSWORD 'test-app-password';
+				ALTER ROLE evenrel_app LOGIN PASSWORD 'test-app-password';
 			END IF;
 		END
 		$$;
-		GRANT USAGE, CREATE ON SCHEMA public TO plystra_auth_owner;
+		GRANT USAGE, CREATE ON SCHEMA public TO evenrel_owner;
 	`); err != nil {
 		return fmt.Errorf("create postgres test roles: %w", err)
 	}

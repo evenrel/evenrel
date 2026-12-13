@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/plane/principal"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/stepup"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/plane/principal"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/stepup"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -305,7 +305,7 @@ func TestSCIMGroupSyncRecognizesExistingBroaderScope(t *testing.T) {
 	addMember := func(group scimTestResource, status int) employeeLifecycleResponse {
 		t.Helper()
 		res := client.send(t, http.MethodPatch, scimPath+"/Groups/"+group.ID, directory.Token.Value(), scimType, group.Meta.Version, map[string]any{
-			"schemas": []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
+			"schemas":    []string{"urn:ietf:params:scim:api:messages:2.0:PatchOp"},
 			"Operations": []map[string]any{{"op": "add", "path": "members", "value": []map[string]string{{"value": user.ID}}}},
 		})
 		res.requireStatus(t, status)

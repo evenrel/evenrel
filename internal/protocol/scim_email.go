@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/enterprise"
 )
 
 func scimEmailsPatch(operation, path string, raw any, explicitPath bool) (enterprise.SCIMEmailPatch, error) {

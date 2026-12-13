@@ -7,15 +7,15 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/approval"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/invitation"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/stepup"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/approval"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/invitation"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/stepup"
 )
 
 type createSpaceInput struct {

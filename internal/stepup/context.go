@@ -3,7 +3,7 @@ package stepup
 import (
 	"context"
 
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 type Requirement struct {

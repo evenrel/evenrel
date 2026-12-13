@@ -13,15 +13,15 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/approval"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/approval"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func TestPublisherOAuthSecretIssuanceAndReplicaRotation(t *testing.T) {

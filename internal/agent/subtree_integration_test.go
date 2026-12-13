@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/member"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/member"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func TestAgentLifecyclePreservesSiblingDelegationTrees(t *testing.T) {

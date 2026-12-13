@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/security"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/oauth2"
 )

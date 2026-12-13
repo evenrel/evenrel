@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/ids"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/ids"
 )
 
 type KeyInstallationPage struct {

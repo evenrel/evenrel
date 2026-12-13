@@ -1,6 +1,15 @@
 # EvenRel implementation rules
 
-This repository implements EvenRel, including the Go service, CLI, and same-origin hosted authentication in `web/hosted/`. Read the [technical stack](https://github.com/plystra/auth-docs/blob/main/tech-stack.md) before changing architecture. In the Plystra workspace, the specification checkout is `../../auth-workspace/auth-docs`. The public management contracts are the principal and operations APIs. See `skills/plystra-auth-admin/` for console integration guidance and the [delivery decisions](https://github.com/plystra/auth-docs/blob/main/decisions.md) for the integration boundaries.
+This repository contains the EvenRel Go service, CLI and same-origin hosted sign-in.
+Start with the [setup guide](README.md#run-locally). Check [go.mod](go.mod)
+for the toolchain and dependencies and the [Makefile](Makefile) for the
+generation and verification commands.
+
+Use the [principal API](openapi/principal.json) for user sessions and Space
+governance and the [operations API](openapi/ops.json) for deployment administration.
+The [console integration guide](skills/evenrel-admin/SKILL.md) explains how to
+keep those authorities separate. Application backends use the
+[server API](openapi/server.json) and the [application guide](skills/evenrel-app/SKILL.md).
 
 - Go 1.26+, PostgreSQL 17+, pgx v5, Huma v2, sqlc, goose v3, River, jwx v3, and `caarlos0/env/v11` are the fixed stack.
 - SQL migrations are the schema source of truth. Queries live in `internal/<domain>/queries/*.sql` and generated sqlc output is never edited.
@@ -13,7 +22,9 @@ This repository implements EvenRel, including the Go service, CLI, and same-orig
 
 ## Change and verification map
 
-The technical stack defines the fixed architecture and its rationale. Keep each change at its documented source of truth and run the corresponding generator or check:
+Keep instructions, examples and CLI help usable from a standalone checkout.
+Link to files in this repository or to public sources. Use the following checks
+when changing the service.
 
 | Change | Source of truth | Verify afterward |
 | --- | --- | --- |

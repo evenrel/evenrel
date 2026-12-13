@@ -3,7 +3,7 @@ package principal
 import (
 	"context"
 
-	"github.com/plystra/auth/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authorization"
 )
 
 type membersListInput struct {

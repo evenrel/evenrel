@@ -22,6 +22,8 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jws"
+
+	"github.com/evenrel/evenrel/internal/config"
 )
 
 type Claims struct {
@@ -79,11 +81,7 @@ type Signer struct {
 	keys    map[string]signingKey
 }
 
-const (
-	encryptedSigningKeyPEMType = "EVENREL ENCRYPTED SIGNING KEY"
-	// Earlier releases wrote the same AES-GCM payload under a different PEM label.
-	legacyEncryptedSigningKeyPEMType = "PLYSTRA " + "AUTH ENCRYPTED SIGNING KEY"
-)
+const encryptedSigningKeyPEMType = "EVENREL ENCRYPTED SIGNING KEY"
 
 // NewSigner loads an ES256 private key from an AES-GCM encrypted PEM file.
 // The encryption key is deliberately separate from the data key used for
@@ -97,7 +95,8 @@ func NewSigner(pemFile, issuer string, encryptionKey []byte) (*Signer, error) {
 		return nil, fmt.Errorf("signing key: %w", err)
 	}
 	block, _ := pem.Decode(data)
-	if block == nil || (block.Type != encryptedSigningKeyPEMType && block.Type != legacyEncryptedSigningKeyPEMType) {
+	storedLabel := strings.ToUpper(strings.ReplaceAll(config.StorageNamespace(), "-", " ")) + " ENCRYPTED SIGNING KEY"
+	if block == nil || (block.Type != encryptedSigningKeyPEMType && block.Type != storedLabel) {
 		return nil, errors.New("signing key must be an encrypted PEM")
 	}
 	plain, err := decryptSigningKey(block.Bytes, encryptionKey, nil)

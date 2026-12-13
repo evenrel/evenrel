@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/space"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/space"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func emailResendFixture(t *testing.T) (*store.Store, *Service, RegisterInput, string, string) {

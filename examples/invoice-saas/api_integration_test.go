@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/plystra/auth/examples/invoice-saas/internal/db"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/examples/invoice-saas/internal/db"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 func TestInvoiceSaaSPostgresAndHTTP(t *testing.T) {

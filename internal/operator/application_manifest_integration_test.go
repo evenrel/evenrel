@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 func manifestReviewProof(t *testing.T, f *applicationSuspensionFixture, operation string, permissions []string) []byte {

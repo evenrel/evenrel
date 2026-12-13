@@ -5,10 +5,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/stepup"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/stepup"
 )
 
 func (s *Service) checkBindingTargetTx(ctx context.Context, q *db.Queries, actorMemberID, spaceID, memberID, identity string, validateUser bool) error {

@@ -16,15 +16,15 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/operator"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/operator"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
 )
 
 func newOpsAuditFixture(t *testing.T) (*store.Store, *pgx.Conn, http.Handler, string, string, string) {
@@ -174,13 +174,13 @@ func TestOpsAuditQueryAuthorizationPaginationAndFailures(t *testing.T) {
 	if response := request(reader, nil); response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), "ses_target") {
 		t.Fatalf("audit write failure returned HTTP %d or partial results", response.Code)
 	}
-	if _, err := admin.Exec(ctx, `DROP TRIGGER reject_audit_query ON audit_logs; REVOKE SELECT ON audit_logs FROM plystra_auth_app`); err != nil {
+	if _, err := admin.Exec(ctx, `DROP TRIGGER reject_audit_query ON audit_logs; REVOKE SELECT ON audit_logs FROM evenrel_app`); err != nil {
 		t.Fatal(err)
 	}
 	if response := request(reader, nil); response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), "ses_target") {
 		t.Fatalf("audit storage failure returned HTTP %d or partial results", response.Code)
 	}
-	if _, err := admin.Exec(ctx, `GRANT SELECT ON audit_logs TO plystra_auth_app`); err != nil {
+	if _, err := admin.Exec(ctx, `GRANT SELECT ON audit_logs TO evenrel_app`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Pool.Exec(ctx, `UPDATE operator_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, sessionID); err != nil {

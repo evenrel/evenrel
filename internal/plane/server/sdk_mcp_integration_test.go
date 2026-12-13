@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/approval"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/stepup"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/approval"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/stepup"
 )
 
 func TestGoMCPToolRequiresLivePermissionAndHumanApproval(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 func TestSSOConnectionSecretsUseAuthenticatedEncryption(t *testing.T) {

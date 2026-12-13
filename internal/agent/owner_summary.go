@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 type OwnedAgent struct {

@@ -18,8 +18,8 @@ import (
 
 	"github.com/beevik/etree"
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/route"
 	"github.com/russellhaering/gosaml2"
 	"github.com/testcontainers/testcontainers-go"
 	"golang.org/x/oauth2"
@@ -106,15 +106,15 @@ func testHostedWorkforceReturnsFromKeycloak(t *testing.T, samlMethod string, for
 	command := exec.CommandContext(t.Context(), "bun", "run", "browser", spec, "--output", t.TempDir())
 	command.Dir = "../../web"
 	command.Env = append(os.Environ(),
-		"PLYSTRA_TEST_WORKFORCE_URL="+config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)),
-		"PLYSTRA_TEST_WORKFORCE_IDP="+issuer,
-		"PLYSTRA_TEST_WORKFORCE_EMAIL="+email,
-		"PLYSTRA_TEST_WORKFORCE_USER=original",
-		"PLYSTRA_TEST_WORKFORCE_PASSWORD="+keycloakUserPassword,
-		"PLYSTRA_TEST_WORKFORCE_SAML_METHOD="+samlMethod,
-		fmt.Sprintf("PLYSTRA_TEST_WORKFORCE_FORCE_SSO=%t", forceSSO),
-		"PLYSTRA_TEST_WORKFORCE_UNVERIFIED_EMAIL=employee@"+hostedWorkforceUnverifiedDomain,
-		"PLYSTRA_TEST_WORKFORCE_DISABLED_EMAIL=employee@"+hostedWorkforceDisabledDomain,
+		"EVENREL_TEST_WORKFORCE_URL="+config.AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier)),
+		"EVENREL_TEST_WORKFORCE_IDP="+issuer,
+		"EVENREL_TEST_WORKFORCE_EMAIL="+email,
+		"EVENREL_TEST_WORKFORCE_USER=original",
+		"EVENREL_TEST_WORKFORCE_PASSWORD="+keycloakUserPassword,
+		"EVENREL_TEST_WORKFORCE_SAML_METHOD="+samlMethod,
+		fmt.Sprintf("EVENREL_TEST_WORKFORCE_FORCE_SSO=%t", forceSSO),
+		"EVENREL_TEST_WORKFORCE_UNVERIFIED_EMAIL=employee@"+hostedWorkforceUnverifiedDomain,
+		"EVENREL_TEST_WORKFORCE_DISABLED_EMAIL=employee@"+hostedWorkforceDisabledDomain,
 	)
 	output, err := command.CombinedOutput()
 	browserReport := strings.ReplaceAll(string(output), keycloakUserPassword, "[redacted]")

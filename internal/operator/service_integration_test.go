@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 	"github.com/pquerna/otp/totp"
 )
 

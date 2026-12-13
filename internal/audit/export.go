@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 type Export struct {

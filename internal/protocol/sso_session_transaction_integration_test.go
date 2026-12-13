@@ -9,10 +9,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/security"
 )
 
 func TestEnterpriseSSOCommitsLoginAndSessionTogether(t *testing.T) {

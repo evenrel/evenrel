@@ -10,9 +10,9 @@ CREATE TABLE signing_keys (
 CREATE UNIQUE INDEX signing_keys_current_status_idx
     ON signing_keys (status) WHERE status IN ('next', 'active');
 
-REVOKE UPDATE, DELETE ON TABLE signing_keys FROM plystra_auth_app;
+REVOKE UPDATE, DELETE ON TABLE signing_keys FROM evenrel_app;
 ALTER TABLE signing_keys ENABLE ROW LEVEL SECURITY;
 CREATE POLICY signing_keys_read ON signing_keys
-    FOR SELECT TO plystra_auth_app USING (true);
+    FOR SELECT TO evenrel_app USING (true);
 CREATE POLICY signing_keys_bootstrap ON signing_keys
-    FOR INSERT TO plystra_auth_app WITH CHECK (status = 'active');
+    FOR INSERT TO evenrel_app WITH CHECK (status = 'active');

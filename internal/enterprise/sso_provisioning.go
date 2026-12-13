@@ -7,9 +7,9 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
 )
 
 type ssoLoginGrants struct {

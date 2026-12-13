@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/store"
 )
 
 type jitMappingFixture struct {

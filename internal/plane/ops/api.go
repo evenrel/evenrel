@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/operator"
-	"github.com/plystra/auth/internal/requestinfo"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/space"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/operator"
+	"github.com/evenrel/evenrel/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/space"
 )
 
 type API struct {

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/security"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/requestinfo"
-	"github.com/plystra/auth/internal/security"
 )
 
 func TestManagedAPIKeyGrantsHTTPPreservesCredentialAndIndependentKeys(t *testing.T) {

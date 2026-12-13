@@ -10,8 +10,8 @@ CREATE TABLE oidc_workspace_bootstraps (
     PRIMARY KEY (application_id, user_id)
 );
 
-GRANT SELECT, INSERT ON oidc_workspace_bootstraps TO plystra_auth_app;
-REVOKE UPDATE, DELETE ON oidc_workspace_bootstraps FROM plystra_auth_app;
+GRANT SELECT, INSERT ON oidc_workspace_bootstraps TO evenrel_app;
+REVOKE UPDATE, DELETE ON oidc_workspace_bootstraps FROM evenrel_app;
 
 -- +goose Down
 -- Forward-only migrations: add a compensating migration if rollback is required.

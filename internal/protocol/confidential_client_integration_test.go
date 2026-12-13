@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/oauth2"
 )

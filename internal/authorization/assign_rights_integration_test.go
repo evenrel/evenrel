@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func TestTopLevelSpaceCreatorReceivesDefaultAssignmentRight(t *testing.T) {

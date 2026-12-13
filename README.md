@@ -11,10 +11,10 @@ workforce sign-in and directory provisioning.
 
 | Task | Entry point |
 | --- | --- |
-| Integrate a business application | Use the application integration Skill for sign-in, session handling and online authorization from the application backend. [Application integration Skill](skills/plystra-auth-app/SKILL.md) |
-| Build a self-hosted EvenRel management console | Use the management console Skill to connect deployment operations and Space governance to their respective APIs. [Management console Skill](skills/plystra-auth-admin/SKILL.md) |
+| Integrate a business application | Use the application integration Skill for sign-in, session handling and online authorization from the application backend. [Application integration Skill](skills/evenrel-app/SKILL.md) |
+| Build a self-hosted EvenRel management console | Use the management console Skill to connect deployment operations and Space governance to their respective APIs. [Management console Skill](skills/evenrel-admin/SKILL.md) |
 
-Run `plystra-auth init skills --project . --json` in the project you are
+Run `evenrel init skills --project . --json` in the project you are
 integrating. The offline command recommends the guides above. It checks for
 Go, JavaScript, Python and Rust manifests and inspects paths in `openapi.json`
 and `openapi/{ops,server,principal}.json`. Each JSON contract is limited to
@@ -83,22 +83,51 @@ need Space-level `auth.authz:explain`. Referencing an existing role or grant
 also requires `auth.grants:assign`. The preview runs in a read-only snapshot
 and leaves approvals available. Only a fresh `authz.check` can authorize execution.
 
-Set `PLYSTRA_AUTH_HEALTH_ADDR=127.0.0.1:8090` on a production host to keep
+Set `EVENREL_HEALTH_ADDR=127.0.0.1:8090` on a production host to keep
 health and metrics on loopback. The default `:8090` supports container and
 development networks that enforce their own listener exposure.
 
+### Upgrade an existing installation to EvenRel
+
+Use the `evenrel` executable and the `EVENREL_` settings listed in
+[`.env.example`](.env.example). Replace the previous product prefix on **all**
+service, worker and migration settings, including the environment selector.
+Preserve the issuer, key material, application identifiers and database contents.
+Set `EVENREL_ENVIRONMENT=production` explicitly for production. The service
+does not read retired variable names.
+
+For data created under a different binary name, set
+`EVENREL_PREVIOUS_STORAGE_NAMESPACE` to that original binary name in lowercase,
+without a directory or file extension. Keep the same value on every replica
+and worker. This retains the authenticated encryption contexts for stored
+signing keys, SSO credentials, pending responses and queued email, along with
+rate-limit counters. Leave it empty for new installations. Changing it later
+requires migrating that encrypted data first.
+
+Provision `evenrel_owner` and `evenrel_app` before fresh migrations. Existing
+databases keep their grants by PostgreSQL role identity. Have the database
+administrator plan the role transition and update both connection strings
+before switching traffic. Do not replay applied migrations or recreate an
+existing database. Rehearse the transition on a restored copy and check
+readiness, token verification and mail delivery. A role change requires a
+separate transition before a mixed-version rollout.
+
+Publish the verification TXT record under `_evenrel` for new domain checks.
+People with a sign-in flow in progress may need to restart it after the
+interaction cookie changes. Use the new metric names in alert rules.
+
 ### Separate production database credentials
 
-Run `plystra-auth migrate` in a migration job with the owner-role connection in
-`PLYSTRA_AUTH_MIGRATION_DATABASE_URL`. Keep the owner URL in the migration job's
-secrets. Start `plystra-auth serve` with the runtime URL in `PLYSTRA_AUTH_DATABASE_URL`.
-EvenRel supports both a direct `plystra_auth_app` login and a dedicated login with
-`role=plystra_auth_app` in that URL.
+Run `evenrel migrate` in a migration job with the owner-role connection in
+`EVENREL_MIGRATION_DATABASE_URL`. Keep the owner URL in the migration job's
+secrets. Start `evenrel serve` with the runtime URL in `EVENREL_DATABASE_URL`.
+EvenRel supports both a direct `evenrel_app` login and a dedicated login with
+`role=evenrel_app` in that URL.
 
 On a shared cluster, provision a separate database and login per instance. Revoke
 `PUBLIC` access to each database, give its dedicated login `CONNECT`, and leave
 the shared application role without `CONNECT`. Grant the dedicated login
-membership in `plystra_auth_app` with `SET TRUE`, `INHERIT FALSE` and `ADMIN FALSE`.
+membership in `evenrel_app` with `SET TRUE`, `INHERIT FALSE` and `ADMIN FALSE`.
 The dedicated login and shared application role must hold no other role
 memberships and cannot own a database.
 EvenRel verifies the actual login, effective role and role privileges on every
@@ -115,8 +144,8 @@ file containing one line. Set `OPERATOR_PASSWORD_FILE` to that path and substitu
 intended operator's address.
 
 ```sh
-docker compose -f docker-compose.dev.yml exec -T auth plystra-auth init
-docker compose -f docker-compose.dev.yml exec -T auth plystra-auth operator bootstrap \
+docker compose -f docker-compose.dev.yml exec -T auth evenrel init
+docker compose -f docker-compose.dev.yml exec -T auth evenrel operator bootstrap \
   --email owner@example.test --password-stdin < "$OPERATOR_PASSWORD_FILE"
 ```
 
@@ -138,7 +167,7 @@ application database role and its existing encryption keys. Run in a private ter
 with an owner-only temporary directory, preferably on memory-backed storage.
 
 ```sh
-plystra-auth operator recover --user-id "$OPERATOR_USER_ID"
+evenrel operator recover --user-id "$OPERATOR_USER_ID"
 ```
 
 The command connects directly to PostgreSQL. It restores all capabilities of that
@@ -286,10 +315,10 @@ provisioned user before enforcing SSO for the Space.
 ### Monitor SAML certificate coverage
 
 Schedule the read-only check on a trusted deployment host. Provide the database
-connection through `PLYSTRA_AUTH_DATABASE_URL` in the monitor's secret environment.
+connection through `EVENREL_DATABASE_URL` in the monitor's secret environment.
 
 ```sh
-plystra-auth sso check-saml-certificates --within 720h
+evenrel sso check-saml-certificates --within 720h
 ```
 
 An exit status of `2` means the JSON report identifies at least one connection that
@@ -305,7 +334,7 @@ which certificate the IdP actually uses during the rotation.
 
 For Prometheus, enable the Node Exporter textfile collector on a private monitoring
 host. Run the script below every five minutes from a scheduler that provides
-`PLYSTRA_AUTH_DATABASE_URL` and puts `plystra-auth` on its PATH. Give the scheduler
+`EVENREL_DATABASE_URL` and puts `evenrel` on its PATH. Give the scheduler
 write access to the collector directory and give the exporter read access.
 Use a monitoring database login with `CONNECT`, schema `USAGE` and `SELECT` on
 the `id`, `space_id`, `provider`, `status` and `saml_idp_certificate` columns of
@@ -316,7 +345,7 @@ sh docker/saml-monitoring/publish-textfile.sh /var/lib/node_exporter/textfile_co
 ```
 
 Set `--collector.textfile.directory` on Node Exporter to that directory. Scrape it
-with the Prometheus job name `plystra-auth-saml-trust` and load
+with the Prometheus job name `evenrel-saml-trust` and load
 [`docker/saml-monitoring/rules.yml`](docker/saml-monitoring/rules.yml) through
 `rule_files`. Route the warning and critical alerts to the operating team's
 Alertmanager receiver, with resolved notifications enabled.
@@ -329,7 +358,7 @@ issue categories, and the monitoring target. Use the JSON check to locate a
 connection, rotate through the normal SAML metadata flow, and wait for a fresh
 scan to confirm that the alert cleared. [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector) · [Prometheus alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 
-With Docker running, the local monitoring acceptance test starts disposable
+With Docker running, the [SAML monitoring test](cmd/evenrel/saml_monitoring_process_integration_test.go) starts disposable
 PostgreSQL, EvenRel, Keycloak, Node Exporter, Prometheus, and Alertmanager. It checks
 that the coverage warning reaches a local webhook, then imports Keycloak's
 updated metadata through the EvenRel API and verifies that the webhook receives the
@@ -337,28 +366,28 @@ matching resolved alert. Run the same steps with your deployment's receiver to
 verify delivery to the on-call channel.
 
 ```sh
-go test -tags 'interop monitoring' -race ./cmd/plystra-auth \
-  -run '^TestKeycloakSAMLMonitoringResolvesAfterPublicMetadataUpdate$' -count=1 -timeout=8m
+go test -race -tags=interop,monitoring -count=1 -timeout=8m \
+  -run '^TestKeycloakSAMLMonitoringResolvesAfterPublicMetadataUpdate$' ./cmd/evenrel
 ```
 
 ### Provision signing keys
 
-For a new persistent deployment, supply `PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY`
+For a new persistent deployment, supply `EVENREL_SIGNING_KEY_ENCRYPTION_KEY`
 from the secret store and create the encrypted signing seed in a private
-directory. Point `PLYSTRA_AUTH_SIGNING_KEY_FILE` at that file.
+directory. Point `EVENREL_SIGNING_KEY_FILE` at that file.
 
 ```bash
 (
   umask 077
   set -C
-  plystra-auth signing-key generate > "$PLYSTRA_AUTH_SIGNING_KEY_FILE"
+  evenrel signing-key generate > "$EVENREL_SIGNING_KEY_FILE"
 )
 ```
 
 `signing-key generate` writes an encrypted PEM labeled `EVENREL ENCRYPTED SIGNING KEY`.
 EvenRel can also load encrypted signing seeds generated by earlier releases.
 
-Run `plystra-auth migrate` before serving. In deployments that configure an encrypted
+Run `evenrel migrate` before serving. In deployments that configure an encrypted
 ES256 PEM, use the same initial file, issuer and signing-key encryption key on every replica.
 The first successful startup initializes the shared PostgreSQL signing key set. Later starts
 load that set using the configured issuer and encryption key. Running replicas read the
@@ -381,7 +410,7 @@ with a read-only grant and uses its Agent key as the subject. Pin the database
 image when comparing runs.
 
 ```sh
-PLYSTRA_TEST_POSTGRES_IMAGE=postgres:17.10-alpine go test -tags performance ./cmd/plystra-auth \
+EVENREL_TEST_POSTGRES_IMAGE=postgres:17.10-alpine go test -tags performance ./cmd/evenrel \
   -run '^TestAuthzHTTPPerformanceThroughPublicProcess$' -v -count=1 -timeout=8m
 ```
 
@@ -396,32 +425,32 @@ token-subject business path, which bypasses the subject decision cache.
 ### Back up EvenRel and rehearse workforce recovery
 
 Use a PostgreSQL client that supports the source server version. Configure two libpq services
-with TLS verification and credentials from your secret store. Set `AUTH_BACKUP_SOURCE` to
-the service that can read the source database. Set `AUTH_RESTORE_TARGET` to a privileged
+with TLS verification and credentials from your secret store. Set `EVENREL_BACKUP_SOURCE` to
+the service that can read the source database. Set `EVENREL_RESTORE_TARGET` to a privileged
 restore service for a newly created, isolated database. Provision the required database roles
 with their original names on the target before restoring. The database archive preserves
 object ownership and grants, while PostgreSQL roles themselves are managed separately.
 
 The example uses [age](https://github.com/FiloSottile/age) to encrypt the archive as it is
-written. Set `AUTH_BACKUP_RECIPIENT` to an approved public recipient, `AUTH_BACKUP_FILE`
-to a new archive path, and `AUTH_BACKUP_IDENTITY` to the recovery identity file supplied
+written. Set `EVENREL_BACKUP_RECIPIENT` to an approved public recipient, `EVENREL_BACKUP_FILE`
+to a new archive path, and `EVENREL_BACKUP_IDENTITY` to the recovery identity file supplied
 through the secret store. Keep that identity separately from the backup.
 
 ```bash
 set -euo pipefail
 umask 077
-test ! -e "$AUTH_BACKUP_FILE"
-partial=$(mktemp "${AUTH_BACKUP_FILE}.partial.XXXXXXXX")
+test ! -e "$EVENREL_BACKUP_FILE"
+partial=$(mktemp "${EVENREL_BACKUP_FILE}.partial.XXXXXXXX")
 trap 'rm -f -- "$partial"' EXIT
-pg_dump --dbname="service=$AUTH_BACKUP_SOURCE" --format=custom \
-  | age --encrypt --recipient "$AUTH_BACKUP_RECIPIENT" > "$partial"
-ln -- "$partial" "$AUTH_BACKUP_FILE"
+pg_dump --dbname="service=$EVENREL_BACKUP_SOURCE" --format=custom \
+  | age --encrypt --recipient "$EVENREL_BACKUP_RECIPIENT" > "$partial"
+ln -- "$partial" "$EVENREL_BACKUP_FILE"
 ```
 
 Keep the matching EvenRel build, issuer configuration and IdP trust configuration available
-for recovery. Retain the original `PLYSTRA_AUTH_DATA_KEY`, `PLYSTRA_AUTH_SESSION_HMAC_KEYS`
-and `PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY` securely. The database holds the encrypted
-persistent signing keys. Preserve `PLYSTRA_AUTH_SIGNING_KEY_FILE` if your deployment uses
+for recovery. Retain the original `EVENREL_DATA_KEY`, `EVENREL_SESSION_HMAC_KEYS`
+and `EVENREL_SIGNING_KEY_ENCRYPTION_KEY` securely. The database holds the encrypted
+persistent signing keys. Preserve `EVENREL_SIGNING_KEY_FILE` if your deployment uses
 a mounted bootstrap key file.
 
 Restore into the isolated, empty database while EvenRel and its workers are offline. Restore
@@ -432,8 +461,8 @@ during rehearsals.
 
 ```bash
 set -euo pipefail
-age --decrypt --identity "$AUTH_BACKUP_IDENTITY" "$AUTH_BACKUP_FILE" \
-  | pg_restore --single-transaction --dbname="service=$AUTH_RESTORE_TARGET"
+age --decrypt --identity "$EVENREL_BACKUP_IDENTITY" "$EVENREL_BACKUP_FILE" \
+  | pg_restore --single-transaction --dbname="service=$EVENREL_RESTORE_TARGET"
 ```
 
 Check readiness, public signing keys, the directory record and its version, and sign-in
@@ -458,18 +487,13 @@ directory's current SCIM bearer credential through your secret store. Work on th
 recovery URL and retain a record of the authoritative changes you reconcile.
 
 1. Send `POST /scim/v2/{directory_id}/Users/.search` with `Content-Type: application/scim+json`.
-   Encode the external ID as a JSON string literal inside the filter, then encode the request
-   body as JSON. Require exactly one result with the exact `externalId`. Investigate an absent
-   or ambiguous match before making changes.
-
-   ```json
-   {
-     "schemas": ["urn:ietf:params:scim:api:messages:2.0:SearchRequest"],
-     "filter": "externalId eq \"employee-123\"",
-     "attributes": ["id", "externalId", "active", "meta"],
-     "count": 2
-   }
-   ```
+   The [restore tests](internal/protocol/directory_saml_restore_integration_test.go)
+   show how `findSCIMRecoveryUser` builds the search request. JSON-encode the
+   external ID before appending it to `externalId eq `, then encode the complete
+   request body. Ask for `id`, `externalId`, `active` and `meta` with `count` set
+   to 2 so a second match is visible. Proceed only when `totalResults` and the
+   length of `Resources` both equal 1, the external ID matches exactly, and the
+   result includes both an ID and a version.
 
 2. If the restored user is active, send `PATCH /scim/v2/{directory_id}/Users/{id}` using
    the returned `id` and `meta.version` as the strong `If-Match` value. The restored version
@@ -510,7 +534,7 @@ an authorized administrator reconciles each directory on the recovered service.
    IDs. Resume provisioning against the recovered service after reconciliation.
 
 Run the local rehearsal with Docker and
-`go test -race ./cmd/plystra-auth -run '^TestSCIMDirectoryCredentialRotationAfterRestore$' -count=1`.
+`go test -race ./cmd/evenrel -run '^TestSCIMDirectoryCredentialRotationAfterRestore$' -count=1`.
 It takes a PostgreSQL logical backup before rotating the source token, restores into another
 PostgreSQL instance and verifies independent credentials, SCIM data and rotation audits
 through the running EvenRel services.
@@ -537,7 +561,7 @@ can still contain a working key that the publisher revoked later.
    before reopening traffic. This procedure covers explicit revocations.
    A rotation or change of grants requires its own review.
 
-Run `go test -race ./cmd/plystra-auth -run '^TestApplicationKeyRevocationAfterRestore$' -count=1`
+Run `go test -race ./cmd/evenrel -run '^TestApplicationKeyRevocationAfterRestore$' -count=1`
 with Docker. The rehearsal backs up two active test keys, revokes one on the
 source and restores the older snapshot on another PostgreSQL instance.
 It checks that a different publisher cannot revoke the key, then applies the
@@ -635,9 +659,9 @@ affected keys.
    with request-bound step-up and choose the old secret's overlap window.
 
 Build the binary with `make build` or the Dockerfile to include the hosted bundle. Serve the
-principal listener through a TLS proxy at the exact public `PLYSTRA_AUTH_ISSUER` origin.
+principal listener through a TLS proxy at the exact public `EVENREL_ISSUER` origin.
 
-For deployments behind a reverse proxy, set `PLYSTRA_AUTH_PRINCIPAL_TRUSTED_PROXY_CIDRS`
+For deployments behind a reverse proxy, set `EVENREL_PRINCIPAL_TRUSTED_PROXY_CIDRS`
 to the comma-separated CIDRs of the proxies that carry `X-Forwarded-For` to the principal
 listener. Use narrow ranges dedicated to trusted proxies and restrict access to the listener.
 The external proxy should replace caller-supplied forwarding headers with its observed peer
@@ -647,15 +671,15 @@ trusted ranges. Principal transport limits and account sign-in and recovery use 
 An empty setting or an unusable chain uses the socket peer. Application key source restrictions
 and the server and operations listeners keep using their own socket peers.
 
-To enable workspace bootstrap, set `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_APPLICATION_ID`
+To enable workspace bootstrap, set `EVENREL_WORKSPACE_BOOTSTRAP_APPLICATION_ID`
 to an approved public confidential OIDC application's `app_…` ID. Configure
-`PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS` as a comma-separated list of active,
+`EVENREL_WORKSPACE_BOOTSTRAP_OWNER_PERMISSIONS` as a comma-separated list of active,
 delegable business permissions for the human owner. The application manifest includes
 `auth.authz:check` and the user approves the `workspace_bootstrap` scope. Load the settings
 by restarting the deployment. The resulting Space belongs to the verified user, and the
 system installation grants the configured application authorization checks within it.
 
-With `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_VERIFY_EMAIL=true`, the configured application
+With `EVENREL_WORKSPACE_BOOTSTRAP_VERIFY_EMAIL=true`, the configured application
 can submit a one-time `verification_token` to `POST /oauth/workspaces/bootstrap` with
 `client_secret_basic`. Verification and the default workspace commit together. The response
 contains the workspace receipt and the recipient signs in through the regular account flow.
@@ -665,7 +689,7 @@ For an existing workspace, an authorized deployment operator can grant additiona
 permissions from the configured workspace owner policy through the local CLI.
 
 ```sh
-plystra-auth operator grant-workspace-owner \
+evenrel operator grant-workspace-owner \
   --user-id "$OWNER_USER_ID" --space-id "$OWNER_SPACE_ID" --member-id "$OWNER_MEMBER_ID" \
   --permission reports:read
 ```
@@ -675,7 +699,7 @@ additional workspace. The command records a separate, scoped grant and audit
 event for the original verified owner. Repeating the same grant preserves its
 ID and cannot restore it after revocation.
 
-To enable additional workspaces, set `PLYSTRA_AUTH_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT`
+To enable additional workspaces, set `EVENREL_WORKSPACE_BOOTSTRAP_ADDITIONAL_LIMIT`
 to a positive per-user limit. Apply the current database migration before enabling this
 setting. The application submits the usual `access_token` and a stable 32-character
 lowercase hexadecimal `workspace_key`. A replay retains the original workspace. The
@@ -692,15 +716,15 @@ For an identity deployment that serves an application's account experience, set 
 name and the application's account pages in the EvenRel process environment.
 
 ```dotenv
-PLYSTRA_AUTH_ACCOUNT_NAME="Example Workspace"
-PLYSTRA_AUTH_EMAIL_VERIFY_URL=https://accounts.example.test/verify-email
-PLYSTRA_AUTH_PASSWORD_RESET_URL=https://accounts.example.test/reset-password
+EVENREL_ACCOUNT_NAME="Example Workspace"
+EVENREL_EMAIL_VERIFY_URL=https://accounts.example.test/verify-email
+EVENREL_PASSWORD_RESET_URL=https://accounts.example.test/reset-password
 ```
 
 The name appears in verification and recovery mail and on new TOTP authenticator entries.
-SMTP uses the separately configured `PLYSTRA_AUTH_SMTP_FROM` address and requires TLS.
+SMTP uses the separately configured `EVENREL_SMTP_FROM` address and requires TLS.
 The default uses STARTTLS. For an implicit TLS endpoint, set
-`PLYSTRA_AUTH_SMTP_IMPLICIT_TLS=true` and the provider's port, commonly `465`.
+`EVENREL_SMTP_IMPLICIT_TLS=true` and the provider's port, commonly `465`.
 Each account page must use an absolute HTTPS URL with a host and without user info, query,
 or fragment. The service appends the one-time token as `#token=…`. The application reads the
 fragment and submits the token using the public principal API at `/v1/auth/email/verify` or
@@ -742,7 +766,7 @@ from this checkout and has no published release yet.
 
 ## Verify a checkout
 
-Run `go run ./cmd/plystra-auth verify --json` to check the route declarations
+Run `go run ./cmd/evenrel verify --json` to check the route declarations
 compiled into the binary. The command registers the same principal, server and
 operations handlers as `serve`, including the protocol endpoints and JWKS.
 It opens no listeners or database connections. Each listener must have a
@@ -754,23 +778,26 @@ and returns `VALIDATION_FAILED` with a suggested correction in JSON mode.
 The scope is `route_declarations` and `integration` is `not_checked`. This
 command does not exercise authorization, validate tokens, scan client bundles,
 or verify a deployed application. For the [Invoice SaaS read check](examples/invoice-saas/README.md#verify-reads-and-audits),
-use `plystra-auth verify invoice-read --json` with trusted origins, two invoices
+use `evenrel verify invoice-read --json` with trusted origins, two invoices
 and short-lived tokens on standard input. This separate command performs real
 HTTP reads and checks the corresponding audit entries.
 
 To check an existing HTTP or Go SDK denial without replaying the request, run
-`plystra-auth verify authz-denial --json --principal-origin <origin> --space-id <space>`.
+`evenrel verify authz-denial --json --principal-origin <origin> --space-id <space>`.
 Pipe one JSON object to standard input with a short-lived `audit_token` authorized
 for the target Space, `application_id`, resolved `member_id`, `action`, `resource`
 and the original `decision` object. Use the HTTP response's `data` or the SDK's
 serialized decision. Include `request_id` when available. The command checks
 one matching denial, its policy version and the recorded owner chain using a
 single GET. The audit does not identify the caller's SDK or prove an allow.
-See [the input example and verification limits](https://github.com/plystra/auth-docs/blob/main/mvp-onboarding.md#64-核对已有的授权拒绝).
+
+For a complete input and the corresponding audit event, see `denialInput`
+and `denialEvent` in the [CLI tests](cmd/evenrel/verify_denial_test.go).
+Use the identifiers and decision from the same request.
 
 After building a browser client, check for plaintext EvenRel application
 keys in its output and the local Git index and tracked files. For this checkout
-run `go run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted`.
+run `go run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted`.
 Use a trusted repository root and a relative build directory inside it. This
 read-only check needs Git 2.45 or later. It disables lazy fetching and prints
 neither filenames nor key material. A match or incomplete check exits with
@@ -816,9 +843,9 @@ No deployment credentials or registry push are needed.
 
 ```sh
 (cd web/hosted && bun x playwright install chromium)
-go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
-go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
-go test -tags 'browser distribution' -race ./cmd/plystra-auth -run '^TestHostedDistributionThroughPublicProcess$' -count=1 -timeout=15m
+go test -tags browser -race ./cmd/evenrel -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
+go test -tags browser -race ./cmd/evenrel -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
+go test -tags 'browser distribution' -race ./cmd/evenrel -run '^TestHostedDistributionThroughPublicProcess$' -count=1 -timeout=15m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceSAMLReturnsFromKeycloak$' -count=1 -timeout=6m
 go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOptionalSignInFromKeycloak$' -count=1 -timeout=6m

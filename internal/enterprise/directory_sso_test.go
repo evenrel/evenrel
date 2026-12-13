@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 func TestDirectorySSOClaimConfigurationRejectsReassignableIdentifiersAndPaths(t *testing.T) {

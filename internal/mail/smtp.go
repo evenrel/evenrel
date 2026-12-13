@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/secret"
 	gomail "github.com/wneessen/go-mail"
 )
 

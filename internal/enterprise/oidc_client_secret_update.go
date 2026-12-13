@@ -3,10 +3,10 @@ package enterprise
 import (
 	"context"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 func OIDCClientSecretUpdateRequest(spaceID, connectionID, ifMatch string, clientSecret secret.String) map[string]string {

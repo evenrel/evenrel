@@ -27,9 +27,9 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/evenrel/evenrel/internal/security"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
-	"github.com/plystra/auth/internal/security"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"golang.org/x/oauth2"
@@ -64,8 +64,8 @@ func newWorkforceProcessProxy(t *testing.T) *workforceProcessProxy {
 func (p *workforceProcessProxy) start(t *testing.T, rp *humanRP, idp keycloakInstance) func() {
 	t.Helper()
 	ctx := t.Context()
-	binary := filepath.Join(t.TempDir(), "plystra-auth")
-	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", binary, "./cmd/plystra-auth")
+	binary := filepath.Join(t.TempDir(), "evenrel")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", binary, "./cmd/evenrel")
 	build.Dir = filepath.Join("..", "..")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 	if out, err := build.CombinedOutput(); err != nil {
@@ -99,21 +99,21 @@ func (p *workforceProcessProxy) start(t *testing.T, rp *humanRP, idp keycloakIns
 		t.Helper()
 		process, err := testcontainers.Run(ctx, "alpine:3.22",
 			testcontainers.WithImagePlatform("linux/"+runtime.GOARCH),
-			testcontainers.WithCmd("/usr/local/bin/plystra-auth", "serve"),
+			testcontainers.WithCmd("/usr/local/bin/evenrel", "serve"),
 			testcontainers.WithFiles(
-				testcontainers.ContainerFile{HostFilePath: binary, ContainerFilePath: "/usr/local/bin/plystra-auth", FileMode: 0555},
+				testcontainers.ContainerFile{HostFilePath: binary, ContainerFilePath: "/usr/local/bin/evenrel", FileMode: 0555},
 				testcontainers.ContainerFile{Reader: bytes.NewReader(encrypted), ContainerFilePath: "/run/issuer.pem", FileMode: 0400},
 				testcontainers.ContainerFile{Reader: bytes.NewReader(idp.certPEM), ContainerFilePath: "/run/idp.pem", FileMode: 0444},
 			),
 			testcontainers.WithEnv(map[string]string{
-				"PLYSTRA_AUTH_DATABASE_URL":               databaseURL(rp.database.AppURL),
-				"PLYSTRA_AUTH_MIGRATION_DATABASE_URL":     databaseURL(rp.database.OwnerURL),
-				"PLYSTRA_AUTH_ISSUER":                     p.front.URL,
-				"PLYSTRA_AUTH_SESSION_HMAC_KEYS":          strings.Repeat("k", 32),
-				"PLYSTRA_AUTH_DATA_KEY":                   base64.StdEncoding.EncodeToString([]byte(strings.Repeat("d", 32))),
-				"PLYSTRA_AUTH_SIGNING_KEY_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(wrappingKey[:]),
-				"PLYSTRA_AUTH_SIGNING_KEY_FILE":           "/run/issuer.pem",
-				"SSL_CERT_FILE":                           "/run/idp.pem",
+				"EVENREL_DATABASE_URL":               databaseURL(rp.database.AppURL),
+				"EVENREL_MIGRATION_DATABASE_URL":     databaseURL(rp.database.OwnerURL),
+				"EVENREL_ISSUER":                     p.front.URL,
+				"EVENREL_SESSION_HMAC_KEYS":          strings.Repeat("k", 32),
+				"EVENREL_DATA_KEY":                   base64.StdEncoding.EncodeToString([]byte(strings.Repeat("d", 32))),
+				"EVENREL_SIGNING_KEY_ENCRYPTION_KEY": base64.StdEncoding.EncodeToString(wrappingKey[:]),
+				"EVENREL_SIGNING_KEY_FILE":           "/run/issuer.pem",
+				"SSL_CERT_FILE":                      "/run/idp.pem",
 			}),
 			testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) {
 				cfg.ExtraHosts = append(cfg.ExtraHosts, workforceUpstreamHost+":"+idp.ip)

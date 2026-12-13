@@ -3,14 +3,14 @@ package space
 import (
 	"context"
 	"encoding/json"
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/store"
 )
 
 type InstanceSettings struct {

@@ -3,6 +3,8 @@ package security
 import (
 	"crypto/x509"
 	"errors"
+
+	"github.com/evenrel/evenrel/internal/config"
 )
 
 type EncryptedSigningKey struct {
@@ -13,7 +15,7 @@ type EncryptedSigningKey struct {
 }
 
 func signingKeyStorageScope(issuer, kid string) []byte {
-	return []byte("plystra-auth:signing-key:v1\x00" + kid + "\x00" + issuer)
+	return []byte(config.StorageNamespace() + ":signing-key:v1\x00" + kid + "\x00" + issuer)
 }
 
 // SealActiveSigningKey captures the active key without exposing a plaintext

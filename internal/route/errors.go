@@ -7,8 +7,8 @@ import (
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/requestinfo"
 )
 
 // WriteSCIMError preserves the SCIM error document even before route dispatch.

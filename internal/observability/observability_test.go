@@ -21,7 +21,7 @@ func TestHTTPMetricsExposePlaneAttribute(t *testing.T) {
 	response := httptest.NewRecorder()
 	provider.MetricsHandler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := response.Body.String()
-	if response.Code != http.StatusOK || !strings.Contains(body, "plystra_auth_http_requests_total{") || !strings.Contains(body, `plane="principal"`) {
+	if response.Code != http.StatusOK || !strings.Contains(body, "evenrel_http_requests_total{") || !strings.Contains(body, `plane="principal"`) {
 		t.Fatalf("metrics response = (%d, %s), want principal counter", response.Code, body)
 	}
 }

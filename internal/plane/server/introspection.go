@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 func (a *API) introspectIdentity(ctx context.Context, token, audience string) (IntrospectIdentity, bool, error) {

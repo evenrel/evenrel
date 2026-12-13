@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 var enterpriseDB *testdb.Harness

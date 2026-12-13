@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authz/delta"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authz/delta"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 // HumanActorUserID identifies the verified account that configured automation.

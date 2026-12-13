@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/plystra/auth/internal/application"
+	"github.com/evenrel/evenrel/internal/application"
 )
 
 func TestHumanOIDCClientMetadataHonorsPublicReviewAndSuspension(t *testing.T) {

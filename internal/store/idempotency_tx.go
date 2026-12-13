@@ -8,11 +8,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/idempotency"
+	"github.com/evenrel/evenrel/internal/ids"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/idempotency"
-	"github.com/plystra/auth/internal/ids"
 )
 
 type requestTxKey struct{}
@@ -82,7 +82,7 @@ func WithoutRequestTransaction(ctx context.Context) context.Context {
 
 func (t *requestTx) inTx(ctx context.Context, fn func(*db.Queries) error) error {
 	t.seq++
-	name := "plystra_auth_request_" + strconv.FormatUint(t.seq, 10)
+	name := "evenrel_request_" + strconv.FormatUint(t.seq, 10)
 	if _, err := t.tx.Exec(ctx, "SAVEPOINT "+name); err != nil {
 		return err
 	}

@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/enterprise"
 )
 
 func TestSSOGrantsRolesOnlyFromConfiguredGroupSource(t *testing.T) {

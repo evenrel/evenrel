@@ -5,10 +5,10 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
 )
 
 // ValidateTokenScopes checks that each requested credential restriction has a

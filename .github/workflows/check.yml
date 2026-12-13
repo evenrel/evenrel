@@ -13,7 +13,7 @@ jobs:
       matrix:
         postgres: [17, 18]
     env:
-      PLYSTRA_TEST_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
+      EVENREL_TEST_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -42,11 +42,11 @@ jobs:
         working-directory: web/hosted
         run: bun x playwright install --with-deps chromium
       - name: Verify hosted sign-in through an HTTPS browser
-        run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
+        run: go test -tags browser -race ./cmd/evenrel -run '^TestHostedOIDCThroughPublicProcess$' -count=1 -timeout=5m
       - name: Verify passkey enrollment and hosted sign-in in Chromium
-        run: go test -tags browser -race ./cmd/plystra-auth -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
+        run: go test -tags browser -race ./cmd/evenrel -run '^TestHostedOIDCPasskeyThroughPublicProcess$' -count=1 -timeout=5m
       - name: Verify hosted binary, Docker image and Go-only API delivery
-        run: go test -tags 'browser distribution' -race ./cmd/plystra-auth -run '^TestHostedDistributionThroughPublicProcess$' -count=1 -timeout=15m
+        run: go test -tags 'browser distribution' -race ./cmd/evenrel -run '^TestHostedDistributionThroughPublicProcess$' -count=1 -timeout=15m
       - name: Verify hosted workforce sign-in through Keycloak in Chromium
         run: go test -tags 'interop browser' -race ./internal/protocol -run '^TestHostedWorkforceOIDCReturnsFromKeycloak$' -count=1 -timeout=6m
       - name: Verify hosted SAML Redirect and POST through Keycloak in Chromium

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/security"
 )
 
 // InitializeSigningKeys seeds a pristine database once and loads its

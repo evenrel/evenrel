@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 var sessionDB *testdb.Harness
@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func TestRefreshTokenUsesPlystraPrefixEntropyHashingAndHMACKeyRotation(t *testing.T) {
+func TestRefreshTokenPrefixEntropyHashingAndHMACKeyRotation(t *testing.T) {
 	ctx := context.Background()
 	database, err := sessionDB.Clone(ctx)
 	if err != nil {

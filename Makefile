@@ -18,7 +18,7 @@ check: export GOFLAGS += -p=4
 check: gen
 	git diff --exit-code
 	$(MAKE) web-check
-	$(GO) run ./cmd/plystra-auth verify app-keys --json --repository . --client-dist web/dist/hosted
+	$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted
 	$(MAKE) go-sdk-check
 	$(MAKE) js-sdk-check
 	$(MAKE) python-sdk-check
@@ -36,7 +36,7 @@ check-race-workspace:
 	$(GO) test -race ./... -p=3 -timeout=25m -skip "$(SCIM_RACE_TEST)"
 
 check-race-scim:
-	$(GO) test -race ./cmd/plystra-auth -p=1 -timeout=25m -run "$(SCIM_RACE_TEST)"
+	$(GO) test -race ./cmd/evenrel -p=1 -timeout=25m -run "$(SCIM_RACE_TEST)"
 
 web-check:
 	cd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build
@@ -68,10 +68,10 @@ test:
 	$(GO) -C sdk/go test ./...
 
 build: web-build
-	$(GO) build ./cmd/plystra-auth
+	$(GO) build ./cmd/evenrel
 
 migrate:
-	$(GO) run ./cmd/plystra-auth migrate
+	$(GO) run ./cmd/evenrel migrate
 
 openapi:
 	$(GO) run ./internal/tools/openapi

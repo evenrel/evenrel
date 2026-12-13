@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/examples/invoice-saas/internal/db"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/examples/invoice-saas/internal/db"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/testdb"
 	"github.com/riverqueue/river"
 )
 

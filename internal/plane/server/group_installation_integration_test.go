@@ -9,13 +9,13 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/approval"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/session"
-	"github.com/plystra/auth/internal/stepup"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/approval"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/stepup"
 )
 
 func groupInstallationHTTP(t *testing.T, handler http.Handler, key, method, path string, value any) *httptest.ResponseRecorder {

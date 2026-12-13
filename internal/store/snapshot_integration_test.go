@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/store"
 )
 
 func TestReadOnlySnapshotRejectsWritesAndKeepsOnePolicyVersion(t *testing.T) {

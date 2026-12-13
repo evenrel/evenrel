@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/security"
 	"github.com/google/go-cmp/cmp"
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/security"
 )
 
 func newSpaceCreationAuditFixture(t *testing.T, kind string) governanceAuditFixture {

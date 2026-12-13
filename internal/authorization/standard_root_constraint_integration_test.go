@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/migrations"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/migrations"
 	"github.com/pressly/goose/v3"
 )
 
@@ -182,7 +182,7 @@ func TestStandardRootMigrationPreservesDataAndRejectsConflictingHistory(t *testi
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = admin.Close() })
-			if _, err := admin.ExecContext(ctx, `GRANT USAGE, CREATE ON SCHEMA public TO plystra_auth_owner`); err != nil {
+			if _, err := admin.ExecContext(ctx, `GRANT USAGE, CREATE ON SCHEMA public TO evenrel_owner`); err != nil {
 				t.Fatal(err)
 			}
 			owner, err := sql.Open("pgx", database.OwnerURL)

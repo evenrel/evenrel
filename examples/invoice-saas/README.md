@@ -4,13 +4,12 @@ This standalone API protects invoice reads and approvals. It stores invoice data
 in a dedicated PostgreSQL database and checks authorization through EvenRel's
 public HTTP API.
 
-Follow the [SaaS onboarding guide](https://github.com/plystra/auth-docs/blob/main/mvp-onboarding.md)
-to bootstrap operations, register business permissions, approve the public
-application, install it for a customer, and create a server API key. Keep
-`agent_approval=required` on `invoice:approve`. Sections 6 and 7 cover OAuth
-Agent authorization and human approval. Section 14 covers resource group
-delegation and revocation for native parent and child Agents. Authenticate every
-business request with a user or Agent access token issued for this application.
+Follow [Create the first operator](../../README.md#create-the-first-operator)
+and the [application integration guide](../../skills/evenrel-app/SKILL.md).
+Register the invoice permissions, approve the public application, install it
+for a customer and [issue a server API key](../../README.md#issue-application-api-keys).
+Keep `agent_approval=required` on `invoice:approve`. Authenticate every business
+request with a user or Agent access token issued for this application.
 
 ## Configure and run
 
@@ -26,7 +25,7 @@ secret store.
 | `INVOICE_SAAS_CLIENT_ID` | `client_id` of the approved and installed Invoice SaaS application |
 | `INVOICE_SAAS_API_KEY` | Application server key with `auth.authz:check`, `auth.audit:write`, and `allow_subject_assertion` enabled and restricted to the intended customer. The application manifest, active installation, and Agent's current authority must cover the business action. |
 | `INVOICE_SAAS_AUTH_JWKS_URL` | Optional. Defaults to the issuer URL plus `/.well-known/jwks.json`. Set the actual JWKS URL for local tests or an internal reverse proxy when needed. |
-| `INVOICE_SAAS_HTTP_ADDR` | Optional. Defaults to `127.0.0.1:8090`. |
+| `INVOICE_SAAS_HTTP_ADDR` | Defaults to `127.0.0.1:8090`. Set this to `127.0.0.1:8091` for the examples below because the EvenRel development stack uses port 8090 for health checks. |
 
 EvenRel URLs require HTTPS. The local example also accepts HTTP on literal
 loopback IP addresses. The HTTP client rejects redirects for JWKS and requests
@@ -48,10 +47,10 @@ business role with access to its dedicated database. Grant it reads and writes
 on invoices and delivery records, access to the River tables, and usage of the
 corresponding sequences.
 
-Create the resource project group using section 14 of the guide, then import a
-demonstration invoice on the deployment host. Replace the Space and group IDs
-with the returned values. The business database determines resource ownership
-for every HTTP request.
+Use a customer member with `auth.groups:manage` to call
+`POST /v1/spaces/{id}/groups` on the [principal API](../../openapi/principal.json).
+Pass the customer Space ID and the new group's ID to the seed command.
+The business database determines resource ownership for every HTTP request.
 
 ```text
 go run ./examples/invoice-saas/cmd/invoice-saas seed --id inv_demo --space-id <customer_space_id> --group-id <invoice_project_group_id> --amount-cents 12345 --currency USD
@@ -84,10 +83,15 @@ The latter is a separate EvenRel principal session with `auth.audit:read`
 covering both groups. Do not put tokens in command arguments or log the input.
 
 ```powershell
-@{access_token=$invoiceToken; audit_token=$auditToken} | ConvertTo-Json -Compress |
-  go run ./cmd/plystra-auth verify invoice-read --json `
-    --invoice-origin $invoiceOrigin --principal-origin $principalOrigin `
-    --space-id $spaceID --invoice-id inv_demo --denied-invoice-id inv_other
+$readCheck = @(
+    '--space-id', $spaceID
+    '--principal-origin', $principalOrigin
+    '--invoice-origin', $invoiceOrigin
+    '--invoice-id', 'inv_demo'
+    '--denied-invoice-id', 'inv_other'
+)
+@{ access_token = $invoiceToken; audit_token = $auditToken } |
+    ConvertTo-Json -Compress | go run ./cmd/evenrel verify invoice-read --json @readCheck
 ```
 
 Origins must use HTTPS or HTTP on a literal loopback IP. Redirects are rejected.
@@ -117,8 +121,8 @@ suite for those tests and for the example's JWT and JWKS validation.
 Obtain an access token with `aud=<INVOICE_SAAS_CLIENT_ID>`, then send the request.
 
 ```text
-curl -i http://127.0.0.1:8090/invoices/inv_demo -H "Authorization: Bearer <access_token>" -H "X-Request-Id: req_invoice_read"
-curl -i -X POST http://127.0.0.1:8090/invoices/inv_demo/approve -H "Authorization: Bearer <access_token>" -H "Content-Type: application/json" -H "X-Request-Id: req_invoice_approve" -d '{"expected_version":1}'
+curl -i http://127.0.0.1:8091/invoices/inv_demo -H "Authorization: Bearer <access_token>" -H "X-Request-Id: req_invoice_read"
+curl -i -X POST http://127.0.0.1:8091/invoices/inv_demo/approve -H "Authorization: Bearer <access_token>" -H "Content-Type: application/json" -H "X-Request-Id: req_invoice_approve" -d '{"expected_version":1}'
 ```
 
 Keep real tokens and keys in the secret store. Use placeholders in source,
@@ -142,11 +146,12 @@ and its Space and group from the business database and then calls
 | `409 CONFLICT` | The invoice was already approved or its version changed. Reload it before attempting another business action. |
 | `503 UNAVAILABLE` | Leave the invoice as it was if EvenRel is unavailable, its response is invalid, or a storage operation fails. |
 
-For human approval, use the public inbox, step-up, and approval APIs on the
-EvenRel principal listener. See section 7 of the guide. Approvers can review
-the actual amount, currency, version, request digest, and full delegation
-chain. After approval, retry the original business request. EvenRel checks
-current authority again and consumes the approval atomically. The example
+The approver opens `GET /v1/approvals/{id}` on the principal API using the
+returned `approval_id`. Review the amount, currency, version, request digest
+and delegation chain. To approve, complete step-up authentication and call
+`POST /v1/approvals/{id}/approve`. Retry the original business request after
+approval. EvenRel checks current authority again and consumes the approval
+atomically. The example
 approves the invoice at most once through a conditional update on `draft` and
 `expected_version`, then records the verified member ID and approval time.
 
@@ -158,8 +163,9 @@ approval contract matches the Agent, action, and resource.
 
 ## Revocation, explanation, and audit
 
-Narrow a parent Agent's grant as described in section 14 of the guide. The
-child's previously issued JWT can still pass local signature validation, and
+Use `PUT /v1/me/agents/{id}/grants` to replace the parent Agent's grants
+with a set that excludes the invoice group. The child's previously issued
+JWT can still pass local signature validation, and
 the subsequent invoice read returns `403 OWNER_ENVELOPE_EXCLUDED`. Stopping the
 parent invalidates credentials and tokens throughout that delegation tree.
 Independent Agent branches retain their own authority.
@@ -213,8 +219,8 @@ revoking its binding, or removing installation authority can stop delivery of
 older pending events. Before handling a retained failure, query EvenRel by
 request ID, resource, and owner chain to establish whether a record exists.
 Keep the identity, delivery key, and event record available while resolving an
-uncertain result. Sections 16 and 17 of the [onboarding guide](https://github.com/plystra/auth-docs/blob/main/mvp-onboarding.md)
-describe the delivery guarantees and verification procedure.
+uncertain result. See [Verify reads and audits](#verify-reads-and-audits) for
+the commands to check the delivery record against the customer's audit log.
 
 ## Automated verification
 
@@ -222,8 +228,8 @@ Run these commands from the repository root with Docker available.
 
 ```text
 go test -race ./examples/invoice-saas/... -count=1
-go test -race ./cmd/plystra-auth -run '^TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints$' -count=1
-go test -race ./cmd/plystra-auth -run '^TestPublicOAuthInvoiceApprovalAcrossProcesses$' -count=1
+go test -race ./cmd/evenrel -run '^TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints$' -count=1
+go test -race ./cmd/evenrel -run '^TestPublicOAuthInvoiceApprovalAcrossProcesses$' -count=1
 make check
 ```
 
@@ -267,6 +273,5 @@ EvenRel instances, then queries the previous approval receipt with
 `audit-status`. Replaying the stale draft request is rejected. The customer
 can compare its business digest with the version 2 invoice.
 
-The [roadmap](https://github.com/plystra/auth-docs/blob/main/roadmap.md)
-tracks the M3 OAuth Agent governance audience contract, full M5 and M6
-acceptance, hosted management interfaces, SDKs, and the rest of the platform.
+See [Application backends](../../README.md#application-backends) for the SDKs
+and [console integration](../../skills/evenrel-admin/SKILL.md) for management APIs.

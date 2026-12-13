@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/plane/principal"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/stepup"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/plane/principal"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/stepup"
 )
 
 func TestSSORoleMappingUpdatePreservesIndependentAssignmentAuthority(t *testing.T) {

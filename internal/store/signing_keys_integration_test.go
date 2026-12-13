@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/store"
 )
 
 func TestSigningKeyBootstrapIsSharedAndFailsClosed(t *testing.T) {

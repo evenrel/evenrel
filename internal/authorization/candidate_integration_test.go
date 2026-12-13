@@ -5,9 +5,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 func TestDirectoryPrincipalKindsApplyBeforeMissingGrantsForEveryMemberType(t *testing.T) {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 var applicationDB *testdb.Harness

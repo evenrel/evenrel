@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 type TOTPEnrollmentInput struct {

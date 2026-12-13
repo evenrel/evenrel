@@ -12,13 +12,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/evenrel/evenrel/examples/invoice-saas/internal/db"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/examples/invoice-saas/internal/db"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/requestinfo"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
 )
 
 type API struct {

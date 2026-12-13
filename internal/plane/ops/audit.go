@@ -3,9 +3,9 @@ package ops
 import (
 	"context"
 
-	"github.com/plystra/auth/internal/audit"
-	"github.com/plystra/auth/internal/operator"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/operator"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 type AuditLogsInput struct {

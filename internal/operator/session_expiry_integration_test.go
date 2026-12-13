@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/factor"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/factor"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 func TestOperatorRechecksSessionAndProofAfterIdentityLock(t *testing.T) {

@@ -4,14 +4,14 @@ import (
 	"context"
 	"strings"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/operator"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/session"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/operator"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/session"
 )
 
 type PrincipalParser struct {

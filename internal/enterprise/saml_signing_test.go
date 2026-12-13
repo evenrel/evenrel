@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
 	dsig "github.com/russellhaering/goxmldsig"
 )
 

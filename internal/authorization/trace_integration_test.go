@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 func TestAuthorizationTraceIncludesOnlyResolvedFactsAndIsStableOnCacheHits(t *testing.T) {

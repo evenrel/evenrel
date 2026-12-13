@@ -11,13 +11,13 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/invitation"
-	"github.com/plystra/auth/internal/mail"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/space"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/invitation"
+	"github.com/evenrel/evenrel/internal/mail"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/space"
 )
 
 func TestVerifiedUserAcceptsInvitationThroughPrincipalHTTP(t *testing.T) {

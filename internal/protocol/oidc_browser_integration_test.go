@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/security"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/oauth2"
 )
@@ -135,7 +135,7 @@ func (b oidcBrowser) begin(t *testing.T, verifier, state, nonce string) (string,
 		t.Fatal("hosted sign-in did not create a browser interaction")
 	}
 	cookie := cookies[0]
-	if cookie.Name != "__Host-plystra-oidc" || cookie.Value == "" || !cookie.HttpOnly ||
+	if cookie.Name != "__Host-evenrel-oidc" || cookie.Value == "" || !cookie.HttpOnly ||
 		!cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Domain != "" || cookie.Path != "/" ||
 		!cookie.Expires.After(time.Now()) {
 		t.Fatal("browser interaction cookie is not private, host-bound and short-lived")
@@ -272,7 +272,7 @@ func (b oidcBrowser) continueAuthorization(t *testing.T, authorization oidcBrows
 		t.Fatal("the browser must continue the original request with its original deadline and scopes")
 	}
 	cookie := cookies[0]
-	if cookie.Name != "__Host-plystra-oidc" || cookie.Value == authorization.RequestID || !cookie.HttpOnly ||
+	if cookie.Name != "__Host-evenrel-oidc" || cookie.Value == authorization.RequestID || !cookie.HttpOnly ||
 		!cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" || cookie.Domain != "" {
 		t.Fatal("the request was not exchanged for a fresh host-bound cookie")
 	}

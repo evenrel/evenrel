@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 )

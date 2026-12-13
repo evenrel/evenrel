@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/enterprise"
 )
 
 func TestSCIMGroupProjectionPreservesVersionAndDirectoryIsolation(t *testing.T) {

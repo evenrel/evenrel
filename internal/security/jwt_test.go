@@ -45,16 +45,45 @@ func TestNewSignerLoadsBothEncryptedPEMLabelsAndRejectsWrongKey(t *testing.T) {
 		t.Fatal("signing key decrypted with the wrong encryption key")
 	}
 	legacyBlock, _ := pem.Decode(pemData)
-	legacyBlock.Type = "PLYSTRA " + "AUTH ENCRYPTED SIGNING KEY"
+	legacyBlock.Type = "PREVIOUS SERVICE ENCRYPTED SIGNING KEY"
 	if err := os.WriteFile(path, pem.EncodeToMemory(legacyBlock), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("EVENREL_PREVIOUS_STORAGE_NAMESPACE", "")
+	if _, err := NewSigner(path, signer.Issuer(), encryptionKey); err == nil {
+		t.Fatal("accepted an unconfigured PEM label")
+	}
+	t.Setenv("EVENREL_PREVIOUS_STORAGE_NAMESPACE", "previous-service")
 	legacySigner, err := NewSigner(path, signer.Issuer(), encryptionKey)
 	if err != nil {
 		t.Fatalf("load signing key from an earlier version: %v", err)
 	}
 	if _, err := legacySigner.Verify(token, now, "app_test"); err != nil {
 		t.Fatalf("signing key loaded from an earlier version rejected the token: %v", err)
+	}
+}
+
+func TestExistingSigningRecordsRetainTheirAuthenticatedNamespace(t *testing.T) {
+	signer, err := GenerateSigner("https://issuer.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := make([]byte, 32)
+	t.Setenv("EVENREL_PREVIOUS_STORAGE_NAMESPACE", "previous-service")
+	record, err := signer.SealActiveSigningKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(signingKeyStorageScope(signer.Issuer(), record.KID)) != "previous-service:signing-key:v1\x00"+record.KID+"\x00"+signer.Issuer() {
+		t.Fatal("unexpected authenticated signing key context")
+	}
+	records := []EncryptedSigningKey{record}
+	if _, err := RestoreSigningKeys(signer.Issuer(), key, records); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EVENREL_PREVIOUS_STORAGE_NAMESPACE", "")
+	if _, err := RestoreSigningKeys(signer.Issuer(), key, records); err == nil {
+		t.Fatal("accepted ciphertext from another storage namespace")
 	}
 }
 

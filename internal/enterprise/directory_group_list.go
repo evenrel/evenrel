@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
 	"github.com/oklog/ulid/v2"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/db"
 )
 
 const DirectoryGroupListOperation = "directory_groups.list"

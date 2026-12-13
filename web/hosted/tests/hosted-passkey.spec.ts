@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 
 function fixture(name: string): string {
-  const value = process.env["PLYSTRA_TEST_" + name];
+  const value = process.env["EVENREL_TEST_" + name];
   if (!value) throw new Error("Missing disposable Auth browser fixture: " + name);
   return value;
 }
 
 async function snapshot(page: Page, name: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const directory = process.env.PLYSTRA_HOSTED_BROWSER_SCREENSHOTS;
+  const directory = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
   if (directory) await page.screenshot({ path: join(directory, name + ".png"), fullPage: true });
 }
 
@@ -95,7 +95,7 @@ test("desktop passkey enrollment and retry after expiry preserve the original OI
   await expect(page.getByText(fixture("APPROVE_EMAIL"), { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Allow sign-in", exact: true }).click();
   await expect(page.getByText("Returned to the relying party.")).toBeVisible();
-  expect((await page.context().cookies(fixture("APPROVE_URL"))).some(cookie => cookie.name === "__Host-plystra-oidc")).toBe(false);
+  expect((await page.context().cookies(fixture("APPROVE_URL"))).some(cookie => cookie.name === "__Host-evenrel-oidc")).toBe(false);
   expect(errors).toEqual([]);
 });
 

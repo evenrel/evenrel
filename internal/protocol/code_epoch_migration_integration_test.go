@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/migrations"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/migrations"
 	"github.com/pressly/goose/v3"
 )
 
@@ -27,7 +27,7 @@ func TestAuthorizationCodeEpochMigrationPreservesUnboundLegacyCodes(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close() })
-	if _, err := admin.ExecContext(ctx, `GRANT USAGE, CREATE ON SCHEMA public TO plystra_auth_owner`); err != nil {
+	if _, err := admin.ExecContext(ctx, `GRANT USAGE, CREATE ON SCHEMA public TO evenrel_owner`); err != nil {
 		t.Fatal(err)
 	}
 	dbsql, err := sql.Open("pgx", database.OwnerURL)

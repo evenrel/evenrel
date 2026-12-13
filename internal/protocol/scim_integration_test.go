@@ -9,14 +9,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/credential"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
-	"github.com/plystra/auth/internal/security"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/credential"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/internal/security"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func TestSCIMDirectoryProvisioningRotationAndRevocation(t *testing.T) {

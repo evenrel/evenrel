@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 func TestSpaceEnvelopeLineageUsesCurrentAncestorPolicy(t *testing.T) {

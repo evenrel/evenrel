@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/store"
-	"github.com/plystra/auth/internal/testdb"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/store"
+	"github.com/evenrel/evenrel/internal/testdb"
 )
 
 type testArgs struct {

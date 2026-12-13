@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/route"
 )
 
 func TestSCIMSearchUsesDirectoryScopedReadOnlyCollections(t *testing.T) {

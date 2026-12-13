@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/store"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/store"
 )
 
 func TestAuthorizationCacheInvalidatesAcrossStoresAfterCommittedRevocation(t *testing.T) {

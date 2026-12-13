@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 func TestCreatorBindingRevocationSerializesWithAgentCreation(t *testing.T) {

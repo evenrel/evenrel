@@ -10,19 +10,19 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/application"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/enterprise"
+	"github.com/evenrel/evenrel/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/route"
+	"github.com/evenrel/evenrel/internal/secret"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/account"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/application"
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/enterprise"
-	"github.com/plystra/auth/internal/requestinfo"
-	"github.com/plystra/auth/internal/route"
-	"github.com/plystra/auth/internal/secret"
 )
 
-const oidcInteractionCookie = "__Host-plystra-oidc"
+const oidcInteractionCookie = "__Host-evenrel-oidc"
 
 type oidcBrowserStartInput struct {
 	Origin string `header:"Origin"`
@@ -42,7 +42,7 @@ type oidcBrowserStartInput struct {
 type OIDCBrowserInput struct {
 	ID     string `path:"id"`
 	Origin string `header:"Origin"`
-	Cookie string `cookie:"__Host-plystra-oidc"`
+	Cookie string `cookie:"__Host-evenrel-oidc"`
 }
 
 type oidcBrowserHandoffInput struct {

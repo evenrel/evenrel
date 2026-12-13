@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 const authorizationCacheCapacity = 4096

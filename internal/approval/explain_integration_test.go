@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
-	"github.com/plystra/auth/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/authz/engine"
 )
 
 func TestExplainBusinessReportsPendingAndRejectedApprovalWithoutConsumption(t *testing.T) {

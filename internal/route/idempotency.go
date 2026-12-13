@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/idempotency"
-	"github.com/plystra/auth/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/idempotency"
+	"github.com/evenrel/evenrel/internal/requestinfo"
 )
 
 const (

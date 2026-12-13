@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 )
 
 func TestNodeMutationRetainsHumanIdentityLocksUntilCommit(t *testing.T) {

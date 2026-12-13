@@ -5405,7 +5405,7 @@
           },
           {
             "in": "cookie",
-            "name": "__Host-plystra-oidc",
+            "name": "__Host-evenrel-oidc",
             "schema": {
               "type": "string"
             }
@@ -5460,7 +5460,7 @@
           },
           {
             "in": "cookie",
-            "name": "__Host-plystra-oidc",
+            "name": "__Host-evenrel-oidc",
             "schema": {
               "type": "string"
             }
@@ -5532,7 +5532,7 @@
           },
           {
             "in": "cookie",
-            "name": "__Host-plystra-oidc",
+            "name": "__Host-evenrel-oidc",
             "schema": {
               "type": "string"
             }
@@ -5604,7 +5604,7 @@
           },
           {
             "in": "cookie",
-            "name": "__Host-plystra-oidc",
+            "name": "__Host-evenrel-oidc",
             "schema": {
               "type": "string"
             }
@@ -5669,7 +5669,7 @@
           },
           {
             "in": "cookie",
-            "name": "__Host-plystra-oidc",
+            "name": "__Host-evenrel-oidc",
             "schema": {
               "type": "string"
             }
@@ -5734,7 +5734,7 @@
           },
           {
             "in": "cookie",
-            "name": "__Host-plystra-oidc",
+            "name": "__Host-evenrel-oidc",
             "schema": {
               "type": "string"
             }

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/db"
 )
 
 type OwnerIdentity struct {

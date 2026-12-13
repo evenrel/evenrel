@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/db"
 )
 
 func TestSSOReturningIdentityCannotReplaceInactiveSpaceBinding(t *testing.T) {

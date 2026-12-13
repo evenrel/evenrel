@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/db"
-	"github.com/plystra/auth/internal/security"
+	"github.com/evenrel/evenrel/internal/db"
+	"github.com/evenrel/evenrel/internal/security"
 )
 
 func TestUserSessionRevocationAuditRollsBackOnFailure(t *testing.T) {

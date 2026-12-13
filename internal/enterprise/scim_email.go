@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 // SCIMEmail is directory profile data. It cannot establish account identity.

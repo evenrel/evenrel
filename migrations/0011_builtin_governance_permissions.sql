@@ -1,6 +1,5 @@
 -- +goose Up
 
--- Keep the built-in governance catalog in lockstep with authorization-model.md.
 -- These rows are upserted so the migration is safe for installations that
 -- already received the older, incomplete seed catalog.
 INSERT INTO permissions (id, key, description, delegable, principal_kinds, agent_approval, risk)

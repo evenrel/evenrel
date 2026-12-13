@@ -23,34 +23,34 @@ linters:
               desc: authorization logic must not depend on operating system syscalls
             - pkg: github.com/jackc
               desc: authorization logic must not depend on PostgreSQL
-            - pkg: github.com/plystra/auth/internal/store
+            - pkg: github.com/evenrel/evenrel/internal/store
               desc: authorization logic must not depend on persistence
         principal_plane:
           files:
             - '**/internal/plane/principal/*.go'
           list-mode: lax
           deny:
-            - pkg: github.com/plystra/auth/internal/plane/server
+            - pkg: github.com/evenrel/evenrel/internal/plane/server
               desc: interaction planes must not depend on one another
-            - pkg: github.com/plystra/auth/internal/plane/ops
+            - pkg: github.com/evenrel/evenrel/internal/plane/ops
               desc: interaction planes must not depend on one another
         server_plane:
           files:
             - '**/internal/plane/server/*.go'
           list-mode: lax
           deny:
-            - pkg: github.com/plystra/auth/internal/plane/principal
+            - pkg: github.com/evenrel/evenrel/internal/plane/principal
               desc: interaction planes must not depend on one another
-            - pkg: github.com/plystra/auth/internal/plane/ops
+            - pkg: github.com/evenrel/evenrel/internal/plane/ops
               desc: interaction planes must not depend on one another
         ops_plane:
           files:
             - '**/internal/plane/ops/*.go'
           list-mode: lax
           deny:
-            - pkg: github.com/plystra/auth/internal/plane/principal
+            - pkg: github.com/evenrel/evenrel/internal/plane/principal
               desc: interaction planes must not depend on one another
-            - pkg: github.com/plystra/auth/internal/plane/server
+            - pkg: github.com/evenrel/evenrel/internal/plane/server
               desc: interaction planes must not depend on one another
 
     forbidigo:

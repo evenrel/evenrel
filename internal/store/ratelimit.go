@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/db"
 )
 
 type RateLimiter struct {

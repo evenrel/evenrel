@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/plystra/auth/internal/agent"
-	"github.com/plystra/auth/internal/apierr"
+	"github.com/evenrel/evenrel/internal/agent"
+	"github.com/evenrel/evenrel/internal/apierr"
 )
 
 func TestCreateStandardGroupEnforcesSingleRoot(t *testing.T) {

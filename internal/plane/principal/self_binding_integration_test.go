@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/evenrel/evenrel/internal/authorization"
+	"github.com/evenrel/evenrel/internal/authz/engine"
+	"github.com/evenrel/evenrel/internal/db"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/plystra/auth/internal/authorization"
-	"github.com/plystra/auth/internal/authz/engine"
-	"github.com/plystra/auth/internal/db"
 )
 
 func newSelfBindingFixture(t *testing.T) groupRemovalFixture {

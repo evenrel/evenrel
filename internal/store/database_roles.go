@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/evenrel/evenrel/internal/config"
 	"github.com/jackc/pgx/v5"
-	"github.com/plystra/auth/internal/config"
 )
 
 func checkApplicationDatabaseRole(ctx context.Context, conn *pgx.Conn) error {

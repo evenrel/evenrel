@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 
 function fixture(name: string): string {
-  const value = process.env["PLYSTRA_TEST_" + name];
+  const value = process.env["EVENREL_TEST_" + name];
   if (!value) throw new Error("Missing disposable Auth browser fixture: " + name);
   return value;
 }
@@ -48,13 +48,13 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
 
   const cookies = await page.context().cookies(page.url());
   expect(cookies).toEqual(expect.arrayContaining([expect.objectContaining({
-    name: "__Host-plystra-oidc",
+    name: "__Host-evenrel-oidc",
     httpOnly: true,
     secure: true,
     sameSite: "Lax",
     path: "/",
   })]));
-  expect(await page.evaluate(() => document.cookie)).not.toContain("__Host-plystra-oidc");
+  expect(await page.evaluate(() => document.cookie)).not.toContain("__Host-evenrel-oidc");
 
   await page.getByLabel("Email address").fill(fixture(mode + "_EMAIL"));
   await page.getByRole("button", { name: "Continue" }).click();
@@ -76,7 +76,7 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   await expect(page.getByText(fixture(mode + "_EMAIL"), { exact: true })).toBeVisible();
   await expect(page.getByText("Your email address and verification status")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const screenshotDirectory = process.env.PLYSTRA_HOSTED_BROWSER_SCREENSHOTS;
+  const screenshotDirectory = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
   if (screenshotDirectory) {
     await page.screenshot({ path: join(screenshotDirectory, mode.toLowerCase() + "-consent.png") });
   }
@@ -84,7 +84,7 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   await page.getByRole("button", { name: mode === "APPROVE" ? "Allow sign-in" : "Deny" }).click();
   await expect(page.getByText("Returned to the relying party.")).toBeVisible();
   expect(page.url().startsWith(fixture("RP_CALLBACK") + "?")).toBe(true);
-  expect((await page.context().cookies(fixture(mode + "_URL"))).some(cookie => cookie.name === "__Host-plystra-oidc")).toBe(false);
+  expect((await page.context().cookies(fixture(mode + "_URL"))).some(cookie => cookie.name === "__Host-evenrel-oidc")).toBe(false);
   expect(pageErrors).toHaveLength(0);
 }
 

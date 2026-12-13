@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/plystra/auth/internal/secret"
+	"github.com/evenrel/evenrel/internal/secret"
 )
 
 func TestHumanIDTokenVerifiesAtRelyingPartyThroughKeyRotation(t *testing.T) {

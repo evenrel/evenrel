@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/idempotency"
-	"github.com/plystra/auth/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/idempotency"
+	"github.com/evenrel/evenrel/internal/requestinfo"
 )
 
 func TestServerMiddlewareRejectsBrowserOrigin(t *testing.T) {

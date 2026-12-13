@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/plystra/auth/internal/apierr"
-	"github.com/plystra/auth/internal/idempotency"
-	"github.com/plystra/auth/internal/ids"
-	"github.com/plystra/auth/internal/requestinfo"
+	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/internal/config"
+	"github.com/evenrel/evenrel/internal/idempotency"
+	"github.com/evenrel/evenrel/internal/ids"
+	"github.com/evenrel/evenrel/internal/requestinfo"
 )
 
 type Plane string
@@ -580,7 +581,7 @@ func transportRateLimitKey(p Plane, ip net.IP) string {
 	if len(ip) > 0 {
 		identity = ip.String()
 	}
-	digest := sha256.Sum256([]byte("plystra-auth:plane-rate:" + string(p) + ":" + identity))
+	digest := sha256.Sum256([]byte(config.StorageNamespace() + ":plane-rate:" + string(p) + ":" + identity))
 	return "plane:" + base64.RawURLEncoding.EncodeToString(digest[:])
 }
 

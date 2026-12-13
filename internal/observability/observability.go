@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/plystra/auth/internal/route"
+	"github.com/evenrel/evenrel/internal/route"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/otel"
@@ -93,8 +93,8 @@ func New() (*Provider, error) {
 	}
 	meters := sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter))
 	traces := NewTracerProvider()
-	requests, err := meters.Meter("github.com/plystra/auth").Int64Counter(
-		"plystra.auth.http.requests",
+	requests, err := meters.Meter("github.com/evenrel/evenrel").Int64Counter(
+		"evenrel.http.requests",
 		metric.WithDescription("HTTP requests handled by each interaction plane."),
 	)
 	if err != nil {
@@ -130,7 +130,7 @@ func (p *Provider) MetricsHandler() http.Handler {
 
 func (p *Provider) HTTP(plane string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, span := p.TracerProvider.Tracer("github.com/plystra/auth").Start(
+		ctx, span := p.TracerProvider.Tracer("github.com/evenrel/evenrel").Start(
 			r.Context(), "auth.http", trace.WithAttributes(attribute.String("plane", plane)),
 		)
 		defer span.End()

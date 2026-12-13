@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/plystra/auth/internal/audit"
+	"github.com/evenrel/evenrel/internal/audit"
 )
 
 func TestAuditExportNeutralizesSpreadsheetFormulasWithoutChangingJSONL(t *testing.T) {
