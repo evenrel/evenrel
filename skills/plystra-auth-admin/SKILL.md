@@ -33,6 +33,13 @@ Let EvenRel decide each operation and show its denial, step-up, or unavailable r
 Retry a proof-bound request with the same operation and normalized target. Agent
 approvals, when supported for that operation, are distinct from human step-up.
 
+Exclude one-time credentials from automatic retries. Omit `Idempotency-Key`
+for TOTP setup, backup code generation, Agent creation and key rotation, SCIM
+directory creation and token rotation, and confidential OAuth client registration
+and secret rotation. After a lost response, check current state and audit records
+before requesting fresh credentials. For a directory edit that keeps the token,
+retain the current version in `If-Match` on retries.
+
 Exercise the Operator and Space workflows with real APIs on a clean development
 instance. Verify permitted queries and a supported mutation, a Member from another
 Space or Group, credentials sent to a different plane, loss of authority, and an

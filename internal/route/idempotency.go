@@ -26,13 +26,18 @@ const (
 	SAMLBrowserCallbackPrefix  = "/oidc/upstream/saml/"
 )
 
-// One-time publisher credentials must never enter the replay store, including
+// One-time credentials must never enter the replay store, including
 // when a caller reuses a key previously reserved by a different operation.
-func checkOAuthSecretIdempotency(r *http.Request, plane Plane) error {
-	if plane != Principal || r.Method != http.MethodPost || len(r.Header.Values("Idempotency-Key")) == 0 {
+func checkPrincipalIdempotency(r *http.Request, plane Plane) error {
+	if plane != Principal || len(r.Header.Values("Idempotency-Key")) == 0 {
 		return nil
 	}
 	path := r.URL.Path
+	spaceRoute := strings.HasPrefix(path, "/v1/spaces/")
+	directoryUpdate := r.Method == http.MethodPatch && spaceRoute && strings.Contains(path, "/directories/")
+	if r.Method != http.MethodPost && !directoryUpdate {
+		return nil
+	}
 	if isSAMLBrowserPost(r) {
 		return apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for SAML browser callbacks")
 	}
@@ -42,11 +47,22 @@ func checkOAuthSecretIdempotency(r *http.Request, plane Plane) error {
 	if path == OIDCWorkspaceBootstrapPath {
 		return apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for workspace bootstrap")
 	}
-	denied := apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for one-time OAuth client secrets")
-	if strings.HasPrefix(path, "/v1/applications/") && strings.HasSuffix(path, "/oauth-client-secret/rotate") {
+	denied := apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for one-time credentials")
+	switch {
+	case path == "/v1/me/factors/totp/setup", path == "/v1/me/agents",
+		strings.HasPrefix(path, "/v1/me/agents/") && strings.HasSuffix(path, "/rotate"),
+		spaceRoute && strings.HasSuffix(path, "/directories"):
 		return denied
+	case strings.HasPrefix(path, "/v1/applications/"):
+		if strings.HasSuffix(path, "/api-keys") || strings.HasSuffix(path, "/oauth-client-secret/rotate") ||
+			strings.Contains(path, "/api-keys/") && strings.HasSuffix(path, "/rotate") {
+			return denied
+		}
 	}
-	if !strings.HasPrefix(path, "/v1/spaces/") || !strings.HasSuffix(path, "/applications") {
+	// These routes also handle writes which do not issue a secret.
+	registration := spaceRoute && strings.HasSuffix(path, "/applications")
+	factor := path == "/v1/me/factors"
+	if !registration && !factor && !directoryUpdate {
 		return nil
 	}
 	body, err := readRequestBody(r)
@@ -57,13 +73,17 @@ func checkOAuthSecretIdempotency(r *http.Request, plane Plane) error {
 		_ = r.Body.Close()
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	var registration struct {
-		Method string `json:"token_endpoint_auth_method"`
+	var input struct {
+		Method      string `json:"token_endpoint_auth_method"`
+		Kind        string `json:"kind"`
+		RotateToken bool   `json:"rotate_token"`
 	}
-	if json.Unmarshal(body, &registration) != nil {
-		return apierr.New("VALIDATION_FAILED", "invalid application registration")
+	if json.Unmarshal(body, &input) != nil {
+		return apierr.New("VALIDATION_FAILED", "invalid request for credential issuance")
 	}
-	if registration.Method == "client_secret_basic" {
+	if registration && input.Method == "client_secret_basic" ||
+		factor && (input.Kind == "totp" || input.Kind == "backup_code") ||
+		directoryUpdate && input.RotateToken {
 		return denied
 	}
 	return nil

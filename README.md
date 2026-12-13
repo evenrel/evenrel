@@ -144,6 +144,25 @@ but enrollment was lost or could not be saved, resolve the file error and repeat
 recovery for the same operator. Every successful run replaces the previous secret.
 No schema migration or HTTP recovery route is required.
 
+### Download audit records
+
+Use a principal access token with `auth.audit:read` for
+`GET /v1/spaces/{id}/audit-exports?format=jsonl`. A group reader receives only
+events from authorized groups. To export global events, use an operations session
+with `ops:audit:read` on `GET /ops/v1/audit-exports?format=csv`.
+
+Both endpoints accept `format=jsonl` or `format=csv` and the filters of the
+corresponding `audit-logs` endpoint. Keep those filters and pass the response's
+`X-Next-Cursor` as `cursor` until the header is absent. Each request returns up
+to 50 events by default, with a maximum `limit` of 100. Each CSV page starts
+with a header. JSONL has one event per line. CSV cells that could start a
+spreadsheet formula receive a leading apostrophe. Downloads retain a limited
+set of metadata and redact recognized credential and email patterns.
+
+Store files privately. Discard a failed page and check the HTTP status before
+appending data. The service checks access again and commits the page's
+`audit.export` or `ops.audit.export` event before releasing the attachment.
+The export endpoints require no additional configuration or migration.
 
 ### Set up workforce sign-in
 
@@ -476,6 +495,15 @@ Run the local rehearsal with Docker and
 It takes a PostgreSQL logical backup before rotating the source token, restores into another
 PostgreSQL instance and verifies independent credentials, SCIM data and rotation audits
 through the running EvenRel services.
+
+### Keep one-time credentials out of retries
+
+Disable automatic retries and omit `Idempotency-Key` when creating or rotating
+an Agent key or SCIM directory token, starting TOTP enrollment, generating
+backup codes, issuing an application API key, or issuing a confidential OAuth
+client secret. Even an empty header returns HTTP 400 before these operations
+use the step-up proof or access replay storage. Directory configuration changes
+without token rotation still support conditional retries with the same `If-Match`.
 
 ### Integrate application sign-in
 

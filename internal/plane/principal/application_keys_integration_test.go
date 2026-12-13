@@ -13,8 +13,32 @@ import (
 	"github.com/plystra/auth/internal/agent"
 	"github.com/plystra/auth/internal/application"
 	"github.com/plystra/auth/internal/requestinfo"
+	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/security"
+	"github.com/plystra/auth/internal/store"
 )
+
+func assertOneTimeKeyResponse(t *testing.T, st *store.Store, handler http.Handler, path, token string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	handler = route.MiddlewareWithIdempotency(route.Principal, handler, st, nil)
+	for _, key := range []string{"one-time-key", "one-time-key", ""} {
+		resp := requestApplicationKey(t, handler, http.MethodPost, path, token, body, key)
+		if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "VALIDATION_FAILED") ||
+			strings.Contains(resp.Body.String(), `"secret"`) || resp.Header().Get("Idempotency-Replayed") != "" {
+			t.Errorf("one-time key with Idempotency-Key returned an unexpected response (HTTP %d)", resp.Code)
+		}
+	}
+	var receipts int
+	if err := st.Pool.QueryRow(t.Context(), "SELECT count(*) FROM idempotency_keys WHERE path = $1", path).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("one-time key left %d receipts, error=%v", receipts, err)
+	}
+	// Rejected requests must leave the original step-up proof available.
+	response := requestApplicationKey(t, handler, http.MethodPost, path, token, body)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("expected uncached one-time key response, got HTTP %d", response.Code)
+	}
+	return response
+}
 
 func TestManagedAPIKeyCreateListRevokeThroughPrincipalHTTP(t *testing.T) {
 	ctx := context.Background()
@@ -47,10 +71,7 @@ func TestManagedAPIKeyCreateListRevokeThroughPrincipalHTTP(t *testing.T) {
 		t.Fatalf("API key creation without step-up = %d %s", denied.Code, denied.Body.String())
 	}
 	seedStepUpProof(t, st, tokens.SessionID, "applications.keys.create", request)
-	created := post()
-	if created.Code != http.StatusOK {
-		t.Fatalf("API key creation = %d %s", created.Code, created.Body.String())
-	}
+	created := assertOneTimeKeyResponse(t, st, handler, path, tokens.AccessToken, body)
 	var creation struct {
 		Data struct {
 			Key    application.ManagedKey `json:"key"`
@@ -88,7 +109,7 @@ func TestManagedAPIKeyCreateListRevokeThroughPrincipalHTTP(t *testing.T) {
 	}
 	listed := requestApplicationKey(t, handler, http.MethodGet, path, tokens.AccessToken, nil)
 	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), key.ID) || strings.Contains(listed.Body.String(), creation.Data.Secret) || strings.Contains(listed.Body.String(), `"secret"`) {
-		t.Fatalf("API key listing leaked secret or omitted key: %d %s", listed.Code, listed.Body.String())
+		t.Fatalf("API key listing leaked secret or omitted key: HTTP %d", listed.Code)
 	}
 	var storedHash []byte
 	var hashScheme string
@@ -314,10 +335,7 @@ func TestManagedAPIKeyRotationKeepsIndependentGraceWindowsAndRollsBackAuditFailu
 	}
 	proof := map[string]any{"application_id": appID, "key_id": created.ID}
 	seedStepUpProof(t, st, tokens.SessionID, "applications.keys.rotate", proof)
-	first := rotate()
-	if first.Code != http.StatusOK {
-		t.Fatalf("first rotation = %d %s", first.Code, first.Body.String())
-	}
+	first := assertOneTimeKeyResponse(t, st, handler, path, tokens.AccessToken, nil)
 	var firstResult struct {
 		Data struct {
 			Key    application.ManagedKey `json:"key"`
@@ -330,7 +348,7 @@ func TestManagedAPIKeyRotationKeepsIndependentGraceWindowsAndRollsBackAuditFailu
 	if firstResult.Data.Key.ID != created.ID || firstResult.Data.Secret == original.Value() ||
 		!strings.HasPrefix(firstResult.Data.Secret, created.Prefix+".") ||
 		strings.Contains(first.Body.String(), original.Value()) {
-		t.Fatalf("rotation returned unsafe key metadata: %s", first.Body.String())
+		t.Fatal("rotation returned unsafe key metadata")
 	}
 	for _, raw := range []string{original.Value(), firstResult.Data.Secret} {
 		if _, err := apps.AuthenticateKey(ctx, raw); err != nil {
@@ -407,10 +425,13 @@ func TestManagedAPIKeyRotationKeepsIndependentGraceWindowsAndRollsBackAuditFailu
 	}
 }
 
-func requestApplicationKey(t *testing.T, handler http.Handler, method, path, token string, body []byte) *httptest.ResponseRecorder {
+func requestApplicationKey(t *testing.T, handler http.Handler, method, path, token string, body []byte, keys ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(string(body)))
 	req.Header.Set("Authorization", "Bearer "+token)
+	for _, key := range keys {
+		req.Header.Add("Idempotency-Key", key)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -406,6 +406,60 @@ func TestIdempotencyValidatesCredentialBeforeReplayAndReusesCommittedResponse(t 
 	}
 }
 
+func TestPrincipalCredentialIssuanceBypassesReplayStore(t *testing.T) {
+	base := "/v1/applications/app_test/api-keys"
+	directories := "/v1/spaces/spc_test/directories"
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+		secret bool
+	}{
+		{http.MethodPost, base, "{}", true},
+		{http.MethodPost, base + "/key_test/rotate", "", true},
+		{http.MethodPost, base + "/key_test/revoke", "", false},
+		{http.MethodPut, base + "/key_test/grants", `{"grants":[]}`, false},
+		{http.MethodPost, "/v1/me/agents", "{}", true},
+		{http.MethodPost, "/v1/me/agents/mem_test/rotate", "", true},
+		{http.MethodPost, "/v1/me/agents/mem_test/stop", "", false},
+		{http.MethodPost, "/v1/me/factors", `{"kind":"totp"}`, true},
+		{http.MethodPost, "/v1/me/factors", `{"kind":"backup_code"}`, true},
+		{http.MethodPost, "/v1/me/factors", `{"kind":"passkey"}`, false},
+		{http.MethodPost, "/v1/me/factors/totp/setup", "{}", true},
+		{http.MethodPost, "/v1/me/factors/totp/confirm", "{}", false},
+		{http.MethodPost, directories, `{"name":"Directory"}`, true},
+		{http.MethodPatch, directories + "/dir_test", `{"rotate_token":true}`, true},
+		{http.MethodPatch, directories + "/dir_test", `{"name":"Updated","rotate_token":false}`, false},
+		{http.MethodPost, directories + "/dir_test/groups/g_test/grants", "{}", false},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			manager := &fakeIdempotencyManager{}
+			calls := 0
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := readRequestBody(r)
+				if err != nil || string(body) != tc.body {
+					t.Fatal("idempotency check changed the request")
+				}
+				managerHandler(&calls).ServeHTTP(w, r)
+			})
+			handler := MiddlewareWithIdempotency(Principal, next, manager, nil)
+			for i := 0; i < 2; i++ {
+				request := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+				request.Header.Set("Idempotency-Key", "credential-key")
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				if tc.secret {
+					if response.Code != http.StatusBadRequest || calls != 0 || manager.begins != 0 {
+						t.Fatal("credential issuance reached the handler or replay store")
+					}
+				} else if response.Code != http.StatusCreated || calls != 1 || manager.begins != i+1 {
+					t.Fatal("non-secret mutation lost replay support")
+				}
+			}
+		})
+	}
+}
+
 func TestServerDecisionsRejectIdempotencyKeys(t *testing.T) {
 	for _, path := range []string{
 		"/server/v1/authz/check", "/server/v1/authz/batch-check", "/server/v1/authz/explain", "/server/v1/tokens/introspect",

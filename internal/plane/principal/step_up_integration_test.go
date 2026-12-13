@@ -14,6 +14,7 @@ import (
 	"github.com/plystra/auth/internal/account"
 	"github.com/plystra/auth/internal/agent"
 	"github.com/plystra/auth/internal/apierr"
+	"github.com/plystra/auth/internal/enterprise"
 	"github.com/plystra/auth/internal/factor"
 	"github.com/plystra/auth/internal/route"
 	"github.com/plystra/auth/internal/secret"
@@ -223,6 +224,98 @@ func TestBackupCodeFactorEndpointRequiresStepUpAndReturnsCodesOnce(t *testing.T)
 	} else {
 		assertPrincipalError(t, err, "STEP_UP_REQUIRED")
 	}
+}
+
+func TestPrincipalOneTimeCredentialsRejectReplayBeforeStepUp(t *testing.T) {
+	ctx := t.Context()
+	st, authz, actor, spaceID, sessions, signer := newPrincipalFixture(t)
+	seedTestInlineGrant(t, st, spaceID, actor.ID, actor.ID, "auth.agents:create")
+	factors := &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32)), StepUp: sessions}
+	sessions.Factors = factors
+	tokens, err := sessions.CreateForMember(ctx, "usr_principal_actor", actor.ID, nil, "test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := &API{
+		Authorization: authz, Sessions: sessions, Signer: signer, Factors: factors,
+		Accounts:   &account.Service{Store: st},
+		Agents:     &agent.Service{Store: st, StepUp: sessions},
+		Enterprise: &enterprise.Service{Store: st, Authorization: authz, StepUp: sessions},
+	}
+	mux := http.NewServeMux()
+	api.Register(humago.New(mux, route.HumaConfig("one-time credentials", "1.0.0")))
+	handler := route.MiddlewareWithIdempotency(route.Principal, mux, st, nil)
+	issue := func(t *testing.T, method, path, body, version, operation string, proof map[string]any, field string) []byte {
+		t.Helper()
+		seedStepUpProof(t, st, tokens.SessionID, operation, proof)
+		send := func(keys ...string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+			req.Header.Set("Content-Type", "application/json")
+			if version != "" {
+				req.Header.Set("If-Match", version)
+			}
+			for _, key := range keys {
+				req.Header.Add("Idempotency-Key", key)
+			}
+			out := httptest.NewRecorder()
+			handler.ServeHTTP(out, req)
+			return out
+		}
+		for _, key := range []string{"same", "same", ""} {
+			got := send(key)
+			if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "VALIDATION_FAILED") ||
+				strings.Contains(got.Body.String(), field) || got.Header().Get("Idempotency-Replayed") != "" {
+				t.Errorf("%s with a replay key returned an unexpected response (HTTP %d)", operation, got.Code)
+			}
+		}
+		var count int
+		if err := st.Pool.QueryRow(ctx, "SELECT count(*) FROM idempotency_keys WHERE path = $1", path).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s created %d replay receipts, error=%v", operation, count, err)
+		}
+		got := send()
+		if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), field) || got.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s did not issue a credential with the original proof (HTTP %d)", operation, got.Code)
+		}
+		return got.Body.Bytes()
+	}
+	t.Run("agent", func(t *testing.T) {
+		body := issue(t, "POST", "/v1/me/agents", `{"name":"automation"}`, "", "me.agents.create",
+			map[string]any{"name": "automation", "source": "", "expires_at": nil}, `"agent_key"`)
+		var created agentCreatedOutput
+		if err := json.Unmarshal(body, &created.Body); err != nil {
+			t.Fatal(err)
+		}
+		id := created.Body.Data.Agent.ID
+		issue(t, "POST", "/v1/me/agents/"+id+"/rotate", "", "", "me.agents.rotate",
+			map[string]any{"agent_id": id}, `"agent_key"`)
+	})
+	t.Run("directory", func(t *testing.T) {
+		path := "/v1/spaces/" + spaceID + "/directories"
+		body := issue(t, "POST", path, `{"name":"Workforce"}`, "", "directories.create",
+			map[string]any{"operation": "directories.create", "space_id": spaceID, "name": "Workforce",
+				"sso_connection_id": nil, "sso_identity_claim": nil}, `"token"`)
+		var created directoryOutput
+		if err := json.Unmarshal(body, &created.Body); err != nil {
+			t.Fatal(err)
+		}
+		id := created.Body.Data.ID
+		issue(t, "PATCH", path+"/"+id, `{"rotate_token":true}`, `W/"1"`, "directories.update",
+			map[string]any{"operation": "directories.update", "space_id": spaceID, "directory_id": id, "name": "",
+				"rotate_token": true, "version": int64(1), "sso_connection_id": nil, "sso_identity_claim": nil}, `"token"`)
+	})
+	t.Run("backup_codes", func(t *testing.T) {
+		issue(t, "POST", "/v1/me/factors", `{"kind":"backup_code"}`, "", "me.factors.create",
+			map[string]any{"kind": "backup_code"}, `"codes"`)
+	})
+	t.Run("totp_setup", func(t *testing.T) {
+		issue(t, "POST", "/v1/me/factors/totp/setup", `{"name":"phone"}`, "", "me.factors.create",
+			map[string]any{"kind": "totp", "name": "phone"}, `"secret"`)
+	})
+	t.Run("totp", func(t *testing.T) {
+		issue(t, "POST", "/v1/me/factors", `{"kind":"totp","name":"laptop"}`, "", "me.factors.create",
+			map[string]any{"kind": "totp", "name": "laptop"}, `"secret"`)
+	})
 }
 
 func TestBackupCodeFactorHTTPRoutesUseDocumentedUserSurface(t *testing.T) {

@@ -415,7 +415,7 @@ func middlewareWithAudit(p Plane, next http.Handler, originPolicy OriginPolicy, 
 				return
 			}
 		}
-		if err := checkOAuthSecretIdempotency(request, p); err != nil {
+		if err := checkPrincipalIdempotency(request, p); err != nil {
 			writeRouteError(w, ctx, err)
 			return
 		}
