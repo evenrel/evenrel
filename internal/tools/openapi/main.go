@@ -35,9 +35,33 @@ func main() {
 func build(register func(huma.API)) *huma.OpenAPI {
 	mux := http.NewServeMux()
 	api := humago.New(mux, route.HumaConfig("EvenRel", "1.0.0"))
+	// All three EvenRel listeners enforce limits before dispatch. The
+	// separately served Invoice SaaS does not use that middleware.
+	doc := api.OpenAPI()
+	doc.Components.Responses = map[string]*huma.Response{
+		"RateLimited": {
+			Description: "Too many requests. Wait for the indicated number of seconds before trying again.",
+			Headers: map[string]*huma.Param{
+				"Retry-After": {
+					Description: "Seconds remaining in the charged window, rounded up. Zero if the window has already closed.",
+					Required:    true,
+					Schema:      &huma.Schema{Type: huma.TypeString, Pattern: "^[0-9]+$"},
+				},
+			},
+			Content: map[string]*huma.MediaType{
+				"application/json": {Schema: &huma.Schema{
+					Type: huma.TypeObject, Required: []string{"error"},
+					Properties: map[string]*huma.Schema{"error": {Ref: "#/components/schemas/Error"}},
+				}},
+			},
+		},
+	}
+	doc.OnAddOperation = append(doc.OnAddOperation, func(_ *huma.OpenAPI, op *huma.Operation) {
+		op.Responses["429"] = &huma.Response{Ref: "#/components/responses/RateLimited"}
+	})
 	register(api)
 	protocol.HTTP{Issuer: "https://auth.plystra.com"}.Register(mux)
-	return api.OpenAPI()
+	return doc
 }
 func write(name string, v any) {
 	b, e := json.MarshalIndent(v, "", "  ")

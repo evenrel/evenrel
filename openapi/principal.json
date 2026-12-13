@@ -1,5 +1,35 @@
 {
   "components": {
+    "responses": {
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "Too many requests. Wait for the indicated number of seconds before trying again.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds remaining in the charged window, rounded up. Zero if the window has already closed.",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "AcceptInvitationInputBody": {
         "additionalProperties": false,
@@ -614,12 +644,30 @@
         ],
         "type": "object"
       },
-      "AuthorizationDataOutputListInstallationBody": {
+      "AuthorizationDataOutputListInstallableApplicationBody": {
         "additionalProperties": false,
         "properties": {
           "data": {
             "items": {
-              "$ref": "#/components/schemas/Installation"
+              "$ref": "#/components/schemas/InstallableApplication"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
+      "AuthorizationDataOutputListInstallationReviewBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/InstallationReview"
             },
             "type": [
               "array",
@@ -2261,6 +2309,43 @@
         ],
         "type": "object"
       },
+      "InstallableApplication": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "manifest_etag": {
+            "description": "Quoted strong ETag bound to this application, target Space, scope, group and published manifest. Send unchanged as If-Match when installing.",
+            "type": "string"
+          },
+          "manifest_permissions": {
+            "description": "Complete published permissions requested by a new installation.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "public"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "visibility",
+          "manifest_permissions",
+          "manifest_etag"
+        ],
+        "type": "object"
+      },
       "Installation": {
         "additionalProperties": false,
         "properties": {
@@ -2303,6 +2388,73 @@
           }
         },
         "required": [
+          "id",
+          "application_id",
+          "application_name",
+          "space_id",
+          "member_id",
+          "scope",
+          "approved_permissions",
+          "status",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "InstallationReview": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor_group_id": {
+            "type": "string"
+          },
+          "application_id": {
+            "type": "string"
+          },
+          "application_name": {
+            "type": "string"
+          },
+          "approvable_permissions": {
+            "description": "Published permissions not yet approved for this installation. Approval requires authority over the entire delta.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "approved_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "manifest_etag": {
+            "description": "Quoted strong ETag for this installation's published and approved permissions. Send unchanged as If-Match when approving.",
+            "type": "string"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "space_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approvable_permissions",
+          "manifest_etag",
           "id",
           "application_id",
           "application_name",
@@ -3222,6 +3374,13 @@
           "status": {
             "type": "string"
           },
+          "token_endpoint_auth_method": {
+            "enum": [
+              "none",
+              "client_secret_basic"
+            ],
+            "type": "string"
+          },
           "visibility": {
             "type": "string"
           }
@@ -3231,6 +3390,7 @@
           "space_id",
           "name",
           "client_id",
+          "token_endpoint_auth_method",
           "redirect_uris",
           "manifest_permissions",
           "human_oidc_enabled",
@@ -3379,6 +3539,10 @@
             "type": "string"
           },
           "token_endpoint_auth_method": {
+            "enum": [
+              "none",
+              "client_secret_basic"
+            ],
             "type": "string"
           },
           "visibility": {
@@ -3386,11 +3550,11 @@
           }
         },
         "required": [
-          "token_endpoint_auth_method",
           "id",
           "space_id",
           "name",
           "client_id",
+          "token_endpoint_auth_method",
           "redirect_uris",
           "manifest_permissions",
           "human_oidc_enabled",
@@ -4196,6 +4360,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4240,6 +4407,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -4293,6 +4463,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -4357,6 +4530,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4410,6 +4586,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4462,6 +4641,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -4537,6 +4719,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4573,6 +4758,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -4619,6 +4807,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4664,6 +4855,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4702,6 +4896,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4739,6 +4936,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -4794,6 +4994,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4848,6 +5051,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4899,6 +5105,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -4969,6 +5178,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5038,6 +5250,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5099,6 +5314,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5162,6 +5380,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5214,6 +5435,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5251,6 +5475,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5290,6 +5517,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5327,6 +5557,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5374,6 +5607,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5430,6 +5666,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5476,6 +5715,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5514,6 +5756,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5551,6 +5796,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5599,6 +5847,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5646,6 +5897,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5682,6 +5936,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5728,6 +5985,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5764,6 +6024,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5810,6 +6073,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5854,6 +6120,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -5910,6 +6179,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5954,6 +6226,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6000,6 +6275,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6036,6 +6314,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6081,6 +6362,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6129,6 +6413,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6176,6 +6463,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6221,6 +6511,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6258,6 +6551,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6294,6 +6590,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6340,6 +6639,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6377,6 +6679,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6413,6 +6718,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6458,6 +6766,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6514,6 +6825,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6566,6 +6880,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6613,6 +6930,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6658,6 +6978,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6702,6 +7025,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6775,6 +7101,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6819,6 +7148,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -6873,6 +7205,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6926,6 +7261,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6938,6 +7276,163 @@
           }
         },
         "summary": "assignment_rights.revoke"
+      }
+    },
+    "/v1/spaces/{id}/audit-exports": {
+      "get": {
+        "operationId": "audit_logs.export",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "group_id",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "member_id",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "decision_id",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "request_id",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UTF-8 attachment format. Each CSV page includes its header.",
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "description": "UTF-8 attachment format. Each CSV page includes its header.",
+              "enum": [
+                "csv",
+                "jsonl"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Type": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Next-Cursor": {
+                "schema": {
+                  "description": "Pass this value as cursor with the same filters to download the next page. Absent on the last page.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "audit_logs.export"
       }
     },
     "/v1/spaces/{id}/audit-logs": {
@@ -7037,6 +7532,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7081,6 +7579,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7133,6 +7634,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7193,6 +7697,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7260,6 +7767,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7335,6 +7845,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7417,6 +7930,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7495,6 +8011,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7546,6 +8065,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7614,6 +8136,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7673,6 +8198,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7756,6 +8284,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7815,6 +8346,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -7882,6 +8416,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7935,6 +8472,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -7987,6 +8527,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8043,6 +8586,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8095,6 +8641,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8157,6 +8706,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8215,6 +8767,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8279,6 +8834,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8291,6 +8849,80 @@
           }
         },
         "summary": "groups.move"
+      }
+    },
+    "/v1/spaces/{id}/installable-applications": {
+      "get": {
+        "operationId": "installable_applications.list",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "default": "space",
+              "enum": [
+                "space",
+                "space_tree",
+                "group",
+                "group_tree"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required only for group and group_tree.",
+            "explode": false,
+            "in": "query",
+            "name": "anchor_group_id",
+            "schema": {
+              "description": "Required only for group and group_tree.",
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationDataOutputListInstallableApplicationBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "installable_applications.list"
       }
     },
     "/v1/spaces/{id}/installations": {
@@ -8318,11 +8950,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AuthorizationDataOutputListInstallationBody"
+                  "$ref": "#/components/schemas/AuthorizationDataOutputListInstallationReviewBody"
                 }
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8354,6 +8989,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Single manifest_etag from the installable applications list. A stale or malformed value returns 412. Omit for unconditional installation.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Single manifest_etag from the installable applications list. A stale or malformed value returns 412. Omit for unconditional installation.",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -8376,6 +9020,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8417,6 +9064,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Single manifest_etag from the installation list. A stale or malformed value returns 412. Omit for unconditional approval.",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "description": "Single manifest_etag from the installation list. A stale or malformed value returns 412. Omit for unconditional approval.",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8429,6 +9085,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8483,6 +9142,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8536,6 +9198,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8588,6 +9253,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8643,6 +9311,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8701,6 +9372,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8761,6 +9435,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8832,6 +9509,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8884,6 +9564,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -8938,6 +9621,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -8991,6 +9677,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9043,6 +9732,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -9112,6 +9804,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9180,6 +9875,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9224,6 +9922,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -9277,6 +9978,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -9341,6 +10045,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9392,6 +10099,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -9460,6 +10170,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -9519,6 +10232,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -9584,6 +10300,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -9666,6 +10385,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {

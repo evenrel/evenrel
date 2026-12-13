@@ -274,6 +274,53 @@ func TestGeneratedOpenAPIDocumentsAreCommitted(t *testing.T) {
 	}
 }
 
+func TestGeneratedOpenAPIRateLimits(t *testing.T) {
+	for _, name := range []string{"principal", "server", "ops"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join(repositoryRoot(t), "openapi", name+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			type reference struct {
+				Ref string `json:"$ref"`
+			}
+			type response struct {
+				Headers map[string]struct {
+					Required bool
+					Schema   struct{ Type, Pattern string }
+				}
+				Content map[string]struct {
+					Schema struct {
+						Required   []string
+						Properties map[string]reference
+					}
+				}
+			}
+			var doc struct {
+				Components struct{ Responses map[string]response }
+				Paths      map[string]map[string]struct{ Responses map[string]reference }
+			}
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			limited := doc.Components.Responses["RateLimited"]
+			header := limited.Headers["Retry-After"]
+			body := limited.Content["application/json"].Schema
+			if !header.Required || header.Schema.Type != "string" || header.Schema.Pattern != "^[0-9]+$" ||
+				len(body.Required) != 1 || body.Required[0] != "error" || body.Properties["error"].Ref != "#/components/schemas/Error" {
+				t.Fatal("the rate limit response needs Retry-After seconds and the standard error envelope")
+			}
+			for path, methods := range doc.Paths {
+				for method, operation := range methods {
+					if operation.Responses["429"].Ref != "#/components/responses/RateLimited" {
+						t.Errorf("%s %s does not declare its transport limit", method, path)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestSQLCUsesMigrationSchemaAndGeneratedDBOutput(t *testing.T) {
 	root := repositoryRoot(t)
 	config, err := os.ReadFile(filepath.Join(root, "sqlc.yaml"))

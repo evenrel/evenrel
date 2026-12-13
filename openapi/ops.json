@@ -1,5 +1,35 @@
 {
   "components": {
+    "responses": {
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "Too many requests. Wait for the indicated number of seconds before trying again.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds remaining in the charged window, rounded up. Zero if the window has already closed.",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "AcceptedOutputBody": {
         "additionalProperties": false,
@@ -795,6 +825,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -850,6 +883,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -894,6 +930,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -940,6 +979,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -952,6 +994,137 @@
           }
         },
         "summary": "ops.applications.suspend"
+      }
+    },
+    "/ops/v1/audit-exports": {
+      "get": {
+        "operationId": "ops.audit.export",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "request_id",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "user_id",
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UTF-8 attachment format. Each CSV page includes its header.",
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "description": "UTF-8 attachment format. Each CSV page includes its header.",
+              "enum": [
+                "csv",
+                "jsonl"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Type": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Next-Cursor": {
+                "schema": {
+                  "description": "Pass this value as cursor with the same filters to download the next page. Absent on the last page.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "ops.audit.export"
       }
     },
     "/ops/v1/audit-logs": {
@@ -1025,6 +1198,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1073,6 +1249,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1109,6 +1288,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1157,6 +1339,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1193,6 +1378,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1238,6 +1426,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1294,6 +1485,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1339,6 +1533,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1375,6 +1572,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1421,6 +1621,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1457,6 +1660,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1503,6 +1709,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1547,6 +1756,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1593,6 +1805,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1637,6 +1852,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {

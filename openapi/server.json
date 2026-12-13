@@ -1,5 +1,35 @@
 {
   "components": {
+    "responses": {
+      "RateLimited": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "properties": {
+                "error": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              },
+              "required": [
+                "error"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "description": "Too many requests. Wait for the indicated number of seconds before trying again.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds remaining in the charged window, rounded up. Zero if the window has already closed.",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9]+$",
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "ApprovalCreateInputBody": {
         "additionalProperties": false,
@@ -752,6 +782,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -798,6 +831,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -846,6 +882,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -893,6 +932,9 @@
             },
             "description": "OK"
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -939,6 +981,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1005,6 +1050,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "default": {
             "content": {
               "application/json": {
@@ -1048,6 +1096,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
@@ -1095,6 +1146,9 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "default": {
             "content": {
