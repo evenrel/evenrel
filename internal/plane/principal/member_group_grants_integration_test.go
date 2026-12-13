@@ -335,6 +335,104 @@ func TestMemberGroupGrantUsesDescendantAnchorSpaceAndItsEnvelope(t *testing.T) {
 	}
 }
 
+func TestMePermissionsReportsOnlyVisibleEffectiveGrantSources(t *testing.T) {
+	ctx := t.Context()
+	f := newGroupRemovalFixture(t)
+	const permission = "auth.members:manage"
+	seedTestInlineGrant(t, f.store, f.spaceID, f.owner.ID, f.target.ID, "self:read")
+	tokens, err := f.sessions.CreateForMember(ctx, "usr_principal_actor", f.target.ID, nil, "test", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := f.authz.CreateRole(ctx, f.owner.ID, f.spaceID, "Project managers", "", []string{permission})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := f.authz.CreateGrant(ctx, f.owner.ID, f.spaceID, f.target.ID, role.ID, "space", f.spaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inherited, err := f.authz.CreateGroupGrant(ctx, f.owner.ID, f.spaceID, "grp_remove_root", authorization.GrantInput{
+		RoleID: role.ID, Scope: "space", AnchorSpaceID: f.spaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := f.authz.CreateGroupGrant(ctx, f.owner.ID, f.spaceID, "grp_remove_a", authorization.GrantInput{
+		Permissions: []string{permission}, Scope: "space", AnchorSpaceID: f.spaceID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(ctx context.Context) map[string]authorization.PermissionSource {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/me/permissions", nil)
+		req.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+		response := httptest.NewRecorder()
+		f.handler.ServeHTTP(response, req)
+		var result PermissionsOutput
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &result.Body) != nil {
+			t.Fatalf("permission display returned HTTP %d", response.Code)
+		}
+		seen := make(map[string]authorization.PermissionSource)
+		matches := 0
+		for _, item := range result.Body.Data {
+			if item.Permission != permission || item.Scope != "space" || item.Anchor != f.spaceID {
+				continue
+			}
+			matches++
+			previous := ""
+			for _, source := range item.Sources {
+				if source.GrantID <= previous {
+					t.Fatal("grant sources were duplicated or unsorted")
+				}
+				seen[source.GrantID] = source
+				previous = source.GrantID
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("displayed %d rows for the same permission and scope", matches)
+		}
+		return seen
+	}
+	if len(read(ctx)) != 0 {
+		t.Fatal("a member without grant access received grant identifiers")
+	}
+	if _, err := f.authz.CreateMemberGroupGrant(ctx, f.owner.ID, f.spaceID, f.target.ID, authorization.GrantInput{
+		Permissions: []string{"auth.grants:assign"}, Scope: "group", AnchorGroupID: "grp_remove_a",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if visible := read(ctx); len(visible) != 1 || visible[local.ID].Kind != "group" || visible[local.ID].GroupID != "grp_remove_a" {
+		t.Fatalf("restricted grant viewer saw unexpected sources: %+v", visible)
+	}
+	seedTestInlineGrant(t, f.store, f.spaceID, f.owner.ID, f.target.ID, "auth.grants:assign")
+	if visible := read(ctx); len(visible) != 3 || visible[direct.ID].RoleID != "" || visible[inherited.ID].Role != "" {
+		t.Fatal("the grant viewer saw restricted role details or lost an accessible grant")
+	}
+	seedTestInlineGrant(t, f.store, f.spaceID, f.owner.ID, f.target.ID, "auth.roles:manage")
+	visible := read(ctx)
+	if len(visible) != 3 || visible[direct.ID].Kind != "direct" || visible[direct.ID].GroupID != "" ||
+		visible[direct.ID].RoleID != role.ID || visible[direct.ID].Role != role.Name ||
+		visible[inherited.ID].Kind != "group" || visible[inherited.ID].GroupID != "grp_remove_root" ||
+		visible[inherited.ID].RoleID != role.ID || visible[local.ID].RoleID != "" {
+		t.Fatalf("incorrect visible direct, inherited or inline grant: %+v", visible)
+	}
+	restricted := authorization.WithTokenScopes(ctx, f.target.ID, []string{"self:read", permission, "auth.grants:assign", "auth.roles:manage"})
+	if len(read(restricted)) != 0 {
+		t.Fatal("a restricted token received grant sources")
+	}
+	if err := f.authz.RevokeGrant(ctx, f.owner.ID, f.spaceID, direct.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Pool.Exec(ctx, `INSERT INTO group_envelopes (group_id) VALUES ('grp_remove_a')`); err != nil {
+		t.Fatal(err)
+	}
+	if visible := read(ctx); len(visible) != 1 || visible[inherited.ID].GroupID != "grp_remove_root" {
+		t.Fatalf("revoked or dormant grant leaked through a matching grant: %+v", visible)
+	}
+}
+
 func TestMemberGroupGrantRejectsInvalidFactsAndRollsBackAuditFailure(t *testing.T) {
 	ctx := context.Background()
 	f := newGroupRemovalFixture(t)

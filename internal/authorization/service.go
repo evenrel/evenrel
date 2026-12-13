@@ -471,10 +471,19 @@ type Grant struct {
 // granted to a member and usable in the listed scope. It is never used as an
 // authorization input; every operation still calls Check.
 type EffectivePermission struct {
-	Permission string `json:"permission"`
-	Scope      string `json:"scope"`
-	Anchor     string `json:"anchor,omitempty"`
-	Role       string `json:"role,omitempty"`
+	Permission string             `json:"permission"`
+	Scope      string             `json:"scope"`
+	Anchor     string             `json:"anchor,omitempty"`
+	Role       string             `json:"role,omitempty"`
+	Sources    []PermissionSource `json:"sources,omitempty" doc:"Only grants this human member may inspect. Omission does not mean no grants exist."`
+}
+
+type PermissionSource struct {
+	Kind    string `json:"kind" enum:"direct,group"`
+	GrantID string `json:"grant_id"`
+	GroupID string `json:"group_id,omitempty" doc:"Group receiving the grant, distinct from the resource anchor."`
+	RoleID  string `json:"role_id,omitempty"`
+	Role    string `json:"role,omitempty"`
 }
 
 var administratorPermissions = []string{
@@ -1954,24 +1963,44 @@ func (s *Service) Assignments(ctx context.Context, memberID string) ([]engine.As
 // ListEffectivePermissionsTx evaluates each anchor in its own Space. The
 // caller checks session admission there before a grant can be displayed.
 func (s *Service) ListEffectivePermissionsTx(ctx context.Context, q *db.Queries, member Member, admit func(string) (bool, error)) ([]EffectivePermission, error) {
-	assignments, _, err := assignmentsQueriesWithMemberSpace(ctx, q, member.ID, member.SpaceID, "")
+	rows, err := q.ListMemberAssignments(ctx, db.ListMemberAssignmentsParams{MemberID: pgtype.Text{String: member.ID, Valid: true}})
 	if err != nil {
 		return nil, err
 	}
+	sources, err := s.visiblePermissionSources(ctx, q, member, rows)
+	if err != nil {
+		return nil, err
+	}
+	envelopes := newEnvelopeFacts(q)
 	out := make([]EffectivePermission, 0)
-	seen := make(map[string]struct{})
+	type displayKey struct{ permission, scope, anchor string }
+	index := make(map[displayKey]int)
 	admitted := map[string]bool{member.SpaceID: true}
-	for _, assignment := range assignments {
-		for _, permission := range assignment.Envelope {
-			request := CheckRequest{MemberID: member.ID, Permission: permission, ResourceSpace: member.SpaceID}
-			switch assignment.Scope.Kind {
+	for _, row := range rows {
+		// Check every source's own envelopes. Another grant can allow the same
+		// permission at this anchor while this particular source is dormant.
+		permitted, err := envelopes.permitsAssignment(ctx, row, member.SpaceID)
+		if err != nil {
+			return nil, err
+		}
+		if !permitted {
+			continue
+		}
+		key := displayKey{row.PermissionKey, row.Scope, row.AnchorSpaceID.String}
+		if row.AnchorGroupID.Valid {
+			key.anchor = row.AnchorGroupID.String
+		}
+		i, exists := index[key]
+		if !exists {
+			request := CheckRequest{MemberID: member.ID, Permission: key.permission, ResourceSpace: member.SpaceID}
+			switch key.scope {
 			case "self":
 				request.ResourceOwner = member.ID
 			case "space", "space_tree":
-				request.ResourceSpace = assignment.Scope.Anchor
+				request.ResourceSpace = key.anchor
 			case "group", "group_tree":
-				request.ResourceGroup = assignment.Scope.Anchor
-				request.ResourceSpace, err = q.GetGroupSpaceForAuthorization(ctx, db.GetGroupSpaceForAuthorizationParams{ID: assignment.Scope.Anchor})
+				request.ResourceGroup = key.anchor
+				request.ResourceSpace, err = q.GetGroupSpaceForAuthorization(ctx, db.GetGroupSpaceForAuthorizationParams{ID: key.anchor})
 				if errors.Is(err, pgx.ErrNoRows) {
 					continue
 				}
@@ -1995,12 +2024,15 @@ func (s *Service) ListEffectivePermissionsTx(ctx context.Context, q *db.Queries,
 			if decision.Effect != engine.Allow {
 				continue
 			}
-			key := permission + "\x00" + assignment.Scope.Kind + "\x00" + assignment.Scope.Anchor
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			out = append(out, EffectivePermission{Permission: permission, Scope: assignment.Scope.Kind, Anchor: assignment.Scope.Anchor, Role: assignment.Role})
+			i = len(out)
+			index[key] = i
+			out = append(out, EffectivePermission{Permission: key.permission, Scope: key.scope, Anchor: key.anchor, Role: row.RoleName})
+		}
+		out[i].Role = min(out[i].Role, row.RoleName)
+		// ListMemberAssignments orders by grant ID and permission. Its recursive
+		// UNION also merges paths to an ancestor shared by multiple memberships.
+		if source, ok := sources[row.GrantID]; ok {
+			out[i].Sources = append(out[i].Sources, source)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

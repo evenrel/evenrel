@@ -348,6 +348,7 @@ func TestMePermissionsEndpointUsesEffectiveEngineDecisionsForHumanAndAgent(t *te
 		t.Fatal(err)
 	}
 	seedTestInlineGrant(t, st, spaceID, owner.ID, created.ID, "self:read")
+	seedTestInlineGrant(t, st, spaceID, owner.ID, created.ID, "auth.grants:assign")
 	humanTokens, err := sessions.CreateForMember(ctx, "usr_principal_actor", owner.ID, nil, "test", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -364,9 +365,14 @@ func TestMePermissionsEndpointUsesEffectiveEngineDecisionsForHumanAndAgent(t *te
 		}
 		found := false
 		for _, permission := range out.Body.Data {
+			if name == "agent" && len(permission.Sources) != 0 {
+				t.Fatal("Agent received grant source details")
+			}
 			if permission.Permission == "self:read" && permission.Scope == "space" && permission.Anchor == spaceID {
+				if name == "human" && (len(permission.Sources) == 0 || permission.Sources[0].GrantID == "") {
+					t.Fatal("administrator lost own grant source")
+				}
 				found = true
-				break
 			}
 		}
 		if !found {

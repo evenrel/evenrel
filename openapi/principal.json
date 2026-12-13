@@ -1912,6 +1912,16 @@
           },
           "scope": {
             "type": "string"
+          },
+          "sources": {
+            "description": "Only grants this human member may inspect. Omission does not mean no grants exist.",
+            "items": {
+              "$ref": "#/components/schemas/PermissionSource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3365,6 +3375,36 @@
         },
         "required": [
           "data"
+        ],
+        "type": "object"
+      },
+      "PermissionSource": {
+        "additionalProperties": false,
+        "properties": {
+          "grant_id": {
+            "type": "string"
+          },
+          "group_id": {
+            "description": "Group receiving the grant, distinct from the resource anchor.",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "direct",
+              "group"
+            ],
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "grant_id"
         ],
         "type": "object"
       },

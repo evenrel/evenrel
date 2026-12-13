@@ -27,6 +27,55 @@ type GrantPage struct {
 	NextCursor string
 }
 
+// visiblePermissionSources uses the grant list's recipient node, never the
+// resource anchor. Role details have their own Space-level read requirement.
+func (s *Service) visiblePermissionSources(ctx context.Context, q *db.Queries, member Member, rows []db.ListMemberAssignmentsRow) (map[string]PermissionSource, error) {
+	actor, ok := ctx.Value(humanActorKey{}).(humanActor)
+	if !ok || actor.userID == "" || actor.memberID != member.ID || member.Kind != "human" || tokenScopesFor(ctx, member.ID, nil) != nil {
+		return nil, nil
+	}
+	position, err := resourceGroupForMemberTx(ctx, q, member.ID, member.SpaceID)
+	if err != nil {
+		return nil, err
+	}
+	roles, err := s.CheckTx(ctx, q, CheckRequest{MemberID: member.ID, Permission: "auth.roles:manage", ResourceSpace: member.SpaceID})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]PermissionSource)
+	visible := make(map[string]bool)
+	for _, row := range rows {
+		if row.SpaceID != member.SpaceID {
+			continue
+		}
+		groupID := position
+		source := PermissionSource{Kind: "direct", GrantID: row.GrantID}
+		if row.GranteeGroupID.Valid {
+			groupID = row.GranteeGroupID.String
+			source.Kind, source.GroupID = "group", groupID
+		} else if row.GranteeMemberID.String != member.ID {
+			continue
+		}
+		if _, checked := visible[groupID]; !checked {
+			decision, err := s.CheckTx(ctx, q, CheckRequest{
+				MemberID: member.ID, Permission: "auth.grants:assign", ResourceSpace: member.SpaceID, ResourceGroup: groupID,
+			})
+			if err != nil {
+				return nil, err
+			}
+			visible[groupID] = decision.Effect == engine.Allow
+		}
+		if !visible[groupID] {
+			continue
+		}
+		if row.RoleID.Valid && roles.Effect == engine.Allow {
+			source.RoleID, source.Role = row.RoleID.String, row.RoleName
+		}
+		out[row.GrantID] = source
+	}
+	return out, nil
+}
+
 func (s *Service) ListGrants(ctx context.Context, actorID string, in GrantQuery) (GrantPage, error) {
 	if s == nil || s.Store == nil {
 		return GrantPage{}, apierr.New("UNAVAILABLE", "grant queries are unavailable")
