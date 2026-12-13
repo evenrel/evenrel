@@ -5,6 +5,10 @@ description: Build a management console for a self-hosted EvenRel deployment usi
 
 # Build a self-hosted EvenRel management console
 
+Use `plystra-auth init skills --project . --json` for offline recommendations.
+Choose `--task admin` for a new console or `--task both` when the project
+also integrates a business application. Bare `init` initializes a deployment.
+
 Start with the README and generated OpenAPI from the EvenRel revision deployed by the
 user. Select the endpoint and its stated operation, accepted subject, permission,
 and proof requirements before designing the workflow. If the Skill was installed
@@ -32,6 +36,31 @@ instance addresses, role names, and resource identifiers do not grant authority.
 Let EvenRel decide each operation and show its denial, step-up, or unavailable result.
 Retry a proof-bound request with the same operation and normalized target. Agent
 approvals, when supported for that operation, are distinct from human step-up.
+
+For a current Member's permissions, check `member_id`, `space_id` and
+`display_only` on `GET /v1/me/permissions`. Present the permission, scope and
+resource anchor together. Each visible entry in `sources` describes a direct or
+Group grant. A receiving Group can differ from the resource anchor. Missing
+source or role details indicate limited visibility. Use the principal session
+for governance and recheck the actual resource at execution.
+
+For a human approval, load the account inbox with `GET /v1/approvals`. Use
+`GET /v1/approvals?view=history` and `GET /v1/approvals/{id}` for the selected
+approving Member's recent requests and individual decisions. Review the
+delegation chain, action, target, request digest and justification before
+step-up. Show the 15-minute use window separately from the pending deadline.
+Consumption only records use of an approval. Require confirmation from the
+product before showing success.
+
+For installation changes, read `GET /v1/spaces/{id}/installations`. Check
+`approved_permissions` separately from `approvable_permissions`. Send the
+quoted `manifest_etag` unchanged as `If-Match` when approving additions with
+`PUT /v1/spaces/{id}/installations/{ins_id}/approvals`. For a suspended
+installation, use its `resume_etag` for conditional
+`POST /v1/spaces/{id}/installations/{ins_id}/resume`. Resuming keeps the
+approved set. Without a resume tag, a client requiring conditional recovery
+must keep that action unavailable. On HTTP 412, reload and review the current
+installation before retrying.
 
 Exclude one-time credentials from automatic retries. Omit `Idempotency-Key`
 for TOTP setup, backup code generation, Agent creation and key rotation, SCIM

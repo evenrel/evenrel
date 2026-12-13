@@ -79,7 +79,7 @@ func migrateCommand() *cobra.Command {
 	}}
 }
 func initCommand() *cobra.Command {
-	return &cobra.Command{Use: "init", Short: "initialize deployment defaults and create the bootstrap API key", RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "init", Short: "initialize deployment defaults and create the bootstrap API key", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		c, e := loadConfig()
 		if e != nil {
 			return e
@@ -96,6 +96,8 @@ func initCommand() *cobra.Command {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "default space: %s\ndefault application: %s\nbootstrap API key (shown once): %s\n", result.SpaceID, result.ApplicationID, result.APIKey)
 		return err
 	}}
+	cmd.AddCommand(initSkillsCommand())
+	return cmd
 }
 func doctorCommand() *cobra.Command {
 	return &cobra.Command{Use: "doctor", Short: "check configuration and database connectivity", RunE: func(cmd *cobra.Command, args []string) error {

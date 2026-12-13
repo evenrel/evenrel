@@ -14,6 +14,17 @@ workforce sign-in and directory provisioning.
 | Integrate a business application | Use the application integration Skill for sign-in, session handling and online authorization from the application backend. [Application integration Skill](skills/plystra-auth-app/SKILL.md) |
 | Build a self-hosted EvenRel management console | Use the management console Skill to connect deployment operations and Space governance to their respective APIs. [Management console Skill](skills/plystra-auth-admin/SKILL.md) |
 
+Run `plystra-auth init skills --project . --json` in the project you are
+integrating. The offline command recommends the guides above. It checks for
+Go, JavaScript, Python and Rust manifests and inspects paths in `openapi.json`
+and `openapi/{ops,server,principal}.json`. Each JSON contract is limited to
+2 MiB. Operations and Space administration paths suggest the console guide.
+Server and sign-in paths suggest the application guide. A recognized project
+without these paths defaults to the application guide. For a new project or
+a different intended task, specify `--task app`, `--task admin` or `--task both`.
+These explicit modes skip file detection. The command never installs files,
+contacts a server or initializes a database. Bare `init` initializes a deployment.
+
 The EvenRel runtime provides public HTTP APIs, a CLI, and hosted sign-in and consent on the
 principal listener. Use the management console Skill to build an administration UI for an
 EvenRel deployment. Deployment operations use an Operator session. Space governance uses

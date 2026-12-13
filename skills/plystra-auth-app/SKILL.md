@@ -5,6 +5,10 @@ description: Integrate a business application with EvenRel sign-in, session hand
 
 # Integrate a business application with EvenRel
 
+Use `plystra-auth init skills --project . --json` for offline recommendations.
+Choose `--task app` for a new application or `--task both` when also building
+a management console. Bare `init` initializes a deployment.
+
 Use the README and the generated principal and server OpenAPI files from the deployed
 EvenRel revision. If the Skill was installed separately, open these paths in the matching
 tag or commit of the [EvenRel repository](https://github.com/evenrel/evenrel).
@@ -33,7 +37,14 @@ with a Space-level `auth.authz:explain` key and installation. Provide one Member
 or token, an action, the resource with its Space, and ordered changes. Existing role
 and grant references also require `auth.grants:assign`. Inspect both traces, then
 apply approved changes through the management API and run a fresh online check.
-The preview neither consumes approval nor returns an execution decision ID.
+The preview keeps one-use approvals available and returns no execution
+decision ID. Label manually supplied resource facts as hypothetical.
+For a dedicated query application, verify `GET /server/v1/key` and
+`GET /server/v1/installations` against the configured application, customer
+Space, installation ID and grant limits. The key's Space identifies the
+publisher. A Member ID assertion requires explicit `allow_subject_assertion`.
+Simulate one human or Agent Member at a time in the resource Space. Check
+viewer access independently before making a query on someone else's behalf.
 
 Use a disposable development instance for checks. Verify a complete sign-in and a
 protected operation, including denied requests, revoked authority, service outages,
