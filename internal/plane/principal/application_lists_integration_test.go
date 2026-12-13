@@ -465,14 +465,6 @@ func TestApplicationListsHTTPRechecksAuthorityAfterWaiting(t *testing.T) {
 					kind = "agent"
 				}
 				f := newApplicationListsFixture(t, kind)
-				expiresAt := time.Now().UTC().Add(3 * time.Second)
-				if change == "expires_after_node_wait" {
-					if err := f.store.InTx(ctx, func(q *db.Queries) error {
-						return q.BindUserMember(ctx, db.BindUserMemberParams{UserID: f.userID, MemberID: f.actorID, ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}})
-					}); err != nil {
-						t.Fatal(err)
-					}
-				}
 				barrier, err := f.store.BeginIdempotency(ctx)
 				if err != nil {
 					t.Fatal(err)
@@ -518,6 +510,17 @@ func TestApplicationListsHTTPRechecksAuthorityAfterWaiting(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
+				var expiresAt time.Time
+				if change == "expires_after_node_wait" {
+					// Start the window only once the node is locked. Both the SQL
+					// lookup and the service must see a live binding on entry.
+					if err := f.store.Pool.QueryRow(ctx, `UPDATE user_members
+						SET expires_at = GREATEST(clock_timestamp(), $3::timestamptz) + interval '3 seconds'
+						WHERE user_id=$1 AND member_id=$2 AND status='active' AND revoked_at IS NULL
+						RETURNING expires_at`, f.userID, f.actorID, time.Now().UTC()).Scan(&expiresAt); err != nil {
+						t.Fatal(err)
+					}
+				}
 				completed := make(chan error, 1)
 				var out *httptest.ResponseRecorder
 				go func() {
@@ -531,7 +534,10 @@ func TestApplicationListsHTTPRechecksAuthorityAfterWaiting(t *testing.T) {
 					}
 				}
 				if change == "expires_after_node_wait" {
-					timer := time.NewTimer(time.Until(expiresAt.Add(25 * time.Millisecond)))
+					if _, err := f.store.Pool.Exec(ctx, "SELECT pg_sleep_until($1::timestamptz)", expiresAt); err != nil {
+						t.Fatal(err)
+					}
+					timer := time.NewTimer(time.Until(expiresAt))
 					defer timer.Stop()
 					select {
 					case <-timer.C:
