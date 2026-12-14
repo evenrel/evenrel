@@ -1,0 +1,15 @@
+{
+  "api_version": "evenrel.plugin.v1",
+  "id": "example.login",
+  "version": "1.0.0",
+  "name": "Example",
+  "capability": "evenrel.user.authentication.v1",
+  "protocol": "oauth2",
+  "pkce": "S256",
+  "authorization_endpoint": "https://id.example.org/authorize",
+  "token_endpoint": "https://id.example.org/token",
+  "user_endpoint": "https://id.example.org/user",
+  "subject_field": "id",
+  "scopes": ["read:user"],
+  "allowed_hosts": ["id.example.org"]
+}
