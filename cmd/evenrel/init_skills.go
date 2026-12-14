@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/evenrel/evenrel/internal/apierr"
+	"github.com/evenrel/evenrel/plugin"
 	"github.com/spf13/cobra"
 )
 
@@ -52,7 +53,7 @@ func initSkillsCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&project, "project", ".", "trusted local project directory")
-	cmd.Flags().StringVar(&task, "task", "auto", "integration task: auto, app, admin, or both")
+	cmd.Flags().StringVar(&task, "task", "auto", "integration task: auto, app, plugin, admin, or both (app and admin)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "write the recommendations as JSON")
 	return cmd
 }
@@ -67,8 +68,8 @@ func skillInputFailure(advice string) *apierr.Error {
 }
 
 func recommendSkills(project, task string) (*skillReport, *apierr.Error) {
-	if task != "auto" && task != "app" && task != "admin" && task != "both" {
-		return nil, skillInputFailure("Choose --task auto, app, admin, or both.")
+	if task != "auto" && task != "app" && task != "plugin" && task != "admin" && task != "both" {
+		return nil, skillInputFailure("Choose --task auto, app, plugin, admin, or both.")
 	}
 	root, err := os.OpenRoot(project)
 	if err != nil {
@@ -77,15 +78,25 @@ func recommendSkills(project, task string) (*skillReport, *apierr.Error) {
 	defer func() { _ = root.Close() }()
 	report := &skillReport{Scope: "skill_recommendations", Markers: []string{}, Basis: "explicit_task"}
 	app, admin := task == "app" || task == "both", task == "admin" || task == "both"
+	extension := task == "plugin"
 	if task == "auto" {
 		report.Basis = "openapi_paths"
-		for _, name := range []string{"go.mod", "go.work", "package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "openapi.json", "openapi/ops.json", "openapi/server.json", "openapi/principal.json"} {
+		for _, name := range []string{"go.mod", "go.work", "package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "plugin.json", "openapi.json", "openapi/ops.json", "openapi/server.json", "openapi/principal.json"} {
 			info, err := root.Lstat(name)
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			if err != nil || !info.Mode().IsRegular() {
 				return nil, skillInputFailure("Use regular project manifests and OpenAPI files inside the project directory.")
+			}
+			if name == "plugin.json" {
+				var marker struct {
+					APIVersion string `json:"api_version"`
+				}
+				if readSkillDocument(root, name, plugin.MaxManifestSize, &marker) != nil || marker.APIVersion != plugin.APIVersion {
+					continue
+				}
+				extension = true
 			}
 			report.Markers = append(report.Markers, name)
 			if !strings.HasPrefix(name, "openapi") {
@@ -101,15 +112,23 @@ func recommendSkills(project, task string) (*skillReport, *apierr.Error) {
 			}
 		}
 		if len(report.Markers) == 0 {
-			return nil, skillInputFailure("Select a project with a supported manifest or specify --task app, admin, or both.")
+			return nil, skillInputFailure("Select a project with a supported manifest or specify --task app, plugin, admin, or both.")
 		}
-		if !app && !admin {
+		if extension {
+			report.Basis = "plugin_manifest"
+			if app || admin {
+				report.Basis = "plugin_manifest_and_openapi_paths"
+			}
+		} else if !app && !admin {
 			report.Basis = "application_default"
 			app = true
 		}
 	}
 	if app {
 		report.Recommended = append(report.Recommended, "evenrel-app")
+	}
+	if extension {
+		report.Recommended = append(report.Recommended, "evenrel-plugin")
 	}
 	if admin {
 		report.Recommended = append(report.Recommended, "evenrel-admin")
@@ -118,18 +137,24 @@ func recommendSkills(project, task string) (*skillReport, *apierr.Error) {
 }
 
 func skillContractPaths(root *os.Root, name string) (map[string]json.RawMessage, error) {
-	const limit = 2 << 20
-	file, err := root.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	var doc struct {
 		Paths map[string]json.RawMessage `json:"paths"`
 	}
-	if err != nil || len(data) > limit || json.Unmarshal(data, &doc) != nil || doc.Paths == nil {
+	if readSkillDocument(root, name, 2<<20, &doc) != nil || doc.Paths == nil {
 		return nil, errors.New("invalid local OpenAPI document")
 	}
 	return doc.Paths, nil
+}
+
+func readSkillDocument(root *os.Root, name string, limit int64, out any) error {
+	file, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return errors.New("invalid local project file")
+	}
+	return json.Unmarshal(data, out)
 }

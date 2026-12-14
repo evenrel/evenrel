@@ -86,6 +86,7 @@ func TestRepositoryModuleAndLayout(t *testing.T) {
 		"sdk/python",
 		"skills/evenrel-app",
 		"skills/evenrel-admin",
+		"skills/evenrel-plugin",
 	} {
 		if info, statErr := os.Stat(filepath.Join(root, directory)); statErr != nil || !info.IsDir() {
 			t.Errorf("required directory %q is missing", directory)
@@ -434,7 +435,7 @@ func TestIntegrationSkillsReferencePublishedOperations(t *testing.T) {
 		contracts[plane] = document.Paths
 	}
 	operation := regexp.MustCompile("`(GET|POST|PATCH|PUT|DELETE) (/[^`? ]+)(?:[?][^`]*)?`")
-	for _, skill := range []string{"evenrel-app", "evenrel-admin"} {
+	for _, skill := range []string{"evenrel-app", "evenrel-admin", "evenrel-plugin"} {
 		t.Run(skill, func(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(root, "skills", skill, "SKILL.md"))
 			if err != nil {

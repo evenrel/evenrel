@@ -22,6 +22,11 @@ separately, open these paths in the matching revision of the
   disposable instance. Use the operations API for supported directory, deployment,
   application review, and audit operations. Preserve private network admission, MFA,
   request-bound step-up, and each Operator's assigned capabilities.
+- **Authentication plugins.** Use `GET /ops/v1/plugins` for current revisions
+  and `POST /ops/v1/plugins` with the dedicated authentication capability and
+  an exact request-bound proof. Follow the [trust and installation guide](../../plugin/README.md).
+  Keep an independent local Operator account. Never derive trust from a display
+  name, an email match or the presence of a signature alone.
 - **Space governance.** Use a principal session that selects an active Member in the
   target instance. Use that session for its current Space and permitted Group scope.
   `GET /v1/me` supplies current account or Agent information, and active user

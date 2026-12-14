@@ -24,7 +24,8 @@ func runInit(t *testing.T, args ...string) (string, error) {
 
 func TestInitSkillsRecommendsFromLocalProject(t *testing.T) {
 	t.Setenv("EVENREL_DATABASE_URL", "")
-	const app, admin = "evenrel-app", "evenrel-admin"
+	const app, admin, extension = "evenrel-app", "evenrel-admin", "evenrel-plugin"
+	const manifest = `{"api_version":"evenrel.plugin.v1","name":"private-project-name"}`
 	const ops = `{"paths":{"/ops/v1/settings":{"get":{}}},"info":{"title":"private-project-name"}}`
 	const server = `{"paths":{"/server/v1/authz/check":{"post":{}}}}`
 	for _, test := range []struct {
@@ -38,6 +39,9 @@ func TestInitSkillsRecommendsFromLocalProject(t *testing.T) {
 		{"console", "auto", "openapi_paths", map[string]string{"openapi/ops.json": ops, "package.json": "{}"}, []string{admin}},
 		{"spaces", "auto", "openapi_paths", map[string]string{"openapi/principal.json": `{"paths":{"/v1/spaces/{id}/roles":{}}}`}, []string{admin}},
 		{"mixed", "auto", "openapi_paths", map[string]string{"openapi/ops.json": ops, "openapi/server.json": server}, []string{app, admin}},
+		{"plugin", "auto", "plugin_manifest", map[string]string{"plugin.json": manifest, "go.mod": "module example"}, []string{extension}},
+		{"plugin with ops", "auto", "plugin_manifest_and_openapi_paths", map[string]string{"plugin.json": manifest, "openapi/ops.json": ops}, []string{extension, admin}},
+		{"new plugin", "plugin", "explicit_task", nil, []string{extension}},
 		{"new", "both", "explicit_task", nil, []string{app, admin}},
 		{"explicit", "admin", "explicit_task", map[string]string{"openapi.json": "private-project-name"}, []string{admin}},
 		{"override", "app", "explicit_task", map[string]string{"openapi.json": ops}, []string{app}},

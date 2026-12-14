@@ -57,6 +57,7 @@ Keep application keys on the server. Verify the token, then ask EvenRel for a
 fresh decision before acting. Only an explicit allow authorizes the action.
 
 - [Integrate an application](skills/evenrel-app/SKILL.md) or [build a management console](skills/evenrel-admin/SKILL.md).
+- [Add a sign-in provider](plugin/README.md) or [build a plugin](skills/evenrel-plugin/SKILL.md).
 - [Connect an identity provider](docs/workforce.md) with OIDC or SAML and provision users with SCIM.
 - [Configure a deployment](.env.example) and review [upgrades and recovery](docs/operations.md) before going live.
 
