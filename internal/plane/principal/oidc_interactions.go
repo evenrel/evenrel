@@ -65,7 +65,7 @@ type oidcBrowserAuthenticateInput struct {
 	UserAgent string `header:"User-Agent"`
 	Body      struct {
 		Password   secret.String   `json:"password,omitempty"`
-		MFACode    secret.String   `json:"mfa_code,omitempty" minLength:"6" maxLength:"6"`
+		MFACode    secret.String   `json:"mfa_code,omitempty" minLength:"6" maxLength:"12"`
 		Credential json.RawMessage `json:"credential,omitempty"`
 	}
 }
@@ -86,6 +86,7 @@ type oidcBrowserSSOInput struct {
 }
 
 type oidcBrowserState struct {
+	RequiresAuthTime      bool                          `json:"requires_auth_time,omitempty" doc:"The client requires verified authentication time. Declarative provider profiles cannot attest to this."`
 	ID                    string                        `json:"id"`
 	ClientName            string                        `json:"client_name"`
 	Scopes                []string                      `json:"scopes"`
@@ -119,6 +120,8 @@ func (a *API) registerOIDCBrowserRoutes(api huma.API) {
 	route.Register(api, route.NewSpec("oidc.interactions.from_authorization", http.MethodPost, path+"/from-authorization", route.Principal, "", subjects, route.WithStatus(http.StatusCreated)), a.exchangeOIDCBrowserAuthorization)
 	route.Register(api, route.NewSpec("oidc.interactions.read", http.MethodGet, path+"/{id}", route.Principal, "", subjects), a.readOIDCBrowserInteraction)
 	route.Register(api, route.NewSpec("oidc.interactions.identify", http.MethodPost, path+"/{id}/identify", route.Principal, "", subjects), a.identifyOIDCBrowserUser)
+	route.Register(api, route.NewSpec("oidc.interactions.providers.start", http.MethodPost, path+"/{id}/providers/{provider}/start", route.Principal, "", subjects), a.beginHostedProvider)
+	route.Register(api, route.NewSpec("oidc.interactions.providers.complete", http.MethodPost, path+"/{id}/providers/{provider}/complete", route.Principal, "", subjects), a.completeHostedProvider)
 	route.Register(api, route.NewSpec("oidc.interactions.authenticate", http.MethodPost, path+"/{id}/authenticate", route.Principal, "", subjects), a.authenticateOIDCBrowserUser)
 	route.Register(api, route.NewSpec("oidc.interactions.sso.complete", http.MethodPost, path+"/{id}/sso/complete", route.Principal, "", subjects), a.completeOIDCBrowserSSO)
 	route.Register(api, route.NewSpec("oidc.interactions.saml.complete", http.MethodPost, path+"/{id}/sso/saml/complete", route.Principal, "", subjects), a.completeOIDCBrowserSAML)
@@ -170,7 +173,8 @@ func (a *API) oidcBrowserStartOutput(ctx context.Context, interaction applicatio
 		Cookie: oidcCookie(interaction.RequestID.Value(), interaction.ExpiresAt, 0),
 	}
 	out.Body.Data = oidcBrowserState{
-		ID: interaction.ID, ClientName: interaction.ClientName, Scopes: interaction.Scopes,
+		RequiresAuthTime: interaction.RequiresAuthTime,
+		ID:               interaction.ID, ClientName: interaction.ClientName, Scopes: interaction.Scopes,
 		ExpiresAt: interaction.ExpiresAt, NextStep: "identify",
 		RegistrationAvailable: a.Accounts.VerifiedRegistrationAvailable(ctx),
 	}
@@ -397,7 +401,8 @@ func oidcInteractionState(interaction db.GetPendingOIDCBrowserInteractionRow) oi
 		step = interaction.SignInMethod
 	}
 	return oidcBrowserState{
-		ID: interaction.ID, ClientName: interaction.ClientName, Scopes: strings.Split(interaction.Scope, " "),
+		RequiresAuthTime: interaction.MaxAuthenticationAge.Valid,
+		ID:               interaction.ID, ClientName: interaction.ClientName, Scopes: strings.Split(interaction.Scope, " "),
 		ExpiresAt: interaction.ExpiresAt.Time, NextStep: step, SSOConnectionID: interaction.SsoConnectionID,
 	}
 }

@@ -524,6 +524,22 @@
         },
         "type": "object"
       },
+      "Authorization": {
+        "additionalProperties": false,
+        "properties": {
+          "authorization_url": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url",
+          "state"
+        ],
+        "type": "object"
+      },
       "AuthorizationDataOutputAcceptedDataBody": {
         "additionalProperties": false,
         "properties": {
@@ -896,6 +912,42 @@
           "member_id",
           "email",
           "status"
+        ],
+        "type": "object"
+      },
+      "Callback": {
+        "additionalProperties": false,
+        "properties": {
+          "binding": {
+            "maxLength": 43,
+            "minLength": 43,
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "iss": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "redirect_uri": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 43,
+            "minLength": 43,
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_uri",
+          "binding",
+          "state",
+          "code"
         ],
         "type": "object"
       },
@@ -1579,6 +1631,18 @@
         ],
         "type": "object"
       },
+      "DataStruct7": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "type": "object"
+      },
       "DeviceSession": {
         "additionalProperties": false,
         "properties": {
@@ -1795,6 +1859,28 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "Discovery": {
+        "additionalProperties": false,
+        "properties": {
+          "has_password": {
+            "type": "boolean"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/Provider"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "providers",
+          "has_password"
+        ],
         "type": "object"
       },
       "Domain": {
@@ -2268,6 +2354,30 @@
         ],
         "type": "object"
       },
+      "HostedProviderCallbackBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "iss": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "state": {
+            "maxLength": 43,
+            "minLength": 43,
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "code"
+        ],
+        "type": "object"
+      },
       "InboxRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2621,6 +2731,18 @@
         },
         "type": "object"
       },
+      "LinkOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DataStruct7"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "LogoutInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -2883,7 +3005,7 @@
         "properties": {
           "credential": {},
           "mfa_code": {
-            "maxLength": 6,
+            "maxLength": 12,
             "minLength": 6,
             "type": "string"
           },
@@ -3097,6 +3219,10 @@
           },
           "relay_state": {
             "type": "string"
+          },
+          "requires_auth_time": {
+            "description": "The client requires verified authentication time. Declarative provider profiles cannot attest to this.",
+            "type": "boolean"
           },
           "saml_request": {
             "type": "string"
@@ -3436,6 +3562,54 @@
           "member_id",
           "space_id",
           "display_only"
+        ],
+        "type": "object"
+      },
+      "Provider": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "linked": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "trusted_email": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "linked",
+          "trusted_email"
+        ],
+        "type": "object"
+      },
+      "ProviderStartOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Authorization"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
+      "ProvidersOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Discovery"
+          }
+        },
+        "required": [
+          "data"
         ],
         "type": "object"
       },
@@ -4222,6 +4396,36 @@
         ],
         "type": "object"
       },
+      "Start": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_registration": {
+            "type": "boolean"
+          },
+          "binding": {
+            "maxLength": 43,
+            "minLength": 43,
+            "type": "string"
+          },
+          "invitation_token": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "redirect_uri": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "require_verified_email": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "redirect_uri",
+          "binding"
+        ],
+        "type": "object"
+      },
       "StartResult": {
         "additionalProperties": false,
         "properties": {
@@ -4256,7 +4460,7 @@
         "additionalProperties": false,
         "properties": {
           "mfa_code": {
-            "maxLength": 6,
+            "maxLength": 12,
             "minLength": 6,
             "type": "string"
           },
@@ -5648,6 +5852,150 @@
         "summary": "oidc.interactions.identify"
       }
     },
+    "/v1/auth/oidc-interactions/{id}/providers/{provider}/complete": {
+      "post": {
+        "operationId": "oidc.interactions.providers.complete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "__Host-evenrel-oidc",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "User-Agent",
+            "schema": {
+              "maxLength": 1024,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedProviderCallbackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorizationDataOutputOidcBrowserStateBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "oidc.interactions.providers.complete"
+      }
+    },
+    "/v1/auth/oidc-interactions/{id}/providers/{provider}/start": {
+      "post": {
+        "operationId": "oidc.interactions.providers.start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Origin",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "__Host-evenrel-oidc",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStartOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "oidc.interactions.providers.start"
+      }
+    },
     "/v1/auth/oidc-interactions/{id}/sso/complete": {
       "post": {
         "operationId": "oidc.interactions.sso.complete",
@@ -5848,6 +6196,158 @@
           }
         },
         "summary": "auth.password_reset"
+      }
+    },
+    "/v1/auth/providers": {
+      "get": {
+        "operationId": "auth.providers.list",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "callback_base",
+            "schema": {
+              "maxLength": 1900,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.providers.list"
+      }
+    },
+    "/v1/auth/providers/{id}/complete": {
+      "post": {
+        "operationId": "auth.providers.complete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "User-Agent",
+            "schema": {
+              "maxLength": 1024,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Callback"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.providers.complete"
+      }
+    },
+    "/v1/auth/providers/{id}/start": {
+      "post": {
+        "operationId": "auth.providers.start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Start"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStartOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "auth.providers.start"
       }
     },
     "/v1/auth/refresh": {
@@ -7010,6 +7510,219 @@
           }
         },
         "summary": "auth.me_permissions"
+      }
+    },
+    "/v1/me/providers": {
+      "get": {
+        "operationId": "me.providers.list",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "callback_base",
+            "schema": {
+              "maxLength": 1900,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidersOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "me.providers.list"
+      }
+    },
+    "/v1/me/providers/{id}": {
+      "delete": {
+        "operationId": "me.providers.unlink",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "me.providers.unlink"
+      }
+    },
+    "/v1/me/providers/{id}/link/complete": {
+      "post": {
+        "operationId": "me.providers.link.complete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Callback"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "me.providers.link.complete"
+      }
+    },
+    "/v1/me/providers/{id}/link/start": {
+      "post": {
+        "operationId": "me.providers.link",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Start"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderStartOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "me.providers.link"
       }
     },
     "/v1/me/sessions": {

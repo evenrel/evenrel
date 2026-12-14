@@ -48,6 +48,10 @@ with request-bound step-up and choose the old secret's overlap window.
 
 With the hosted bundle on HTTPS, users can choose a sign-in method.
 
+- **Installed providers.** Choose a provider before entering an email. The
+  [authentication plugin](../plugin/README.md) returns to the same interaction
+  and continues through any required MFA and consent. Requests with `max_age`
+  require verifiable authentication time and exclude these provider profiles.
 - **Password.** Enter an email and choose **Continue** for a password and
   any enrolled TOTP factor.
 - **Passkey.** Browsers with native WebAuthn JSON support offer **Sign in with
@@ -65,6 +69,50 @@ to `POST /oauth/authorize` with a user access token.
 
 The hosted EvenRel wordmark bundles Noto Sans under the SIL Open Font License.
 The principal listener serves the notice at `/oidc/assets/noto-sans-OFL.txt`. [Font notice](../web/hosted/public/assets/noto-sans-OFL.txt)
+
+### Provider sign-in from a backend
+
+Use the [principal API](../openapi/principal.json) from a trusted backend. A User
+can register directly through a provider. Store the EvenRel User ID as the account
+key. Email and password are optional. UserInfo omits missing email claims.
+The existing email-based passkey flow requires a User with an email address.
+
+1. Read `GET /v1/auth/providers` with `callback_base` set to the backend's own
+   approved callback prefix. Show enabled sources by name. An empty list means
+   there are no compatible installations.
+2. On a same-origin POST, generate a random 32-byte binding encoded as unpadded
+   Base64url. Keep it server-side with an opaque, Secure, HttpOnly, SameSite=Lax
+   browser cookie. Call `POST /v1/auth/providers/{id}/start` with `binding` and
+   the exact registered `redirect_uri` ending in `/{id}/callback`. Only request
+   `allow_registration` after admission. Instance policy still applies. Pass an
+   invitation token for invited registration. Applications requiring a verified
+   contact can set `require_verified_email` for new Users and offer only sources
+   with `trusted_email`. A verified address never links two Users automatically.
+3. Bind the returned state to the source and browser. Redirect to
+   `authorization_url`. Reject duplicate parameters, errors or missing state.
+   Verify the browser cookie, consume the state once and call
+   `POST /v1/auth/providers/{id}/complete` with the same binding and redirect URI,
+   the code, state and any returned `iss`. Do not replay or use idempotency keys.
+   A failed exchange requires a new start. The challenge expires after five minutes.
+4. When `next_step` is `totp`, complete `POST /v1/auth/sign-in/{attempt_id}`
+   with an authenticator code or a single-use backup code. Only issue the
+   application session after EvenRel returns tokens.
+
+Read `GET /v1/me/providers` in a User session for linked methods and
+`has_password`. Link via `POST /v1/me/providers/{id}/link/start` and
+`POST /v1/me/providers/{id}/link/complete` within the same session.
+Remove a link via `DELETE /v1/me/providers/{id}`. Start and removal require TOTP
+step-up for `me.providers.link` and `me.providers.unlink` respectively, with
+the exact request object `{"id":"<source UUID>"}`. Removing the last usable
+method on the same callback surface is refused. Removing a link revokes its sessions.
+
+For a passwordless User with no TOTP, request `me.factors.create` step-up with
+`{"kind":"totp","name":"Phone"}` within five minutes of an external sign-in.
+Omit password and code for this first proof. Refreshing a session does not
+extend the time window. Complete authenticator setup, then generate and store
+backup codes offline. If the device is lost, use one code to finish sign-in
+and a different code for the TOTP enrollment proof. Verify the replacement
+before removing the old factor and regenerating the backup codes.
 
 ### Trusted proxies
 

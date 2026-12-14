@@ -64,6 +64,75 @@
         ],
         "type": "object"
       },
+      "Change": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "install",
+              "enable",
+              "disable",
+              "upgrade",
+              "rollback",
+              "rotate-secret",
+              "uninstall",
+              "revoke-key"
+            ],
+            "type": "string"
+          },
+          "callback_base": {
+            "maxLength": 1900,
+            "type": "string"
+          },
+          "client_id": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "client_secret": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 36,
+            "type": "string"
+          },
+          "manifest": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "public_key": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "publisher_fingerprint": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "signature": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "trust_digest": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "trust_email": {
+            "type": "boolean"
+          },
+          "version": {
+            "maxLength": 48,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
       "CreatePermissionInput": {
         "additionalProperties": false,
         "properties": {
@@ -268,6 +337,55 @@
           "space_id",
           "owner_chain",
           "metadata"
+        ],
+        "type": "object"
+      },
+      "Installation": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "plugin_id": {
+            "type": "string"
+          },
+          "publisher_fingerprint": {
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "trust_digest": {
+            "type": "string"
+          },
+          "trust_email": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "plugin_id",
+          "name",
+          "version",
+          "publisher_fingerprint",
+          "trust_digest",
+          "trust_email",
+          "redirect_uri",
+          "status",
+          "revision"
         ],
         "type": "object"
       },
@@ -557,6 +675,36 @@
         ],
         "type": "object"
       },
+      "PluginChangeOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Installation"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
+      "PluginListOutputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/Installation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
       "PublicApplicationApprovalInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -783,7 +931,8 @@
               "ops.applications.suspend",
               "ops.users.suspend",
               "ops.users.sign_out_all",
-              "ops.users.require_password_reset"
+              "ops.users.require_password_reset",
+              "ops.plugins.change"
             ],
             "type": "string"
           },
@@ -1658,6 +1807,94 @@
           }
         },
         "summary": "ops.permissions.create"
+      }
+    },
+    "/ops/v1/plugins": {
+      "get": {
+        "operationId": "ops.plugins.list",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginListOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "ops.plugins.list"
+      },
+      "post": {
+        "operationId": "ops.plugins.change",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginChangeOutputBody"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "ops.plugins.change"
       }
     },
     "/ops/v1/settings": {

@@ -43,6 +43,7 @@ import (
 	"github.com/evenrel/evenrel/internal/plane/ops"
 	"github.com/evenrel/evenrel/internal/plane/principal"
 	"github.com/evenrel/evenrel/internal/plane/server"
+	"github.com/evenrel/evenrel/internal/pluginhost"
 	"github.com/evenrel/evenrel/internal/protocol"
 	"github.com/evenrel/evenrel/internal/route"
 	"github.com/evenrel/evenrel/internal/secret"
@@ -54,7 +55,7 @@ import (
 
 func main() {
 	root := &cobra.Command{Use: "evenrel", Short: "EvenRel identity and authorization service"}
-	root.AddCommand(serveCommand(), migrateCommand(), initCommand(), doctorCommand(), verifyCommand(), operatorCommand(), permissionsCommand(), policyCommand(), ssoCommand(), signingKeyCommand())
+	root.AddCommand(serveCommand(), migrateCommand(), initCommand(), doctorCommand(), verifyCommand(), operatorCommand(), permissionsCommand(), policyCommand(), ssoCommand(), signingKeyCommand(), pluginCommand())
 	if err := root.Execute(); err != nil {
 		if errors.Is(err, errSAMLTrustAttention) {
 			os.Exit(2)
@@ -321,19 +322,21 @@ func serve(ctx context.Context) error {
 		return fmt.Errorf("configure SAML browser expiry job: %w", err)
 	}
 	accounts.SignInPolicy = enterpriseSvc
+	accounts.CheckExternalSourceTx = pluginhost.CheckSource
+	plugins := &pluginhost.Service{Store: st, DataKey: secret.New(dataKey), StepUp: sessionSvc}
 	sessionSvc.SpaceSignInPolicy = enterpriseSvc
 	accounts.Invitations = invitationSvc
 	hostedOrigin := ""
 	if issuerURL.Scheme == "https" {
 		hostedOrigin = "https://" + strings.TrimSuffix(strings.ToLower(issuerURL.Host), ":443")
 	}
-	principalAPI := &principal.API{HostedOrigin: hostedOrigin, Accounts: accounts, Sessions: sessionSvc, Authorization: authorizationSvc, Agents: agentSvc, Invitations: invitationSvc, Factors: factorSvc, Approvals: approvalSvc, Applications: apps, Enterprise: enterpriseSvc}
+	principalAPI := &principal.API{Plugins: plugins, HostedOrigin: hostedOrigin, Accounts: accounts, Sessions: sessionSvc, Authorization: authorizationSvc, Agents: agentSvc, Invitations: invitationSvc, Factors: factorSvc, Approvals: approvalSvc, Applications: apps, Enterprise: enterpriseSvc}
 	serverAPI := &server.API{Applications: apps, Members: &member.Service{Store: st}, Authorization: authorizationSvc, Sessions: sessionSvc, Agents: agentSvc, Approvals: approvalSvc}
 	opsSvc, e := operator.New(st, factorSvc, parseKeys(c.SessionHMACKeys))
 	if e != nil {
 		return e
 	}
-	opsAPI := &ops.API{Settings: settings, Operators: opsSvc}
+	opsAPI := &ops.API{Plugins: plugins, Settings: settings, Operators: opsSvc}
 	parsers := credential.Validator{
 		Principal: credential.PrincipalParser{Sessions: sessionSvc, Agents: agentSvc},
 		Server:    credential.ServerParser{Applications: apps},

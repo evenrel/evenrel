@@ -12,6 +12,7 @@ import (
 	"github.com/evenrel/evenrel/internal/apierr"
 	"github.com/evenrel/evenrel/internal/db"
 	"github.com/evenrel/evenrel/internal/operator"
+	"github.com/evenrel/evenrel/internal/pluginhost"
 	"github.com/evenrel/evenrel/internal/requestinfo"
 	"github.com/evenrel/evenrel/internal/route"
 	"github.com/evenrel/evenrel/internal/secret"
@@ -19,6 +20,7 @@ import (
 )
 
 type API struct {
+	Plugins   *pluginhost.Service
 	Settings  *space.Service
 	Operators *operator.Service
 }
@@ -48,7 +50,7 @@ type StepUpInput struct {
 	Authorization string `header:"Authorization"`
 	Body          struct {
 		Code      secret.String   `json:"mfa_code" minLength:"6" maxLength:"6"`
-		Operation string          `json:"operation" enum:"ops.settings.update,ops.operators.create,ops.operators.update,ops.operators.disable,ops.permissions.create,ops.applications.approve,ops.applications.reject,ops.applications.suspend,ops.users.suspend,ops.users.sign_out_all,ops.users.require_password_reset"`
+		Operation string          `json:"operation" enum:"ops.settings.update,ops.operators.create,ops.operators.update,ops.operators.disable,ops.permissions.create,ops.applications.approve,ops.applications.reject,ops.applications.suspend,ops.users.suspend,ops.users.sign_out_all,ops.users.require_password_reset,ops.plugins.change"`
 		Request   json.RawMessage `json:"request" minLength:"2"`
 	}
 }
@@ -165,6 +167,8 @@ type OperatorCreateOutput struct {
 }
 
 func (a *API) Register(api huma.API) {
+	route.Register(api, route.NewSpec("ops.plugins.list", "GET", "/ops/v1/plugins", route.Ops, "ops:plugins:authentication", []route.Subject{route.Human}), a.listPlugins)
+	route.Register(api, route.NewSpec("ops.plugins.change", "POST", "/ops/v1/plugins", route.Ops, "ops:plugins:authentication", []route.Subject{route.Human}, route.WithStepUp(), route.WithMaxBodyBytes(48<<10)), a.changePlugin)
 	route.Register(api, route.NewSpec("ops.auth.sign_in", "POST", "/ops/v1/auth/sign-in", route.Ops, "", []route.Subject{route.Public}), a.signIn)
 	route.Register(api, route.NewSpec("ops.auth.step_up", "POST", "/ops/v1/auth/step-up", route.Ops, "ops:session", []route.Subject{route.Human}), a.stepUp)
 	route.Register(api, route.NewSpec("ops.auth.sign_out", "POST", "/ops/v1/auth/sign-out", route.Ops, "ops:session", []route.Subject{route.Human}), a.signOut)

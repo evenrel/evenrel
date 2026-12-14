@@ -3,7 +3,10 @@ package ops
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,11 +19,13 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/evenrel/evenrel/internal/factor"
 	"github.com/evenrel/evenrel/internal/operator"
+	"github.com/evenrel/evenrel/internal/pluginhost"
 	"github.com/evenrel/evenrel/internal/route"
 	"github.com/evenrel/evenrel/internal/secret"
 	"github.com/evenrel/evenrel/internal/space"
 	"github.com/evenrel/evenrel/internal/store"
 	"github.com/evenrel/evenrel/internal/testdb"
+	"github.com/evenrel/evenrel/plugin"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -72,7 +77,8 @@ func TestSingleOperatorCompletesEveryOperationOverHTTPS(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	before := len(route.Specs())
-	(&API{Operators: operators, Settings: &space.Service{Store: st}}).Register(humago.New(mux, route.HumaConfig("ops", "1")))
+	plugins := &pluginhost.Service{Store: st, DataKey: factors.DataKey}
+	(&API{Operators: operators, Plugins: plugins, Settings: &space.Service{Store: st}}).Register(humago.New(mux, route.HumaConfig("ops", "1")))
 	specs := make(map[string]route.Declaration)
 	for _, spec := range route.Specs()[before:] {
 		specs[spec.Name] = spec
@@ -174,6 +180,24 @@ func TestSingleOperatorCompletesEveryOperationOverHTTPS(t *testing.T) {
 	settings := fields{"registration_mode": "open"}
 	mutate("ops.settings.update", "", settings, settings)
 	call("ops.settings.get", "", "", nil, http.StatusOK)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := plugin.Example()
+	m, err := plugin.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := sha256.Sum256(pub)
+	install := pluginhost.Change{Action: "install", Manifest: raw, Signature: ed25519.Sign(priv, raw),
+		PublicKey: pub, PublisherFingerprint: hex.EncodeToString(fingerprint[:]), TrustDigest: m.TrustDigest(),
+		ClientID: "sample", ClientSecret: secret.New(rand.Text()), CallbackBase: "https://issuer.example.org/oidc/providers"}
+	mutate("ops.plugins.change", "", install, install)
+	listed, _ := call("ops.plugins.list", "", "", nil, http.StatusOK)
+	if !bytes.Contains(listed, []byte(m.ID)) || bytes.Contains(listed, []byte(install.ClientSecret.Value())) {
+		t.Fatal("missing installation or exposed credential")
+	}
 	permission := fields{"key": "invoice:review"}
 	mutate("ops.permissions.create", "", permission, permission)
 	call("ops.permissions.list", "", "", nil, http.StatusOK)

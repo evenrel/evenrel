@@ -52,8 +52,41 @@ policy. The Compose credentials and process-local signing key are for local deve
 For a standalone deployment, run `evenrel init` and `evenrel operator bootstrap`
 on the trusted host with the same arguments, omitting the Compose prefix.
 Use `--user-id` instead of `--email` and `--password-stdin` to promote an
-existing account. See the [Invoice SaaS backend](../examples/invoice-saas/README.md)
+existing account with an independent local password and no external identity or
+directory management. See the [Invoice SaaS backend](../examples/invoice-saas/README.md)
 for an application with its own database and live authorization checks.
+
+## Manage sign-in plugins
+
+Keep at least one tested local Operator account and its [recovery procedure](#recover-a-locked-out-deployment-operator)
+available independently of the upstream providers. Grant
+`ops:plugins:authentication` only to Operators authorized to approve identity
+issuers. Use the [installation guide](../plugin/README.md) and inspect the exact
+callback base, client and publisher before enabling an installation. Every change
+uses `ops.plugins.change` and a single-use step-up over the complete request.
+Treat request bodies and callback query strings as sensitive in proxies and logs.
+
+The deployment data key encrypts client secrets and pending challenge payloads.
+Rotate a client secret in place. A version change is allowed only within the
+same signed trust policy. For a different client, sector, callback base, mapping
+or network policy, approve a new source and let users link it explicitly. Establish
+another working sign-in method for affected users before planned retirement.
+Disabling revokes sessions from that source and rejects pending exchanges. Enabling
+it again preserves identity bindings. Uninstalling clears the credential and
+retires the source permanently. Reinstallation generates a fresh namespace.
+Neither operation removes Users, Space installations or deployed services.
+
+On publisher key compromise, run `evenrel plugin revoke-key` with the independently
+verified public key and fingerprint. All versions under that key are blocked.
+Active installations using it are revoked, credentials cleared and their sessions
+revoked. Review the audit log and upstream authorizations. Reapply revocations
+before restoring traffic from a database backup taken before the incident.
+
+The login-method and plugin migrations allow null email and password columns.
+Older binaries cannot read all new Users. Follow the [schema change precautions](#rolling-updates)
+before enabling external registration. Retain a verified database backup and
+the encryption keys. Keep plugins disabled until every serving node understands
+the schema and the new session evidence.
 
 ## Prepare a production deployment
 

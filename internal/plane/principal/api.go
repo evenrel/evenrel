@@ -17,6 +17,7 @@ import (
 	"github.com/evenrel/evenrel/internal/enterprise"
 	"github.com/evenrel/evenrel/internal/factor"
 	"github.com/evenrel/evenrel/internal/invitation"
+	"github.com/evenrel/evenrel/internal/pluginhost"
 	"github.com/evenrel/evenrel/internal/requestinfo"
 	"github.com/evenrel/evenrel/internal/route"
 	"github.com/evenrel/evenrel/internal/secret"
@@ -27,6 +28,7 @@ import (
 )
 
 type API struct {
+	Plugins       *pluginhost.Service
 	HostedOrigin  string
 	Accounts      *account.Service
 	Sessions      *session.Service
@@ -95,7 +97,7 @@ type RefreshOutput struct {
 type StepUpInput struct {
 	Authorization string `header:"Authorization"`
 	Body          struct {
-		Code      string          `json:"mfa_code,omitempty" minLength:"6" maxLength:"6"`
+		Code      string          `json:"mfa_code,omitempty" minLength:"6" maxLength:"12"`
 		Password  secret.String   `json:"password,omitempty" maxLength:"1024"`
 		Operation string          `json:"operation"`
 		Request   json.RawMessage `json:"request" minLength:"2"`
@@ -285,6 +287,7 @@ func (a *API) Register(api huma.API) {
 	a.registerApprovalRoutes(api)
 	a.registerApplicationRoutes(api)
 	a.registerOIDCBrowserRoutes(api)
+	a.registerProviderRoutes(api)
 }
 func (a *API) register(ctx context.Context, in *AuthInput) (*AuthOutput, error) {
 	r := in.Body
@@ -437,16 +440,19 @@ func (a *API) stepUp(ctx context.Context, in *StepUpInput) (*StepUpOutput, error
 	if err != nil {
 		return nil, err
 	}
-	if (in.Body.Code == "") == (in.Body.Password.Value() == "") {
+	if in.Body.Code != "" && in.Body.Password.Value() != "" {
 		return nil, apierr.New("VALIDATION_FAILED", "provide exactly one of mfa_code or password")
 	}
 	if !principalStepUpOperation(in.Body.Operation) {
 		return nil, apierr.New("VALIDATION_FAILED", "operation is not supported for principal step-up")
 	}
-	if in.Body.Password.Value() != "" {
+	if in.Body.Code != "" && len(in.Body.Code) != 6 && len(in.Body.Code) != 12 {
+		return nil, apierr.New("VALIDATION_FAILED", "enter a six-digit authenticator code or a twelve-character backup code")
+	}
+	if in.Body.Code == "" || len(in.Body.Code) == 12 {
 		var request map[string]json.RawMessage
 		if err := json.Unmarshal(in.Body.Request, &request); err != nil || len(request) != 2 {
-			return nil, apierr.New("VALIDATION_FAILED", "password step-up is only available for first TOTP enrollment")
+			return nil, apierr.New("VALIDATION_FAILED", "this verification method is only available for TOTP enrollment")
 		}
 		var kind, name string
 		if err := json.Unmarshal(request["kind"], &kind); err != nil {
@@ -456,7 +462,7 @@ func (a *API) stepUp(ctx context.Context, in *StepUpInput) (*StepUpOutput, error
 			return nil, apierr.New("VALIDATION_FAILED", "first TOTP enrollment request is invalid")
 		}
 		if in.Body.Operation != "me.factors.create" || kind != "totp" || name == "" || name != strings.TrimSpace(name) || len(name) > 100 {
-			return nil, apierr.New("VALIDATION_FAILED", "password step-up is only available for first TOTP enrollment")
+			return nil, apierr.New("VALIDATION_FAILED", "this verification method is only available for TOTP enrollment")
 		}
 	}
 	digest, err := stepup.Digest(in.Body.Request)
@@ -467,7 +473,7 @@ func (a *API) stepUp(ctx context.Context, in *StepUpInput) (*StepUpOutput, error
 	if len(parts) != 2 || claims.SessionID == "" {
 		return nil, apierr.New("UNAUTHENTICATED", "a user access-token session is required")
 	}
-	if in.Body.Password.Value() != "" {
+	if in.Body.Code == "" {
 		err = a.Sessions.StepUpFirstTOTP(ctx, parts[1], in.Body.Password, digest)
 	} else {
 		err = a.Sessions.StepUp(ctx, parts[1], in.Body.Code, in.Body.Operation, digest)
@@ -482,6 +488,8 @@ func (a *API) stepUp(ctx context.Context, in *StepUpInput) (*StepUpOutput, error
 
 func principalStepUpOperation(operation string) bool {
 	switch operation {
+	case "me.providers.link", "me.providers.unlink":
+		return true
 	case "sso_connections.list", "sso_connections.get", "sso_connections.create", enterprise.SSOConnectionUpdateOperation, "sso_connections.delete", enterprise.CompleteIdentityLinkOperation,
 		"domains.list", "domains.create", "domains.verify", enterprise.DomainUpdateOperation, "domains.delete",
 		"directories.list", "directories.create", "directories.update", "directories.delete", authorization.DirectoryGroupGrantOperation, enterprise.DirectoryGroupListOperation:

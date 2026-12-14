@@ -49,6 +49,8 @@ func checkPrincipalIdempotency(r *http.Request, plane Plane) error {
 	}
 	denied := apierr.New("VALIDATION_FAILED", "Idempotency-Key is not supported for one-time credentials")
 	switch {
+	case strings.HasPrefix(path, "/v1/auth/providers/"), strings.HasPrefix(path, "/v1/me/providers/"):
+		return denied
 	case path == "/v1/me/factors/totp/setup", path == "/v1/me/agents",
 		strings.HasPrefix(path, "/v1/me/agents/") && strings.HasSuffix(path, "/rotate"),
 		spaceRoute && strings.HasSuffix(path, "/directories"):
