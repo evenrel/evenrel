@@ -142,17 +142,7 @@ the approval before calling the handler. If creation or execution fails,
 reconcile the approval and business result before any retry. The wrapper
 does not forward private lookup or execution errors to the model.
 
-## Verify this checkout
+## Scope
 
-From the repository root, run `make go-sdk-check` and
-`go test -race ./internal/plane/server -run '^TestGo(SDKUsesLiveDecisionsAcrossOutageAndRevocation|MCPToolRequiresLivePermissionAndHumanApproval)$' -count=1`.
-The second command requires Docker and starts an isolated PostgreSQL database.
-It runs an [independent client](testdata/live/main.go) against real HTTP
-authorization handlers, checks a denial audit, makes authorization unavailable,
-and revokes the user session. A second [MCP consumer](mcp/testdata/live/main.go)
-starts a local HTTP client and server to check unavailable authorization and
-approval services, pending approval, one-time execution and Agent suspension.
-Both commands are covered by `make check`.
-
-The SDK does not yet provide Webhook verification, version
-negotiation or a policy-version decision cache.
+The SDK does not provide webhook verification, version negotiation or a
+policy-version decision cache.

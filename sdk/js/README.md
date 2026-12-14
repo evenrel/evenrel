@@ -78,9 +78,3 @@ and incomplete batches, and never automatically retries. A server may have
 consumed an approval before a connection broke. Reconcile uncertain results
 through the application and audit logs before any new attempt.
 Do not log credentials, token-bearing inputs or response bodies.
-
-Run `make js-sdk-check` from the repository root with Go, Node, Bun and
-Docker installed. The live test supplies temporary credentials through
-standard input, checks the signed JWT, runs both decision endpoints, verifies
-failure during an outage and after revocation, and correlates the denial with
-the corresponding database audit event.

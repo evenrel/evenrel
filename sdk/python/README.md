@@ -86,7 +86,3 @@ The clients reject redirects, duplicate JSON names, ambiguous decisions
 and incomplete batches. There are no automatic retries. A lost response
 can follow a committed approval consumption. Reconcile business and audit
 state before considering a new attempt.
-
-Run `make python-sdk-check` at the repository root with Docker, Go, uv and
-Python installed. It runs strict Pyright, pytest and live authorization,
-denial audit, outage and revocation checks against disposable PostgreSQL.
