@@ -1,5 +1,13 @@
 import { expect, test } from "vitest";
-import { authorizationParameters, passkeyRequest, upstreamAuthorization } from "./authorization";
+import { authorizationParameters, passkeyRequest, providerResponse, upstreamAuthorization } from "./authorization";
+
+test("forwards a single provider issuer and rejects ambiguous callbacks", () => {
+  const query = "?code=one&state=two&iss=https%3A%2F%2Fissuer.example";
+  expect(providerResponse(query)).toEqual({ code: "one", state: "two", iss: "https://issuer.example" });
+  for (const extra of ["&code=other", "&state=other", "&iss=other", "&error=denied"]) {
+    expect(() => providerResponse(query + extra)).toThrow();
+  }
+});
 
 const passkey = { challenge: "cHVibGlj", rpId: "auth.example.test", userVerification: "required", timeout: 60000 };
 

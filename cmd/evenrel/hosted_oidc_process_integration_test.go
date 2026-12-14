@@ -5,10 +5,13 @@ package main
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"io"
 	"maps"
 	"math/big"
@@ -24,6 +27,9 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/evenrel/evenrel/internal/audit"
+	"github.com/evenrel/evenrel/internal/pluginhost"
+	"github.com/evenrel/evenrel/internal/secret"
+	"github.com/evenrel/evenrel/plugin"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
 )
@@ -50,6 +56,9 @@ func runHostedOIDCThroughPublicProcess(t *testing.T, passkeys bool) {
 	}
 	edge.Config.Handler = httputil.NewSingleHostReverseProxy(backend)
 	edge.StartTLS()
+	if !passkeys {
+		installHostedProvider(t, f, issuer)
+	}
 
 	received := make(chan url.Values, 2)
 	rp := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +173,30 @@ func runHostedOIDCThroughPublicProcess(t *testing.T, passkeys bool) {
 			}
 		}
 	}
+}
+
+func installHostedProvider(t *testing.T, f *publicAuthProcess, issuer string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := plugin.Example()
+	m, err := plugin.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := sha256.Sum256(pub)
+	change := func(body pluginhost.Change) pluginhost.Installation {
+		t.Helper()
+		f.step(f.opsURL, f.operatorToken, f.operatorSecret, "ops.plugins.change", body)
+		return publicProcessData[pluginhost.Installation](t, f.request(f.opsURL, http.MethodPost, "/ops/v1/plugins",
+			f.operatorToken, "application/json", "", body, http.StatusOK))
+	}
+	source := change(pluginhost.Change{Action: "install", Manifest: raw, Signature: ed25519.Sign(priv, raw),
+		PublicKey: pub, PublisherFingerprint: hex.EncodeToString(fingerprint[:]), TrustDigest: m.TrustDigest(),
+		ClientID: "sample", ClientSecret: secret.New(f.random()), CallbackBase: issuer + "/oidc/providers"})
+	change(pluginhost.Change{Action: "enable", ID: source.ID, Revision: source.Revision})
 }
 
 func registerHostedRelyingParty(t *testing.T, f *publicAuthProcess, publisher processSpaceAdmin, redirect string) (clientID, factor string) {

@@ -10,6 +10,54 @@ type UpstreamAuthorization = components["schemas"]["OidcBrowserSSOInputBody"];
 const api = createClient<paths>({ credentials: "same-origin", redirect: "error" });
 api.use({ onError: () => new Error("Auth could not be reached. Check your connection and try again.") });
 const upstreamInteractionKey = "evenrel:upstream-interaction";
+const providerInteractionKey = "evenrel:provider-interaction";
+
+export async function providers() {
+  const { data } = await api.GET("/v1/auth/providers", {
+    params: { query: { callback_base: window.location.origin + "/oidc/providers" } },
+  });
+  return data?.data.providers ?? [];
+}
+
+export async function startProvider(id: string, provider: string) {
+  const { data } = await api.POST("/v1/auth/oidc-interactions/{id}/providers/{provider}/start", {
+    params: { path: { id, provider } },
+  });
+  if (!data) throw new Error("This sign-in method is unavailable. Try another method.");
+  const target = new URL(data.data.authorization_url);
+  if (target.protocol !== "https:" || target.username || target.password) {
+    throw new Error("This sign-in address is unavailable.");
+  }
+  sessionStorage.setItem(providerInteractionKey, id);
+  window.location.assign(target);
+}
+
+export function providerResponse(search: string) {
+  const query = new URLSearchParams(search);
+  const code = query.get("code");
+  const state = query.get("state");
+  const iss = query.get("iss");
+  if (query.has("error") || !code || !state || iss === "" ||
+      ["code", "state", "iss"].some((key) => query.getAll(key).length > 1)) {
+    throw new Error("Sign-in was canceled or expired. Return to your application and try again.");
+  }
+  return { code, state, ...(iss ? { iss } : {}) };
+}
+
+export async function finishProvider(provider: string): Promise<Interaction> {
+  const { search, hash, pathname } = window.location;
+  window.history.replaceState(window.history.state, "", pathname);
+  const id = sessionStorage.getItem(providerInteractionKey);
+  if (!id || hash) throw new Error("Return to your application to restart sign-in.");
+  const params = { path: { id, provider } };
+  const { data } = search
+    ? await api.POST("/v1/auth/oidc-interactions/{id}/providers/{provider}/complete", { params, body: providerResponse(search) })
+    : await api.GET("/v1/auth/oidc-interactions/{id}", { params: { path: { id } } });
+  if (!data || !["totp", "consent"].includes(data.data.next_step)) {
+    throw new Error("Sign-in could not continue. Return to your application and try another method.");
+  }
+  return data.data;
+}
 
 export function authorizationParameters(search: URLSearchParams): components["schemas"]["OidcBrowserStartInputBody"] {
   const maxAge = search.get("max_age");

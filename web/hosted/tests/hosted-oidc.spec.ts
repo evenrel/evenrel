@@ -38,6 +38,12 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.getByText("Example Relying Party")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create an account" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue with Example" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const signInShots = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
+  if (signInShots) {
+    await page.screenshot({ path: join(signInShots, mode.toLowerCase() + "-provider.png"), fullPage: true });
+  }
   const script = await page.locator("script[src]").getAttribute("src");
   expect(script).toMatch(/^\/oidc\/assets\//);
   for (const plane of ["SERVER_URL", "OPS_URL"]) {
@@ -57,7 +63,7 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   expect(await page.evaluate(() => document.cookie)).not.toContain("__Host-evenrel-oidc");
 
   await page.getByLabel("Email address").fill(fixture(mode + "_EMAIL"));
-  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   const password = page.getByLabel("Password");
   if (mode === "APPROVE") {
     await password.fill("incorrect-synthetic-password");
@@ -95,4 +101,32 @@ test("desktop password and TOTP sign-in approves at the relying party", async ({
 test("mobile password sign-in denies at the relying party", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await signIn(page, "DENY");
+});
+
+test("installed providers preserve the hosted interaction and require a compatible request", async ({ page }) => {
+  const entry = new URL(fixture("DENY_URL"));
+  entry.searchParams.set("state", crypto.randomUUID());
+  entry.searchParams.set("max_age", "0");
+  await page.goto(entry.href);
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  const button = page.getByRole("button", { name: "Continue with Example" });
+  await expect(button).toHaveCount(0);
+  entry.searchParams.delete("max_age");
+  entry.searchParams.set("state", crypto.randomUUID());
+  await page.goto(entry.href);
+  await page.route("https://id.example.org/**", (route) => route.fulfill({ status: 200, body: "Provider reached" }));
+  await button.click();
+  await expect(page.getByText("Provider reached")).toBeVisible();
+  const destination = new URL(page.url());
+  expect(destination.pathname).toBe("/authorize");
+  expect(destination.searchParams.get("code_challenge_method")).toBe("S256");
+  expect(destination.searchParams.has("client_secret")).toBe(false);
+  const callback = new URL(destination.searchParams.get("redirect_uri")!);
+  expect(callback.origin).toBe(entry.origin);
+  expect(callback.pathname).toMatch(/^\/oidc\/providers\/[a-f0-9-]{36}\/callback$/);
+  callback.searchParams.set("code", "unused");
+  callback.searchParams.set("state", "a".repeat(43));
+  await page.goto(callback.href);
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(new URL(page.url()).search).toBe("");
 });

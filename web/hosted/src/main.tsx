@@ -2,8 +2,8 @@ import { Button } from "@base-ui/react/button";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router";
-import { authenticate, continueUpstream, decide, identify, register, requestPasskey, startInteraction, startUpstream, supportsPasskeys, verifyEmail, type Decision, type Interaction, type SignInMethod } from "./authorization";
+import { BrowserRouter, Route, Routes, useParams } from "react-router";
+import { authenticate, continueUpstream, decide, finishProvider, identify, providers, register, requestPasskey, startInteraction, startProvider, startUpstream, supportsPasskeys, verifyEmail, type Decision, type Interaction, type SignInMethod } from "./authorization";
 import "./styles.css";
 
 const queryClient = new QueryClient({
@@ -24,13 +24,14 @@ function AuthorizationPage() {
 }
 
 function UpstreamPage() {
+  const { provider } = useParams();
   const request = useQuery({
-    queryKey: ["upstream"],
-    queryFn: continueUpstream,
+    queryKey: ["upstream", provider],
+    queryFn: () => provider ? finishProvider(provider) : continueUpstream(),
     staleTime: Infinity,
   });
   if (request.error) return <SignInFailure message={request.error.message} />;
-  if (!request.data) return <h1 role="status">Completing organization sign-in…</h1>;
+  if (!request.data) return <h1 role="status">Completing sign-in…</h1>;
   return <SignIn initial={request.data} />;
 }
 
@@ -46,6 +47,9 @@ function SignInFailure({ message }: { message: string }) {
 function SignIn({ initial }: { initial: Interaction }) {
   const [interaction, setInteraction] = useState(initial);
   const { id, client_name: clientName, next_step: step } = interaction;
+  const showProviders = step === "identify" && !interaction.requires_auth_time;
+  const methods = useQuery({ queryKey: ["providers"], queryFn: providers, enabled: showProviders });
+  const [opening, setOpening] = useState<string>();
   const [registrationStep, setRegistrationStep] = useState<"register" | "verify">();
   const [registrationEmail, setRegistrationEmail] = useState("");
   const [emailVerified, setEmailVerified] = useState(false);
@@ -65,6 +69,7 @@ function SignIn({ initial }: { initial: Interaction }) {
       await action();
       if (!returning) setPending(false);
     } catch (failure) {
+      setOpening(undefined);
       setError(failure instanceof Error ? failure.message : "Sign-in could not continue.");
       setPending(false);
     }
@@ -237,7 +242,7 @@ function SignIn({ initial }: { initial: Interaction }) {
   const { label, ...field } = {
     identify: { label: "Email address", type: "email", autoComplete: "username", maxLength: 320 },
     password: { label: "Password", type: "password", autoComplete: "current-password" },
-    totp: { label: "Verification code", type: "text", autoComplete: "one-time-code", inputMode: "numeric" as const, pattern: "[0-9]{6}", maxLength: 6 },
+    totp: { label: "Verification code", type: "text", autoComplete: "one-time-code", maxLength: 12 },
   }[step];
 
   function onSubmit(event: SubmitEvent<HTMLFormElement>) {
@@ -263,15 +268,21 @@ function SignIn({ initial }: { initial: Interaction }) {
   return (
     <>
       <h1 tabIndex={-1} ref={heading}>{step === "totp" ? "Verify it’s you" : "Sign in"}</h1>
-      <p>{step === "totp" ? "Enter the six-digit code from your authenticator app." : <>Continue to <strong>{clientName}</strong>.</>}</p>
+      <p>{step === "totp" ? "Enter your six-digit authenticator code or a backup code." : <>Continue to <strong>{clientName}</strong>.</>}</p>
       <form key={step} onSubmit={onSubmit} aria-busy={pending}>
         {step === "identify" && emailVerified && <p role="status">Email verified. Sign in to continue.</p>}
+        {showProviders && methods.data?.map((method) => (
+          <Button key={method.id} type="button" className="button button--secondary" disabled={pending}
+            onClick={() => void run(async () => { setOpening(method.id); await startProvider(id, method.id); }, true)}>
+            {opening === method.id ? "Opening " + method.name + "…" : "Continue with " + method.name}
+          </Button>
+        ))}
         <label htmlFor={step}>{label}</label>
         <input id={step} name="value" defaultValue={step === "identify" ? registrationEmail : undefined}
           required disabled={pending} {...field} />
         {error && <p className="error" role="alert">{error}</p>}
         <Button type="submit" className="button" disabled={pending}>
-          {pending && (!checking || checking === "password") ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
+          {pending && !opening && (!checking || checking === "password") ? "Checking…" : step === "totp" ? "Verify code" : "Continue"}
         </Button>
         {step === "identify" && (
           <Button type="submit" name="method" value="sso" className="button button--secondary" disabled={pending}>
@@ -307,6 +318,7 @@ createRoot(document.getElementById("root")!).render(
           <Routes>
             <Route path="/oauth/authorize" element={<AuthorizationPage />} />
             <Route path="/oidc/upstream" element={<UpstreamPage />} />
+            <Route path="/oidc/providers/:provider/callback" element={<UpstreamPage />} />
           </Routes>
         </section>
       </main>
