@@ -4,10 +4,10 @@ This standalone API protects invoice reads and approvals. It stores invoice data
 in a dedicated PostgreSQL database and checks authorization through EvenRel's
 public HTTP API.
 
-Follow [Create the first operator](../../README.md#create-the-first-operator)
+Follow [Create the first operator](../../docs/operations.md#create-the-first-operator)
 and the [application integration guide](../../skills/evenrel-app/SKILL.md).
 Register the invoice permissions, approve the public application, install it
-for a customer and [issue a server API key](../../README.md#issue-application-api-keys).
+for a customer and [issue a server API key](../../docs/integration.md#issue-application-api-keys).
 Keep `agent_approval=required` on `invoice:approve`. Authenticate every business
 request with a user or Agent access token issued for this application.
 
@@ -112,9 +112,7 @@ The audit worker runs asynchronously. Only the receipt lookup is retried for
 up to 10 seconds. On failure, exit status 1 carries `error.details.check`
 and `error.details.next_step` in JSON mode. Check the worker and the customer
 Space's audit permissions before retrying a missing receipt. A 503, redirect,
-malformed response or mismatched audit fails verification. The verifier does
-not introduce an outage or exercise the approval write path. Use the integration
-suite for those tests and for the example's JWT and JWKS validation.
+malformed response or mismatched audit fails verification. This check covers reads and audits only.
 
 ## Business requests
 
@@ -222,56 +220,5 @@ Keep the identity, delivery key, and event record available while resolving an
 uncertain result. See [Verify reads and audits](#verify-reads-and-audits) for
 the commands to check the delivery record against the customer's audit log.
 
-## Automated verification
-
-Run these commands from the repository root with Docker available.
-
-```text
-go test -race ./examples/invoice-saas/... -count=1
-go test -race ./cmd/evenrel -run '^TestEmptyDeploymentCreatesBusinessPermissionsThroughPublicEntrypoints$' -count=1
-go test -race ./cmd/evenrel -run '^TestPublicOAuthInvoiceApprovalAcrossProcesses$' -count=1
-make check
-```
-
-The example tests cover independent databases, rerunnable migrations, SQL query
-preparation, the public CLI, JWT and JWKS validation, real HTTP requests,
-fail-closed behavior, and concurrent business writes.
-`TestInvoiceSaaSAuditOutbox` covers rollback on queueing failure, River
-recovery after restart, lost replies, cache failure recovery, credential
-changes, the idempotency window, and secret scanning. The empty-deployment
-test creates an application, installation, user, parent and child Agents, and
-grants through the public EvenRel API and CLI. The independent SaaS API then
-checks resource group isolation, durable invoice approval, single consumption,
-EvenRel outages, recovery of central audit delivery with a single success
-record, and revocation auditing. Targeted failure tests use controlled HTTP
-responses. The empty-deployment scenario uses the running authorization and
-approval services.
-
-The public application OAuth approval test starts two EvenRel processes and an
-Invoice SaaS process with a separate database. After the customer installs the
-publisher's approved application and grants authority, a parent Agent
-requests approval of a draft invoice. The customer reviews the amount and
-delegation chain and completes step-up. The parent resubmits the request and
-saves the approval result. Both parent and child can read the approved invoice
-at version 2.
-
-The test interrupts central audit delivery for that approval, waits for a
-retry to be scheduled, and restarts the SaaS service. The invoice remains
-readable after recovery. The original local event has one matching central
-receipt once auditing is available again.
-
-For another invoice, the customer rejects approval through the normal
-workflow. The Agent's next request receives `APPROVAL_REJECTED`. The invoice
-remains a version 1 draft and the inbox gains no new request. The test pages
-through local delivery records by request ID and matches the denial receipt
-with the customer Space's public audit records.
-
-The customer then grants consent again with only Agent creation authority.
-Both original tokens receive `403` when reading the same invoice. The test
-uses decision IDs to check explanations and public denial records on both
-EvenRel instances, then queries the previous approval receipt with
-`audit-status`. Replaying the stale draft request is rejected. The customer
-can compare its business digest with the version 2 invoice.
-
-See [Application backends](../../README.md#application-backends) for the SDKs
+See [Application backends](../../docs/integration.md#application-backends) for the SDKs
 and [console integration](../../skills/evenrel-admin/SKILL.md) for management APIs.
