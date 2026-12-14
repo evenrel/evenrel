@@ -38,7 +38,7 @@ func (s *Service) PrepareTOTPEnrollment(ctx context.Context, userID, sessionID, 
 	if s.StepUp == nil {
 		return TOTPEnrollment{}, apierr.New("UNAVAILABLE", "step-up authentication is unavailable")
 	}
-	key, err := s.newTOTP(email)
+	key, err := s.newTOTP(userID, email)
 	if err != nil {
 		return TOTPEnrollment{}, err
 	}

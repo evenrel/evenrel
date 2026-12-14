@@ -47,7 +47,7 @@ WHERE member_id = sqlc.arg(member_id) AND status = 'active' AND revoked_at IS NU
   AND (expires_at IS NULL OR expires_at > clock_timestamp());
 
 -- name: ListMemberBindings :many
-SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, u.email
+SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, COALESCE(u.email, '')::text AS email
 FROM user_members um JOIN users u ON u.id = um.user_id
 WHERE um.member_id = sqlc.arg(member_id)
 ORDER BY um.created_at, um.user_id;

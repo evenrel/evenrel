@@ -464,7 +464,7 @@ func (q *Queries) ListGroupMembers(ctx context.Context, arg ListGroupMembersPara
 }
 
 const listMemberBindings = `-- name: ListMemberBindings :many
-SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, u.email
+SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, COALESCE(u.email, '')::text AS email
 FROM user_members um JOIN users u ON u.id = um.user_id
 WHERE um.member_id = $1
 ORDER BY um.created_at, um.user_id

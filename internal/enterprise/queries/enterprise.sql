@@ -164,10 +164,6 @@ VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(issuer), sqlc.arg(subject))
 ON CONFLICT (issuer, subject) DO NOTHING
 RETURNING id;
 
--- name: MarkExternalUserVerified :exec
-UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()), status = 'active', updated_at = now()
-WHERE id = sqlc.arg(id);
-
 -- name: AssociateExternalDirectoryUser :one
 UPDATE external_identities SET directory_user_id = sqlc.arg(directory_user_id)
 WHERE id = sqlc.arg(id) AND directory_user_id IS NULL

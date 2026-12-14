@@ -16,7 +16,7 @@ WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 -- name: InvalidatePasswordStepUpForUser :exec
 UPDATE sessions
 SET step_up_operation = NULL, step_up_digest = NULL, step_up_method = NULL, step_up_expires_at = NULL
-WHERE user_id = sqlc.arg(user_id) AND step_up_method = 'password';
+WHERE user_id = sqlc.arg(user_id) AND step_up_method IN ('password', 'external');
 
 -- name: CreateBackupCode :one
 INSERT INTO factors (id, user_id, kind, name, secret_hash)

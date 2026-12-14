@@ -116,7 +116,20 @@ func (s *Service) CreateForMemberWithMethods(ctx context.Context, userID, member
 // CreateForMemberWithMethodsTx signs and persists the session in the caller's transaction.
 // Read the settings before opening the transaction and return the tokens only after commit.
 func (s *Service) CreateForMemberWithMethodsTx(ctx context.Context, q *db.Queries, st Settings, userID, memberID string, ip net.IP, userAgent string, assurance int, methods []string) (Tokens, error) {
-	return s.createForMemberWithMethodsTx(ctx, q, st, userID, memberID, ip, userAgent, assurance, methods, "", time.Time{})
+	return s.createForMemberWithMethodsTx(ctx, q, st, userID, memberID, ip, userAgent, assurance, methods, "", time.Time{}, pgtype.UUID{})
+}
+
+// CreateForExternalTx binds a plugin sign-in to its source for effective revocation,
+// including sessions completed via a second factor or recovery code.
+func (s *Service) CreateForExternalTx(ctx context.Context, q *db.Queries, st Settings, userID, memberID string, ip net.IP, userAgent string, source pgtype.UUID, secondFactor string) (Tokens, error) {
+	if !source.Valid || (secondFactor != "" && secondFactor != "otp" && secondFactor != "backup_code") {
+		return Tokens{}, errors.New("invalid external authentication evidence")
+	}
+	methods := []string{"federated"}
+	if secondFactor != "" {
+		methods = append(methods, secondFactor)
+	}
+	return s.createForMemberWithMethodsTx(ctx, q, st, userID, memberID, ip, userAgent, len(methods), methods, "", time.Time{}, source)
 }
 
 // CreateForSSOTx records the verified provider connection on a new enterprise session.
@@ -124,10 +137,10 @@ func (s *Service) CreateForSSOTx(ctx context.Context, q *db.Queries, st Settings
 	if connectionID == "" || (provider != "oidc" && provider != "saml") {
 		return Tokens{}, errors.New("invalid enterprise session origin")
 	}
-	return s.createForMemberWithMethodsTx(ctx, q, st, userID, memberID, nil, "", 1, []string{provider}, connectionID, authenticationTime)
+	return s.createForMemberWithMethodsTx(ctx, q, st, userID, memberID, nil, "", 1, []string{provider}, connectionID, authenticationTime, pgtype.UUID{})
 }
 
-func (s *Service) createForMemberWithMethodsTx(ctx context.Context, q *db.Queries, st Settings, userID, memberID string, ip net.IP, userAgent string, assurance int, methods []string, ssoConnectionID string, ssoAuthTime time.Time) (Tokens, error) {
+func (s *Service) createForMemberWithMethodsTx(ctx context.Context, q *db.Queries, st Settings, userID, memberID string, ip net.IP, userAgent string, assurance int, methods []string, ssoConnectionID string, ssoAuthTime time.Time, source pgtype.UUID) (Tokens, error) {
 	if assurance < 1 || assurance > 3 || len(methods) == 0 {
 		return Tokens{}, errors.New("invalid session authentication methods or assurance")
 	}
@@ -188,7 +201,8 @@ func (s *Service) createForMemberWithMethodsTx(ctx context.Context, q *db.Querie
 	row, err := q.CreateSession(ctx, db.CreateSessionParams{
 		ID: string(sid), UserID: userID, MemberID: persistedMember, SsoMemberID: ssoMember,
 		SsoConnectionID: nullable(ssoConnectionID), SsoAuthTime: pgtype.Timestamptz{Time: ssoAuthTime, Valid: !ssoAuthTime.IsZero()},
-		TokenHash: refreshHash, ExpiresAt: pgTime(exp), Ip: nullable(ipString(ip)), UserAgent: nullable(userAgent),
+		ExternalSourceID: source,
+		TokenHash:        refreshHash, ExpiresAt: pgTime(exp), Ip: nullable(ipString(ip)), UserAgent: nullable(userAgent),
 		AuthTime: pgTime(now), AssuranceLevel: nullableInt(int32(assurance)), AuthMethods: methods,
 	})
 	if err != nil {

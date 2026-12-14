@@ -602,6 +602,37 @@ func TestHumanOIDCExchangeRejectsCodeExpiredWhileWaitingForSession(t *testing.T)
 	}
 }
 
+func TestHumanOIDCUserInfoOmitsUnavailableEmailClaims(t *testing.T) {
+	rp := newHumanRP(t)
+	ctx := oidc.ClientContext(t.Context(), rp.host.Client())
+	if _, err := rp.st.Pool.Exec(ctx, "INSERT INTO users (id, display_name) VALUES ('usr_without_email', 'No mailbox')"); err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := rp.sessions.Create(ctx, "usr_without_email", nil, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp.session = tokens
+	code, verifier := rp.authorize(t, "openid", "email", "profile")
+	token, err := rp.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	if err != nil {
+		t.Fatal("code exchange failed")
+	}
+	info, err := rp.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	if err != nil || info.Subject != "usr_without_email" {
+		t.Fatal("the relying party lost the subject")
+	}
+	var claims map[string]any
+	if err := info.Claims(&claims); err != nil {
+		t.Fatal(err)
+	}
+	_, email := claims["email"]
+	_, verified := claims["email_verified"]
+	if email || verified || claims["name"] != "No mailbox" {
+		t.Fatal("UserInfo emitted absent email claims or omitted the requested profile")
+	}
+}
+
 func TestHumanOIDCRelyingPartyExchangeAndScopedUserInfo(t *testing.T) {
 	rp := newHumanRP(t)
 	ctx := oidc.ClientContext(t.Context(), rp.host.Client())

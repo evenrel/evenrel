@@ -23,8 +23,9 @@ WHERE sessions.id = $1
   AND step_up_expires_at > clock_timestamp()
   AND revoked_at IS NULL
   AND expires_at > clock_timestamp()
-  AND (step_up_method = 'totp' OR (
-      step_up_method = 'password'
+  AND (step_up_method = 'totp'
+    OR (step_up_method = 'backup_code' AND step_up_operation = 'me.factors.create') OR (
+      step_up_method IN ('password', 'external')
       AND step_up_operation = 'me.factors.create'
       AND NOT EXISTS (SELECT 1 FROM factors WHERE user_id = sessions.user_id AND kind = 'totp')
   ))
@@ -47,7 +48,7 @@ func (q *Queries) ConsumeSessionStepUp(ctx context.Context, arg ConsumeSessionSt
 const lockSessionForStepUp = `-- name: LockSessionForStepUp :one
 SELECT id, user_id, member_id, token_hash, created_at, last_seen_at, expires_at,
        revoked_at, ip, user_agent, auth_time, assurance_level,
-       step_up_operation, step_up_digest, step_up_expires_at
+       step_up_operation, step_up_digest, step_up_expires_at, external_source_id, auth_methods
 FROM sessions
 WHERE id = $1
 FOR UPDATE
@@ -58,21 +59,23 @@ type LockSessionForStepUpParams struct {
 }
 
 type LockSessionForStepUpRow struct {
-	ID              string             `json:"id"`
-	UserID          string             `json:"user_id"`
-	MemberID        pgtype.Text        `json:"member_id"`
-	TokenHash       []byte             `json:"token_hash"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	LastSeenAt      pgtype.Timestamptz `json:"last_seen_at"`
-	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
-	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
-	Ip              pgtype.Text        `json:"ip"`
-	UserAgent       pgtype.Text        `json:"user_agent"`
-	AuthTime        pgtype.Timestamptz `json:"auth_time"`
-	AssuranceLevel  int16              `json:"assurance_level"`
-	StepUpOperation pgtype.Text        `json:"step_up_operation"`
-	StepUpDigest    []byte             `json:"step_up_digest"`
-	StepUpExpiresAt pgtype.Timestamptz `json:"step_up_expires_at"`
+	ID               string             `json:"id"`
+	UserID           string             `json:"user_id"`
+	MemberID         pgtype.Text        `json:"member_id"`
+	TokenHash        []byte             `json:"token_hash"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	LastSeenAt       pgtype.Timestamptz `json:"last_seen_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	Ip               pgtype.Text        `json:"ip"`
+	UserAgent        pgtype.Text        `json:"user_agent"`
+	AuthTime         pgtype.Timestamptz `json:"auth_time"`
+	AssuranceLevel   int16              `json:"assurance_level"`
+	StepUpOperation  pgtype.Text        `json:"step_up_operation"`
+	StepUpDigest     []byte             `json:"step_up_digest"`
+	StepUpExpiresAt  pgtype.Timestamptz `json:"step_up_expires_at"`
+	ExternalSourceID pgtype.UUID        `json:"external_source_id"`
+	AuthMethods      []string           `json:"auth_methods"`
 }
 
 func (q *Queries) LockSessionForStepUp(ctx context.Context, arg LockSessionForStepUpParams) (LockSessionForStepUpRow, error) {
@@ -94,6 +97,8 @@ func (q *Queries) LockSessionForStepUp(ctx context.Context, arg LockSessionForSt
 		&i.StepUpOperation,
 		&i.StepUpDigest,
 		&i.StepUpExpiresAt,
+		&i.ExternalSourceID,
+		&i.AuthMethods,
 	)
 	return i, err
 }

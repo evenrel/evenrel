@@ -27,8 +27,8 @@ func (q *Queries) ClearPasswordResetRequired(ctx context.Context, arg ClearPassw
 
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (id, email, email_normalized, password_hash, status)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, email, email_normalized, password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
+VALUES ($1, $2::text, $3::text, $4::text, $5)
+RETURNING id, COALESCE(email,'')::text AS email, COALESCE(email_normalized,'')::text AS email_normalized, COALESCE(password_hash,'')::text AS password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
 `
 
 type CreateUserParams struct {
@@ -77,8 +77,8 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, email_normalized, password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
-FROM users WHERE email_normalized = $1 LIMIT 1
+SELECT id, COALESCE(email,'')::text AS email, COALESCE(email_normalized,'')::text AS email_normalized, COALESCE(password_hash,'')::text AS password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
+FROM users WHERE email_normalized = $1::text LIMIT 1
 `
 
 type GetUserByEmailParams struct {
@@ -117,7 +117,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, arg GetUserByEmailParams) 
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, email_normalized, password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
+SELECT id, COALESCE(email,'')::text AS email, COALESCE(email_normalized,'')::text AS email_normalized, COALESCE(password_hash,'')::text AS password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
 FROM users WHERE id = $1 LIMIT 1
 `
 
@@ -177,7 +177,7 @@ func (q *Queries) LockUserForAuthorization(ctx context.Context, arg LockUserForA
 }
 
 const lockUserForStatus = `-- name: LockUserForStatus :one
-SELECT id, email, email_normalized, password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
+SELECT id, COALESCE(email,'')::text AS email, COALESCE(email_normalized,'')::text AS email_normalized, COALESCE(password_hash,'')::text AS password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
 FROM users WHERE id = $1 FOR UPDATE
 `
 
@@ -263,7 +263,7 @@ func (q *Queries) SetUserStatus(ctx context.Context, arg SetUserStatusParams) er
 }
 
 const updatePassword = `-- name: UpdatePassword :exec
-UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2
+UPDATE users SET password_hash = $1::text, updated_at = now() WHERE id = $2
 `
 
 type UpdatePasswordParams struct {

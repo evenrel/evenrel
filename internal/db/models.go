@@ -581,6 +581,43 @@ type Permission struct {
 	Status         string             `json:"status"`
 }
 
+type PluginChallenge struct {
+	StateDigest   []byte             `json:"state_digest"`
+	SourceID      pgtype.UUID        `json:"source_id"`
+	Revision      int64              `json:"revision"`
+	BindingDigest []byte             `json:"binding_digest"`
+	Payload       []byte             `json:"payload"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+}
+
+type PluginPublisher struct {
+	PublicKey []byte             `json:"public_key"`
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type PluginRelease struct {
+	Publisher []byte `json:"publisher"`
+	PluginID  string `json:"plugin_id"`
+	Version   string `json:"version"`
+	Manifest  []byte `json:"manifest"`
+	Signature []byte `json:"signature"`
+}
+
+type PluginSource struct {
+	ID              pgtype.UUID `json:"id"`
+	Publisher       []byte      `json:"publisher"`
+	PluginID        string      `json:"plugin_id"`
+	Version         string      `json:"version"`
+	DisplayName     string      `json:"display_name"`
+	TrustDigest     string      `json:"trust_digest"`
+	ClientID        string      `json:"client_id"`
+	CallbackBase    string      `json:"callback_base"`
+	TrustEmail      bool        `json:"trust_email"`
+	EncryptedSecret []byte      `json:"encrypted_secret"`
+	Status          string      `json:"status"`
+	Revision        int64       `json:"revision"`
+}
+
 type RateLimitBucket struct {
 	BucketKey   string             `json:"bucket_key"`
 	WindowStart pgtype.Timestamptz `json:"window_start"`
@@ -662,26 +699,27 @@ type SamlBrowserResponse struct {
 }
 
 type Session struct {
-	ID              string             `json:"id"`
-	UserID          string             `json:"user_id"`
-	TokenHash       []byte             `json:"token_hash"`
-	CreatedAt       pgtype.Timestamptz `json:"created_at"`
-	LastSeenAt      pgtype.Timestamptz `json:"last_seen_at"`
-	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
-	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
-	Ip              pgtype.Text        `json:"ip"`
-	UserAgent       pgtype.Text        `json:"user_agent"`
-	AuthTime        pgtype.Timestamptz `json:"auth_time"`
-	AssuranceLevel  int16              `json:"assurance_level"`
-	MemberID        pgtype.Text        `json:"member_id"`
-	StepUpOperation pgtype.Text        `json:"step_up_operation"`
-	StepUpDigest    []byte             `json:"step_up_digest"`
-	StepUpExpiresAt pgtype.Timestamptz `json:"step_up_expires_at"`
-	AuthMethods     []string           `json:"auth_methods"`
-	StepUpMethod    pgtype.Text        `json:"step_up_method"`
-	SsoMemberID     pgtype.Text        `json:"sso_member_id"`
-	SsoConnectionID pgtype.Text        `json:"sso_connection_id"`
-	SsoAuthTime     pgtype.Timestamptz `json:"sso_auth_time"`
+	ID               string             `json:"id"`
+	UserID           string             `json:"user_id"`
+	TokenHash        []byte             `json:"token_hash"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	LastSeenAt       pgtype.Timestamptz `json:"last_seen_at"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	Ip               pgtype.Text        `json:"ip"`
+	UserAgent        pgtype.Text        `json:"user_agent"`
+	AuthTime         pgtype.Timestamptz `json:"auth_time"`
+	AssuranceLevel   int16              `json:"assurance_level"`
+	MemberID         pgtype.Text        `json:"member_id"`
+	StepUpOperation  pgtype.Text        `json:"step_up_operation"`
+	StepUpDigest     []byte             `json:"step_up_digest"`
+	StepUpExpiresAt  pgtype.Timestamptz `json:"step_up_expires_at"`
+	AuthMethods      []string           `json:"auth_methods"`
+	StepUpMethod     pgtype.Text        `json:"step_up_method"`
+	SsoMemberID      pgtype.Text        `json:"sso_member_id"`
+	SsoConnectionID  pgtype.Text        `json:"sso_connection_id"`
+	SsoAuthTime      pgtype.Timestamptz `json:"sso_auth_time"`
+	ExternalSourceID pgtype.UUID        `json:"external_source_id"`
 }
 
 type SignInAttempt struct {
@@ -699,6 +737,8 @@ type SignInAttempt struct {
 	Method             string             `json:"method"`
 	PasskeySession     []byte             `json:"passkey_session"`
 	TargetSpaceID      pgtype.Text        `json:"target_space_id"`
+	ExternalSourceID   pgtype.UUID        `json:"external_source_id"`
+	ExternalVersion    pgtype.Int8        `json:"external_version"`
 }
 
 type SigningKey struct {
@@ -795,9 +835,9 @@ type TotpEnrollment struct {
 
 type User struct {
 	ID                      string             `json:"id"`
-	Email                   string             `json:"email"`
-	EmailNormalized         string             `json:"email_normalized"`
-	PasswordHash            string             `json:"password_hash"`
+	Email                   pgtype.Text        `json:"email"`
+	EmailNormalized         pgtype.Text        `json:"email_normalized"`
+	PasswordHash            pgtype.Text        `json:"password_hash"`
 	EmailVerifiedAt         pgtype.Timestamptz `json:"email_verified_at"`
 	DisabledAt              pgtype.Timestamptz `json:"disabled_at"`
 	CreatedAt               pgtype.Timestamptz `json:"created_at"`
@@ -808,6 +848,13 @@ type User struct {
 	AvatarUrl               string             `json:"avatar_url"`
 	PublicMetadata          []byte             `json:"public_metadata"`
 	PrivateMetadata         []byte             `json:"private_metadata"`
+}
+
+type UserExternalIdentity struct {
+	IdentitySourceID pgtype.UUID        `json:"identity_source_id"`
+	Subject          string             `json:"subject"`
+	UserID           string             `json:"user_id"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 }
 
 type UserMember struct {

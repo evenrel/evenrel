@@ -3,11 +3,6 @@ INSERT INTO directories (id, space_id, name, token_prefix, token_hash, configure
 VALUES (sqlc.arg(id), sqlc.arg(space_id), sqlc.arg(name), sqlc.arg(token_prefix), sqlc.arg(token_hash), sqlc.arg(configured_by_member_id), sqlc.narg(configured_by_user_id), sqlc.narg(sso_connection_id), sqlc.narg(sso_identity_claim))
 RETURNING id, space_id, name, token_prefix, token_hash, status, version, created_at, updated_at, configured_by_member_id, configured_by_user_id, sso_connection_id, sso_identity_claim;
 
--- name: CreateDirectoryProvisionedUser :one
-INSERT INTO users (id, email, email_normalized, password_hash, display_name, status, email_verified_at)
-VALUES (sqlc.arg(id), sqlc.arg(email), sqlc.arg(email_normalized), sqlc.arg(password_hash), sqlc.arg(display_name), 'active', now())
-RETURNING id, email, email_normalized, password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at;
-
 -- name: GetDirectory :one
 SELECT id, space_id, name, token_prefix, token_hash, status, version, created_at, updated_at, configured_by_member_id, configured_by_user_id, sso_connection_id, sso_identity_claim
 FROM directories WHERE id = sqlc.arg(id);
@@ -198,7 +193,7 @@ WHERE directory_id = sqlc.arg(directory_id) AND id = sqlc.arg(id) AND version = 
 RETURNING id, directory_id, external_id, user_id, member_id, user_name, display_name, active, version, created_at, updated_at, deleted_at, scim_name, scim_emails, scim_phone_numbers, scim_title;
 
 -- name: UpdateDirectoryUserEmail :exec
-UPDATE users SET email = sqlc.arg(email), email_normalized = sqlc.arg(email_normalized), updated_at = now()
+UPDATE users SET email = sqlc.arg(email)::text, email_normalized = sqlc.arg(email_normalized)::text, updated_at = now()
 WHERE users.id = (SELECT user_id FROM directory_users WHERE directory_id = sqlc.arg(directory_id) AND directory_users.id = sqlc.arg(id));
 
 -- name: UpdateDirectoryUserProfile :exec
@@ -404,7 +399,7 @@ SELECT * FROM directories WHERE sso_connection_id = sqlc.arg(connection_id)
 ORDER BY (status = 'active') DESC, id LIMIT 1;
 
 -- name: GetDirectoryLoginIdentity :one
-SELECT du.id AS directory_user_id, du.user_id, du.member_id, u.email, u.display_name, u.status, u.created_at
+SELECT du.id AS directory_user_id, du.user_id, du.member_id, COALESCE(u.email, '')::text AS email, u.display_name, u.status, u.created_at
 FROM directory_users du
 JOIN users u ON u.id = du.user_id
 JOIN members m ON m.id = du.member_id AND m.space_id = sqlc.arg(space_id)

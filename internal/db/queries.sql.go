@@ -2001,7 +2001,7 @@ func (q *Queries) InsertIdempotencyKey(ctx context.Context, arg InsertIdempotenc
 const invalidatePasswordStepUpForUser = `-- name: InvalidatePasswordStepUpForUser :exec
 UPDATE sessions
 SET step_up_operation = NULL, step_up_digest = NULL, step_up_method = NULL, step_up_expires_at = NULL
-WHERE user_id = $1 AND step_up_method = 'password'
+WHERE user_id = $1 AND step_up_method IN ('password', 'external')
 `
 
 type InvalidatePasswordStepUpForUserParams struct {
@@ -2658,7 +2658,7 @@ func (q *Queries) ListMemberAssignments(ctx context.Context, arg ListMemberAssig
 }
 
 const listMemberBindings = `-- name: ListMemberBindings :many
-SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, u.email
+SELECT um.user_id, um.member_id, um.status, um.expires_at, um.revoked_at, COALESCE(u.email, '')::text AS email
 FROM user_members um JOIN users u ON u.id = um.user_id
 WHERE um.member_id = $1
 ORDER BY um.created_at, um.user_id

@@ -82,9 +82,9 @@ func (q *Queries) CreateOperatorSession(ctx context.Context, arg CreateOperatorS
 }
 
 const lockOperatorForRecovery = `-- name: LockOperatorForRecovery :one
-SELECT u.email, u.status, u.disabled_at, u.password_reset_required_at
+SELECT COALESCE(u.email, '')::text AS email, u.status, u.disabled_at, u.password_reset_required_at
 FROM operators o JOIN users u ON u.id = o.user_id
-WHERE o.user_id = $1
+WHERE o.user_id = $1 AND u.password_hash IS NOT NULL
 FOR UPDATE OF o, u NOWAIT
 `
 

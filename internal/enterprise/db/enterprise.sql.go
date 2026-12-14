@@ -705,20 +705,6 @@ func (q *Queries) LockSSOStateByHash(ctx context.Context, arg LockSSOStateByHash
 	return i, err
 }
 
-const markExternalUserVerified = `-- name: MarkExternalUserVerified :exec
-UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()), status = 'active', updated_at = now()
-WHERE id = $1
-`
-
-type MarkExternalUserVerifiedParams struct {
-	ID string `json:"id"`
-}
-
-func (q *Queries) MarkExternalUserVerified(ctx context.Context, arg MarkExternalUserVerifiedParams) error {
-	_, err := q.db.Exec(ctx, markExternalUserVerified, arg.ID)
-	return err
-}
-
 const replaceOIDCClientSecret = `-- name: ReplaceOIDCClientSecret :one
 UPDATE sso_connections
 SET client_secret_ciphertext = $1,

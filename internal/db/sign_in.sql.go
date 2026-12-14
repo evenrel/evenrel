@@ -34,7 +34,7 @@ VALUES (
     $1, $2, $3,
     $4, $5, $6, 'passkey', $7, $8
 )
-RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id
+RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 `
 
 type CreatePasskeySignInAttemptParams struct {
@@ -75,6 +75,8 @@ func (q *Queries) CreatePasskeySignInAttempt(ctx context.Context, arg CreatePass
 		&i.Method,
 		&i.PasskeySession,
 		&i.TargetSpaceID,
+		&i.ExternalSourceID,
+		&i.ExternalVersion,
 	)
 	return i, err
 }
@@ -87,7 +89,7 @@ VALUES (
     $1, $2, $3,
     $4, $5, $6, $7
 )
-RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id
+RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 `
 
 type CreateSignInAttemptParams struct {
@@ -126,12 +128,14 @@ func (q *Queries) CreateSignInAttempt(ctx context.Context, arg CreateSignInAttem
 		&i.Method,
 		&i.PasskeySession,
 		&i.TargetSpaceID,
+		&i.ExternalSourceID,
+		&i.ExternalVersion,
 	)
 	return i, err
 }
 
 const getSignInAttemptRateIdentity = `-- name: GetSignInAttemptRateIdentity :one
-SELECT email_normalized
+SELECT COALESCE(NULLIF(email_normalized, ''), user_id, id)::text AS rate_identity
 FROM sign_in_attempts
 WHERE id = $1
   AND expires_at > now()
@@ -145,9 +149,9 @@ type GetSignInAttemptRateIdentityParams struct {
 
 func (q *Queries) GetSignInAttemptRateIdentity(ctx context.Context, arg GetSignInAttemptRateIdentityParams) (string, error) {
 	row := q.db.QueryRow(ctx, getSignInAttemptRateIdentity, arg.ID)
-	var email_normalized string
-	err := row.Scan(&email_normalized)
-	return email_normalized, err
+	var rate_identity string
+	err := row.Scan(&rate_identity)
+	return rate_identity, err
 }
 
 const getSignInAttemptUserHint = `-- name: GetSignInAttemptUserHint :one
@@ -170,7 +174,7 @@ UPDATE sign_in_attempts
 SET failed_attempts = failed_attempts + 1,
     locked_at = CASE WHEN failed_attempts + 1 >= $1 THEN now() ELSE locked_at END
 WHERE id = $2
-RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id
+RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 `
 
 type IncrementSignInAttemptFailureParams struct {
@@ -196,12 +200,14 @@ func (q *Queries) IncrementSignInAttemptFailure(ctx context.Context, arg Increme
 		&i.Method,
 		&i.PasskeySession,
 		&i.TargetSpaceID,
+		&i.ExternalSourceID,
+		&i.ExternalVersion,
 	)
 	return i, err
 }
 
 const lockSignInAttempt = `-- name: LockSignInAttempt :one
-SELECT id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id
+SELECT id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 FROM sign_in_attempts
 WHERE id = $1
 FOR UPDATE
@@ -229,6 +235,8 @@ func (q *Queries) LockSignInAttempt(ctx context.Context, arg LockSignInAttemptPa
 		&i.Method,
 		&i.PasskeySession,
 		&i.TargetSpaceID,
+		&i.ExternalSourceID,
+		&i.ExternalVersion,
 	)
 	return i, err
 }

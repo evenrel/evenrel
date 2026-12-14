@@ -169,6 +169,10 @@ func (s *Service) BeginPasskeyEnrollment(ctx context.Context, userID, sessionID,
 		if err != nil {
 			return err
 		}
+		// The current passkey sign-in flow looks up the account by email.
+		if user.email == "" {
+			return apierr.New("CONFLICT", "passkey sign-in requires an email address on this account. Use an authenticator app instead")
+		}
 		creation, session, err := s.WebAuthn.BeginRegistration(user,
 			webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 				ResidentKey:        protocol.ResidentKeyRequirementRequired,

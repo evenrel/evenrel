@@ -127,7 +127,7 @@ func (q *Queries) GetOperator(ctx context.Context, arg GetOperatorParams) (Opera
 }
 
 const listOperators = `-- name: ListOperators :many
-SELECT o.user_id, u.email, o.capabilities, o.active, o.created_at, o.last_step_up_at, u.disabled_at
+SELECT o.user_id, COALESCE(u.email, '')::text AS email, o.capabilities, o.active, o.created_at, o.last_step_up_at, u.disabled_at
 FROM operators o JOIN users u ON u.id = o.user_id
 ORDER BY o.user_id
 `
@@ -202,9 +202,9 @@ func (q *Queries) LockOperatorBootstrap(ctx context.Context) error {
 }
 
 const lockOperatorIdentity = `-- name: LockOperatorIdentity :one
-SELECT o.user_id, o.capabilities, o.active, u.disabled_at, u.password_hash
+SELECT o.user_id, o.capabilities, o.active, u.disabled_at, COALESCE(u.password_hash, '')::text AS password_hash
 FROM operators o JOIN users u ON u.id = o.user_id WHERE o.user_id = $1
-  AND u.status = 'active' AND u.password_reset_required_at IS NULL
+  AND u.status = 'active' AND u.password_reset_required_at IS NULL AND u.password_hash IS NOT NULL
 FOR SHARE OF o, u
 `
 

@@ -51,15 +51,16 @@ type Session struct {
 // Capability names are intentionally explicit. Unknown names are rejected so a
 // typo cannot silently create an operator permission that no route enforces.
 var knownCapabilities = map[string]struct{}{
-	"ops:session":             {},
-	"ops:settings:read":       {},
-	"ops:settings:write":      {},
-	"ops:operators:read":      {},
-	"ops:operators:manage":    {},
-	"ops:permissions:manage":  {},
-	"ops:applications:manage": {},
-	"ops:users:manage":        {},
-	"ops:audit:read":          {},
+	"ops:session":                {},
+	"ops:settings:read":          {},
+	"ops:settings:write":         {},
+	"ops:operators:read":         {},
+	"ops:operators:manage":       {},
+	"ops:permissions:manage":     {},
+	"ops:applications:manage":    {},
+	"ops:plugins:authentication": {},
+	"ops:users:manage":           {},
+	"ops:audit:read":             {},
 }
 
 type Operator struct {
@@ -123,6 +124,24 @@ type bootstrapUser struct {
 	email        string
 	passwordHash string
 	passwordLen  int
+}
+
+func requireLocalOperator(ctx context.Context, q *db.Queries, user db.LockUserForStatusRow) error {
+	if user.Email == "" || user.PasswordHash == "" {
+		return apierr.New("CONFLICT", "an operator requires a local email and password")
+	}
+	sources, err := q.ListUserExternalSources(ctx, db.ListUserExternalSourcesParams{UserID: user.ID})
+	if err != nil {
+		return err
+	}
+	managed, err := q.IsManagedUser(ctx, db.IsManagedUserParams{UserID: user.ID})
+	if err != nil {
+		return err
+	}
+	if len(sources) != 0 || managed {
+		return apierr.New("CONFLICT", "unlink all external providers before creating an operator")
+	}
+	return nil
 }
 
 // BootstrapNewUser creates the first operator account on the deployment host.
@@ -191,6 +210,9 @@ func (s *Service) bootstrap(ctx context.Context, existingUserID string, newUser 
 			if user.DisabledAt.Valid || user.Status != "active" || user.PasswordResetRequiredAt.Valid {
 				return apierr.New("CONFLICT", "bootstrap user must be active with no required password reset")
 			}
+			if err := requireLocalOperator(ctx, q, user); err != nil {
+				return err
+			}
 			memberBindings, err := q.CountActiveMemberBindingsForUser(ctx, db.CountActiveMemberBindingsForUserParams{UserID: user.ID})
 			if err != nil {
 				return err
@@ -258,7 +280,7 @@ func (s *Service) SignIn(ctx context.Context, email, password, code string, ip n
 		return Session{}, err
 	}
 	hash := s.dummyHash
-	if err == nil {
+	if err == nil && user.PasswordHash != "" {
 		hash = user.PasswordHash
 	}
 	valid := s.Passwords.Verify(password, hash)
@@ -446,6 +468,7 @@ func (s *Service) Validate(ctx context.Context, raw string) error {
 
 func (s *Service) StepUp(ctx context.Context, raw, code, operation string, digest []byte) error {
 	switch operation {
+	case "ops.plugins.change":
 	case "ops.settings.update", "ops.operators.create", "ops.operators.update", "ops.operators.disable", "ops.permissions.create", "ops.applications.approve", "ops.applications.reject", "ops.applications.suspend", "ops.users.suspend", "ops.users.sign_out_all", "ops.users.require_password_reset":
 	default:
 		return s.failure(ctx, "", "ops.auth.step_up", apierr.New("VALIDATION_FAILED", "An implemented operation and its request digest are required."))
@@ -544,6 +567,9 @@ func (s *Service) Create(ctx context.Context, raw, userID string, capabilities [
 		}
 		if user.DisabledAt.Valid || user.Status != "active" || user.PasswordResetRequiredAt.Valid {
 			return apierr.New("CONFLICT", "An operator account must be active with no required password reset.")
+		}
+		if err := requireLocalOperator(ctx, q, user); err != nil {
+			return err
 		}
 		memberBindings, err := q.CountActiveMemberBindingsForUser(ctx, db.CountActiveMemberBindingsForUserParams{UserID: user.ID})
 		if err != nil {

@@ -16,9 +16,9 @@ INSERT INTO operators (user_id, capabilities) VALUES (sqlc.arg(user_id), sqlc.ar
 SELECT user_id, capabilities, active, created_at, last_step_up_at FROM operators WHERE user_id=sqlc.arg(user_id);
 
 -- name: LockOperatorIdentity :one
-SELECT o.user_id, o.capabilities, o.active, u.disabled_at, u.password_hash
+SELECT o.user_id, o.capabilities, o.active, u.disabled_at, COALESCE(u.password_hash, '')::text AS password_hash
 FROM operators o JOIN users u ON u.id = o.user_id WHERE o.user_id = sqlc.arg(user_id)
-  AND u.status = 'active' AND u.password_reset_required_at IS NULL
+  AND u.status = 'active' AND u.password_reset_required_at IS NULL AND u.password_hash IS NOT NULL
 FOR SHARE OF o, u;
 
 -- name: LockOperatorBootstrap :exec
@@ -28,7 +28,7 @@ SELECT pg_advisory_xact_lock(723615832001);
 SELECT count(*)::int FROM factors WHERE user_id = sqlc.arg(user_id) AND kind = 'totp';
 
 -- name: ListOperators :many
-SELECT o.user_id, u.email, o.capabilities, o.active, o.created_at, o.last_step_up_at, u.disabled_at
+SELECT o.user_id, COALESCE(u.email, '')::text AS email, o.capabilities, o.active, o.created_at, o.last_step_up_at, u.disabled_at
 FROM operators o JOIN users u ON u.id = o.user_id
 ORDER BY o.user_id;
 

@@ -257,6 +257,21 @@ func TestOAuthUserinfoReturnsUserAndAgentSubjects(t *testing.T) {
 	if status, body := request(userTokens.AccessToken); status != http.StatusOK || body["sub"] != "usr_userinfo_protocol" || body["email"] != "userinfo@example.test" || body["email_verified"] != true || body["name"] != "Info User" || body["picture"] != "https://cdn.test/avatar.png" {
 		t.Fatalf("user userinfo status=%d body=%v", status, body)
 	}
+	t.Run("user without email", func(t *testing.T) {
+		if _, err := st.Pool.Exec(ctx, "INSERT INTO users (id, display_name) VALUES ('usr_without_email', 'No mailbox')"); err != nil {
+			t.Fatal(err)
+		}
+		tokens, err := sessions.Create(ctx, "usr_without_email", nil, "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, body := request(tokens.AccessToken)
+		_, email := body["email"]
+		_, verified := body["email_verified"]
+		if status != http.StatusOK || body["sub"] != "usr_without_email" || body["name"] != "No mailbox" || email || verified {
+			t.Fatal("UserInfo lost the user or emitted absent email claims")
+		}
+	})
 	if status, body := request(agentTokens.AccessToken); status != http.StatusOK || body["sub"] != ag.ID || body["member_id"] != ag.ID || body["space_id"] != owner.SpaceID || body["principal_type"] != "agent" {
 		t.Fatalf("agent userinfo status=%d body=%v", status, body)
 	}

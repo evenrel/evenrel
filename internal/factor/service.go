@@ -51,7 +51,10 @@ type Summary struct {
 
 var ErrInvalidCode = errors.New("invalid one-time code")
 
-func (s *Service) newTOTP(email string) (*otp.Key, error) {
+func (s *Service) newTOTP(userID, email string) (*otp.Key, error) {
+	if email == "" {
+		email = userID
+	}
 	issuer := s.AccountName
 	if issuer == "" {
 		issuer = "EvenRel"
@@ -75,7 +78,7 @@ func (s *Service) BeginTOTP(ctx context.Context, userID, email string) (Enrollme
 }
 
 func (s *Service) beginTOTP(ctx context.Context, userID, email, name string) (Enrollment, error) {
-	key, e := s.newTOTP(email)
+	key, e := s.newTOTP(userID, email)
 	if e != nil {
 		return Enrollment{}, e
 	}
@@ -107,7 +110,7 @@ func (s *Service) EnrollTOTPForUser(ctx context.Context, userID, email, name str
 	if name == "" || len(name) > 100 {
 		return Enrollment{}, apierr.New("VALIDATION_FAILED", "factor name must be between 1 and 100 characters")
 	}
-	key, err := s.newTOTP(email)
+	key, err := s.newTOTP(userID, email)
 	if err != nil {
 		return Enrollment{}, err
 	}
@@ -145,7 +148,7 @@ func (s *Service) EnrollTOTPForUser(ctx context.Context, userID, email, name str
 // BeginTOTPTx is used by bootstrap flows that must create the operator and
 // its mandatory MFA factor atomically.
 func (s *Service) BeginTOTPTx(ctx context.Context, q *db.Queries, userID, email string) (Enrollment, error) {
-	key, err := s.newTOTP(email)
+	key, err := s.newTOTP(userID, email)
 	if err != nil {
 		return Enrollment{}, err
 	}
@@ -283,6 +286,10 @@ func (s *Service) VerifyTOTPTx(ctx context.Context, q *db.Queries, userID, facto
 // the same bounded failure bucket used by the public TOTP verifier.
 func (s *Service) VerifyTOTPTxRateLimited(ctx context.Context, q *db.Queries, userID, factorID, code string, now time.Time) error {
 	err := s.VerifyTOTPTx(ctx, q, userID, factorID, code, now)
+	return s.limitVerificationFailure(ctx, userID, factorID, err)
+}
+
+func (s *Service) limitVerificationFailure(ctx context.Context, userID, factorID string, err error) error {
 	if !errors.Is(err, ErrInvalidCode) || s.Limiter == nil {
 		return err
 	}
@@ -369,21 +376,30 @@ func (s *Service) List(ctx context.Context, userID string) ([]Summary, error) {
 // ConsumeBackupCode atomically marks one matching code as used. A consumed or
 // replaced code is indistinguishable from an invalid code to callers.
 func (s *Service) ConsumeBackupCode(ctx context.Context, userID, code string) error {
+	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		return s.ConsumeBackupCodeTx(ctx, q, userID, code)
+	})
+}
+
+// ConsumeBackupCodeTx commits one recovery code only if the enclosing
+// authentication and its audit record both succeed.
+func (s *Service) ConsumeBackupCodeTx(ctx context.Context, q *db.Queries, userID, code string) error {
 	code = strings.TrimSpace(code)
-	if code == "" {
+	if len(code) != 12 {
 		return ErrInvalidCode
 	}
 	hash := BackupCodeDigest(code)
-	return s.Store.InTx(ctx, func(q *db.Queries) error {
-		row, err := q.GetUnusedBackupCodeByHash(ctx, db.GetUnusedBackupCodeByHashParams{UserID: userID, SecretHash: hash})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvalidCode
-		}
-		if err != nil {
-			return err
-		}
-		return q.ConsumeBackupCode(ctx, db.ConsumeBackupCodeParams{ID: row.ID, UserID: userID})
-	})
+	row, err := q.GetUnusedBackupCodeByHash(ctx, db.GetUnusedBackupCodeByHashParams{UserID: userID, SecretHash: hash})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.limitVerificationFailure(ctx, userID, "", ErrInvalidCode)
+	}
+	if err != nil {
+		return err
+	}
+	if err := q.ConsumeBackupCode(ctx, db.ConsumeBackupCodeParams{ID: row.ID, UserID: userID}); err != nil {
+		return err
+	}
+	return audit.Write(ctx, q, "user", userID, "factor.backup_code.consume", row.ID, "success")
 }
 
 func BackupCodeDigest(code string) []byte {

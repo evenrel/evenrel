@@ -2244,3 +2244,93 @@ CREATE INDEX invitation_tokens_pending_new_member_email_idx
 
 CREATE INDEX approval_requests_history_idx
     ON approval_requests (approver_member_id, created_at DESC, id DESC);
+
+
+-- A user can exist without any local credentials. The existing UNIQUE
+-- constraint still protects every non-null normalized email.
+ALTER TABLE users
+    ALTER COLUMN email DROP NOT NULL,
+    ALTER COLUMN email_normalized DROP NOT NULL,
+    ALTER COLUMN password_hash DROP NOT NULL,
+    ADD CONSTRAINT users_email_pair CHECK ((email IS NULL) = (email_normalized IS NULL)),
+    ADD CONSTRAINT users_email_proofs CHECK (email IS NOT NULL OR
+        (password_hash IS NULL AND email_verified_at IS NULL AND password_reset_required_at IS NULL));
+
+-- The immutable source namespace includes the client subject scope.
+-- A user may link at most one account from a given source.
+CREATE TABLE user_external_identities (
+    identity_source_id uuid NOT NULL,
+    subject text COLLATE "C" NOT NULL CHECK (octet_length(subject) BETWEEN 1 AND 512),
+    user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (identity_source_id, subject),
+    UNIQUE (user_id, identity_source_id)
+);
+
+ALTER TABLE sign_in_attempts
+    DROP CONSTRAINT sign_in_attempts_method_check,
+    ADD COLUMN external_source_id uuid,
+    ADD COLUMN external_version bigint,
+    ADD CONSTRAINT sign_in_attempts_method_check CHECK (method IN ('password', 'passkey', 'external')),
+    ADD CONSTRAINT sign_in_attempts_external_check CHECK (
+        (method = 'external') = (external_source_id IS NOT NULL)
+        AND (method = 'external') = (external_version IS NOT NULL)
+        AND (method <> 'external' OR (password_verified_at IS NULL AND external_version > 0))
+    );
+CREATE INDEX sign_in_attempts_external_idx ON sign_in_attempts (external_source_id, user_id)
+    WHERE external_source_id IS NOT NULL AND consumed_at IS NULL;
+
+ALTER TABLE sessions
+    ADD COLUMN external_source_id uuid,
+    DROP CONSTRAINT sessions_step_up_method_check,
+    ADD CONSTRAINT sessions_step_up_method_check CHECK (step_up_method IN ('totp', 'password', 'external', 'backup_code')),
+    ADD CONSTRAINT sessions_external_check CHECK (external_source_id IS NULL OR
+        (sso_connection_id IS NULL AND 'federated' = ANY(auth_methods)));
+CREATE INDEX sessions_external_idx ON sessions (external_source_id, user_id)
+    WHERE external_source_id IS NOT NULL AND revoked_at IS NULL;
+
+-- Publisher revocation is permanent, including releases not currently installed.
+CREATE TABLE plugin_publishers (
+    public_key bytea PRIMARY KEY CHECK (octet_length(public_key) = 32),
+    revoked_at timestamptz
+);
+CREATE TABLE plugin_releases (
+    publisher bytea NOT NULL REFERENCES plugin_publishers(public_key),
+    plugin_id text NOT NULL,
+    version text NOT NULL,
+    manifest bytea NOT NULL CHECK (octet_length(manifest) BETWEEN 1 AND 16384),
+    signature bytea NOT NULL CHECK (octet_length(signature) = 64),
+    PRIMARY KEY (publisher, plugin_id, version)
+);
+-- An installation of the authentication capability owns one immutable subject
+-- namespace. Client, sector, callback or trust changes require a fresh approval.
+CREATE TABLE plugin_sources (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    publisher bytea NOT NULL,
+    plugin_id text NOT NULL,
+    version text NOT NULL,
+    display_name text NOT NULL,
+    trust_digest text NOT NULL,
+    client_id text NOT NULL,
+    callback_base text NOT NULL,
+    trust_email boolean NOT NULL DEFAULT false,
+    encrypted_secret bytea NOT NULL,
+    status text NOT NULL DEFAULT 'disabled'
+        CHECK (status IN ('enabled','disabled','uninstalled','revoked')),
+    revision bigint NOT NULL DEFAULT 1,
+    FOREIGN KEY (publisher, plugin_id, version) REFERENCES plugin_releases(publisher, plugin_id, version),
+    CHECK (octet_length(encrypted_secret) > 0 OR status IN ('uninstalled','revoked'))
+);
+CREATE UNIQUE INDEX plugin_sources_enabled_label ON plugin_sources (callback_base, lower(display_name)) WHERE status='enabled';
+ALTER TABLE user_external_identities ADD FOREIGN KEY (identity_source_id) REFERENCES plugin_sources(id);
+ALTER TABLE sign_in_attempts ADD FOREIGN KEY (external_source_id) REFERENCES plugin_sources(id);
+ALTER TABLE sessions ADD FOREIGN KEY (external_source_id) REFERENCES plugin_sources(id);
+CREATE TABLE plugin_challenges (
+    state_digest bytea PRIMARY KEY CHECK (octet_length(state_digest) = 32),
+    source_id uuid NOT NULL REFERENCES plugin_sources(id),
+    revision bigint NOT NULL,
+    binding_digest bytea NOT NULL,
+    payload bytea NOT NULL,
+    expires_at timestamptz NOT NULL DEFAULT now() + interval '5 minutes'
+);
+CREATE INDEX plugin_challenges_expiry ON plugin_challenges(expires_at);

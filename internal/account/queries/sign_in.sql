@@ -28,7 +28,7 @@ FOR UPDATE;
 SELECT user_id FROM sign_in_attempts WHERE id = sqlc.arg(id);
 
 -- name: GetSignInAttemptRateIdentity :one
-SELECT email_normalized
+SELECT COALESCE(NULLIF(email_normalized, ''), user_id, id)::text AS rate_identity
 FROM sign_in_attempts
 WHERE id = sqlc.arg(id)
   AND expires_at > now()

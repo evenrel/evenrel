@@ -44,6 +44,7 @@ func (h HTTP) Register(mux route.HandlerMux) {
 	route.RegisterNonJSON(mux, route.NewSpec("oidc.metadata", "GET", "/.well-known/openid-configuration", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.metadata))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.authorize", "GET", "/oauth/authorize", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.authorize))
 	route.RegisterNonJSON(mux, route.NewSpec("oidc.hosted.upstream", "GET", "/oidc/upstream", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.hostedUpstream))
+	route.RegisterNonJSON(mux, route.NewSpec("oidc.hosted.provider", "GET", "/oidc/providers/{provider}/callback", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.hostedUpstream))
 	route.RegisterNonJSON(mux, route.NewSpec("oidc.hosted.asset", "GET", "/oidc/assets/{asset}", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.hostedAsset))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.consent", "POST", "/oauth/authorize", route.Principal, "", []route.Subject{route.User}, route.WithNonJSON(), route.WithMaxBodyBytes(64<<10)), http.HandlerFunc(h.consent))
 	route.RegisterNonJSON(mux, route.NewSpec("oauth.token", "POST", "/oauth/token", route.Principal, "", []route.Subject{route.Public}, route.WithNonJSON()), http.HandlerFunc(h.token))
@@ -426,7 +427,10 @@ func (h HTTP) userinfo(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		body := map[string]any{"sub": user.ID, "email": user.Email, "email_verified": user.EmailVerified}
+		body := map[string]any{"sub": user.ID}
+		if user.Email != "" {
+			body["email"], body["email_verified"] = user.Email, user.EmailVerified
+		}
 		if user.DisplayName != "" {
 			body["name"] = user.DisplayName
 		}

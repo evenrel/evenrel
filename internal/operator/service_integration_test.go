@@ -119,6 +119,36 @@ func TestOperatorCapabilitySubsetAndLastFullOperatorProtection(t *testing.T) {
 	}
 }
 
+func TestBootstrapRequiresIndependentLocalCredentials(t *testing.T) {
+	ctx := t.Context()
+	st := newOperatorStore(t)
+	svc, err := New(st, &factor.Service{Store: st, DataKey: secret.New(strings.Repeat("d", 32))}, [][]byte{[]byte(strings.Repeat("h", 32))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Pool.Exec(ctx, `
+		INSERT INTO users (id) VALUES ('usr_without_password');
+		INSERT INTO users (id,email,email_normalized,password_hash)
+		VALUES ('usr_linked','linked@example.test','linked@example.test','local');
+		INSERT INTO plugin_publishers (public_key) VALUES (repeat('p',32)::bytea);
+		INSERT INTO plugin_releases (publisher,plugin_id,version,manifest,signature)
+		SELECT public_key,'test.login','1.0.0','test',repeat('s',64)::bytea FROM plugin_publishers;
+		INSERT INTO plugin_sources (publisher,plugin_id,version,display_name,trust_digest,client_id,callback_base,encrypted_secret)
+		SELECT publisher,plugin_id,version,'Test','test','test','https://example.test','test' FROM plugin_releases;
+		INSERT INTO user_external_identities (identity_source_id,subject,user_id)
+		SELECT id,'test','usr_linked' FROM plugin_sources;
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for _, userID := range []string{"usr_without_password", "usr_linked"} {
+		_, err := svc.Bootstrap(ctx, userID)
+		assertOperatorError(t, err, "CONFLICT")
+	}
+	if _, err := svc.BootstrapNewUser(ctx, "rescue@example.test", "a-local-bootstrap-password"); err != nil {
+		t.Fatalf("local operator bootstrap was not independent of disabled providers: %v", err)
+	}
+}
+
 func TestOperatorBootstrapOnlyRunsWithoutExistingOperators(t *testing.T) {
 	ctx := context.Background()
 	st := newOperatorStore(t)

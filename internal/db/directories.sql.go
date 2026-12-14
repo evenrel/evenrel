@@ -381,57 +381,6 @@ func (q *Queries) CreateDirectoryGroup(ctx context.Context, arg CreateDirectoryG
 	return i, err
 }
 
-const createDirectoryProvisionedUser = `-- name: CreateDirectoryProvisionedUser :one
-INSERT INTO users (id, email, email_normalized, password_hash, display_name, status, email_verified_at)
-VALUES ($1, $2, $3, $4, $5, 'active', now())
-RETURNING id, email, email_normalized, password_hash, email_verified_at, disabled_at, status, password_reset_required_at, created_at, updated_at
-`
-
-type CreateDirectoryProvisionedUserParams struct {
-	ID              string `json:"id"`
-	Email           string `json:"email"`
-	EmailNormalized string `json:"email_normalized"`
-	PasswordHash    string `json:"password_hash"`
-	DisplayName     string `json:"display_name"`
-}
-
-type CreateDirectoryProvisionedUserRow struct {
-	ID                      string             `json:"id"`
-	Email                   string             `json:"email"`
-	EmailNormalized         string             `json:"email_normalized"`
-	PasswordHash            string             `json:"password_hash"`
-	EmailVerifiedAt         pgtype.Timestamptz `json:"email_verified_at"`
-	DisabledAt              pgtype.Timestamptz `json:"disabled_at"`
-	Status                  string             `json:"status"`
-	PasswordResetRequiredAt pgtype.Timestamptz `json:"password_reset_required_at"`
-	CreatedAt               pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) CreateDirectoryProvisionedUser(ctx context.Context, arg CreateDirectoryProvisionedUserParams) (CreateDirectoryProvisionedUserRow, error) {
-	row := q.db.QueryRow(ctx, createDirectoryProvisionedUser,
-		arg.ID,
-		arg.Email,
-		arg.EmailNormalized,
-		arg.PasswordHash,
-		arg.DisplayName,
-	)
-	var i CreateDirectoryProvisionedUserRow
-	err := row.Scan(
-		&i.ID,
-		&i.Email,
-		&i.EmailNormalized,
-		&i.PasswordHash,
-		&i.EmailVerifiedAt,
-		&i.DisabledAt,
-		&i.Status,
-		&i.PasswordResetRequiredAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const createDirectoryUser = `-- name: CreateDirectoryUser :one
 INSERT INTO directory_users (id, directory_id, external_id, user_id, member_id, user_name, display_name, active, scim_name, scim_emails, scim_phone_numbers, scim_title)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -692,7 +641,7 @@ func (q *Queries) GetDirectoryGroupByID(ctx context.Context, arg GetDirectoryGro
 }
 
 const getDirectoryLoginIdentity = `-- name: GetDirectoryLoginIdentity :one
-SELECT du.id AS directory_user_id, du.user_id, du.member_id, u.email, u.display_name, u.status, u.created_at
+SELECT du.id AS directory_user_id, du.user_id, du.member_id, COALESCE(u.email, '')::text AS email, u.display_name, u.status, u.created_at
 FROM directory_users du
 JOIN users u ON u.id = du.user_id
 JOIN members m ON m.id = du.member_id AND m.space_id = $1
@@ -1794,7 +1743,7 @@ func (q *Queries) UpdateDirectoryUser(ctx context.Context, arg UpdateDirectoryUs
 }
 
 const updateDirectoryUserEmail = `-- name: UpdateDirectoryUserEmail :exec
-UPDATE users SET email = $1, email_normalized = $2, updated_at = now()
+UPDATE users SET email = $1::text, email_normalized = $2::text, updated_at = now()
 WHERE users.id = (SELECT user_id FROM directory_users WHERE directory_id = $3 AND directory_users.id = $4)
 `
 

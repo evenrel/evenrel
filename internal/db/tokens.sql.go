@@ -11,6 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const canSetDirectoryPassword = `-- name: CanSetDirectoryPassword :one
+SELECT EXISTS (
+    SELECT 1 FROM directory_users du
+    JOIN directories d ON d.id = du.directory_id
+    WHERE du.user_id = $1 AND du.active AND du.deleted_at IS NULL AND d.status = 'active'
+)
+`
+
+type CanSetDirectoryPasswordParams struct {
+	UserID string `json:"user_id"`
+}
+
+// SCIM permits the existing mailbox-based first password flow. A verified
+// address from a login plugin alone cannot authorize password creation.
+func (q *Queries) CanSetDirectoryPassword(ctx context.Context, arg CanSetDirectoryPasswordParams) (bool, error) {
+	row := q.db.QueryRow(ctx, canSetDirectoryPassword, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const consumeEmailVerificationToken = `-- name: ConsumeEmailVerificationToken :one
 UPDATE email_verification_tokens SET consumed_at = clock_timestamp()
 WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > clock_timestamp() RETURNING user_id

@@ -327,7 +327,7 @@ func (q *Queries) GetUnusedBackupCodeByHash(ctx context.Context, arg GetUnusedBa
 const invalidatePasswordStepUpForUser = `-- name: InvalidatePasswordStepUpForUser :exec
 UPDATE sessions
 SET step_up_operation = NULL, step_up_digest = NULL, step_up_method = NULL, step_up_expires_at = NULL
-WHERE user_id = $1 AND step_up_method = 'password'
+WHERE user_id = $1 AND step_up_method IN ('password', 'external')
 `
 
 type InvalidatePasswordStepUpForUserParams struct {

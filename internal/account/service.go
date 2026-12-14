@@ -36,15 +36,16 @@ type User struct {
 	CreatedAt      time.Time      `json:"created_at"`
 }
 type Service struct {
-	Store         *store.Store
-	Passwords     security.PasswordHasher
-	Sessions      *session.Service
-	Settings      *space.Service
-	Limiter       *store.RateLimiter
-	Authorization *authorization.Service
-	Mailer        *mail.Service
-	Invitations   RegistrationInvitations
-	SignInPolicy  LocalSignInPolicy
+	Store                 *store.Store
+	Passwords             security.PasswordHasher
+	Sessions              *session.Service
+	Settings              *space.Service
+	Limiter               *store.RateLimiter
+	Authorization         *authorization.Service
+	Mailer                *mail.Service
+	Invitations           RegistrationInvitations
+	SignInPolicy          LocalSignInPolicy
+	CheckExternalSourceTx func(context.Context, *db.Queries, string, int64) error
 }
 
 type RegistrationInvitations interface {
@@ -93,9 +94,12 @@ func (s *Service) VerifiedRegistrationAvailable(ctx context.Context) bool {
 	return err == nil && settings.RegistrationMode == "open" && settings.RequireEmailVerification
 }
 
+func permitsRegistration(mode string, invited bool) bool {
+	return mode == "open" || invited && mode == "invite_only"
+}
+
 func (s *Service) checkRegistrationPolicy(settings space.InstanceSettings, requireEmailVerification, invited bool) error {
-	allowed := settings.RegistrationMode == "open" || (invited && settings.RegistrationMode == "invite_only")
-	if !allowed {
+	if !permitsRegistration(settings.RegistrationMode, invited) {
 		return apierr.New("forbidden", "registration is not open")
 	}
 	if requireEmailVerification && !settings.RequireEmailVerification {
@@ -247,7 +251,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (AuthResult, error) 
 		}
 		return AuthResult{}, e
 	}
-	if len(in.Password) > security.MaxPasswordBytes || u.DisabledAt.Valid || !s.Passwords.Verify(in.Password, u.PasswordHash) {
+	if len(in.Password) > security.MaxPasswordBytes || u.DisabledAt.Valid || u.PasswordHash == "" || !s.Passwords.Verify(in.Password, u.PasswordHash) {
 		return AuthResult{}, apierr.New("invalid_credentials", "email or password is incorrect")
 	}
 	if s.Passwords.NeedsRehash(u.PasswordHash) {
@@ -451,6 +455,9 @@ func RequirePasswordResetTx(ctx context.Context, q *db.Queries, actorType, actor
 	}
 	if err != nil {
 		return err
+	}
+	if user.PasswordHash == "" {
+		return apierr.New("CONFLICT", "the user has no local password to reset")
 	}
 	if err := q.RequirePasswordReset(ctx, db.RequirePasswordResetParams{ID: user.ID}); err != nil {
 		return err

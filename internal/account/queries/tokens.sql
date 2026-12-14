@@ -21,5 +21,14 @@ UPDATE password_reset_tokens SET consumed_at = now() WHERE token_hash = sqlc.arg
 -- name: GetPasswordResetTokenUser :one
 SELECT user_id FROM password_reset_tokens WHERE token_hash = sqlc.arg(token_hash) AND consumed_at IS NULL AND expires_at > now();
 
+-- name: CanSetDirectoryPassword :one
+-- SCIM permits the existing mailbox-based first password flow. A verified
+-- address from a login plugin alone cannot authorize password creation.
+SELECT EXISTS (
+    SELECT 1 FROM directory_users du
+    JOIN directories d ON d.id = du.directory_id
+    WHERE du.user_id = sqlc.arg(user_id) AND du.active AND du.deleted_at IS NULL AND d.status = 'active'
+);
+
 -- name: CreateOutboxEvent :exec
 INSERT INTO outbox_events (id, topic, payload) VALUES (sqlc.arg(id), sqlc.arg(topic), sqlc.arg(payload));

@@ -1370,18 +1370,13 @@ func (s *Service) finishCallback(ctx context.Context, connection db.SsoConnectio
 				} else if !errors.Is(emailErr, pgx.ErrNoRows) {
 					return emailErr
 				}
-				passwordHash, hashErr := s.passwordHash()
-				if hashErr != nil {
-					return hashErr
-				}
-				created, createErr := q.CreateUser(ctx, db.CreateUserParams{ID: string(ids.New[ids.UserID]("usr")), Email: email, EmailNormalized: email, PasswordHash: passwordHash, Status: "active"})
+				created, createErr := q.CreatePasswordlessUser(ctx, db.CreatePasswordlessUserParams{
+					ID: string(ids.New[ids.UserID]("usr")), Email: email, DisplayName: userName,
+				})
 				if createErr != nil {
 					return createErr
 				}
-				userID, userEmail, userStatus, userCreated = created.ID, created.Email, created.Status, created.CreatedAt.Time
-				if err := q.MarkExternalUserVerified(ctx, db.MarkExternalUserVerifiedParams{ID: userID}); err != nil {
-					return err
-				}
+				userID, userEmail, userStatus, userCreated = created.ID, email, "active", created.CreatedAt.Time
 				if _, err := q.CreateExternalIdentity(ctx, db.CreateExternalIdentityParams{ID: string(ids.New[ids.ID]("ext")), UserID: userID, Issuer: connection.Issuer, Subject: claims.Subject}); err != nil {
 					return err
 				}
@@ -1587,18 +1582,6 @@ func parseIDToken(ctx context.Context, provider *oidc.Provider, raw, clientID, g
 		}
 	}
 	return claims, nil
-}
-
-func (s *Service) passwordHash() (string, error) {
-	password := make([]byte, 32)
-	if _, err := rand.Read(password); err != nil {
-		return "", err
-	}
-	hasher := s.Passwords
-	if hasher.Time == 0 {
-		hasher = security.DefaultPasswordHasher()
-	}
-	return hasher.Hash(base64.RawURLEncoding.EncodeToString(password))
 }
 
 func (s *Service) httpClient() *http.Client {

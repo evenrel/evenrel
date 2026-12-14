@@ -19,6 +19,7 @@ sql:
       - "internal/approval/queries"
       - "internal/idempotency"
       - "internal/enterprise/queries"
+      - "internal/pluginhost/queries"
     database:
       uri: "${EVENREL_SQLC_VET_DATABASE_URL}"
     analyzer:

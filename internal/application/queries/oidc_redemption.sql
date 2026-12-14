@@ -25,7 +25,7 @@ INSERT INTO oidc_userinfo_tokens (code_id, token_hash, expires_at)
 VALUES (sqlc.arg(code_id), sqlc.arg(token_hash), sqlc.arg(expires_at));
 
 -- name: GetOIDCUserInfo :one
-SELECT c.user_id, c.scope, s.email, s.email_verified_at, s.display_name, s.avatar_url
+SELECT c.user_id, c.scope, COALESCE(s.email, '')::text AS email, s.email_verified_at, s.display_name, s.avatar_url
 FROM oidc_userinfo_tokens t
 JOIN oidc_login_codes c ON c.id = t.code_id
 JOIN applications a ON a.id = c.application_id AND a.human_oidc_generation = c.application_generation

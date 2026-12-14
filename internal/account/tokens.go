@@ -87,7 +87,7 @@ func (s *Service) ResendEmailVerification(ctx context.Context, email, password s
 	if err != nil {
 		return err
 	}
-	if !s.Passwords.Verify(password, user.PasswordHash) || user.Status != "pending" || user.EmailVerifiedAt.Valid || user.PasswordResetRequiredAt.Valid {
+	if user.PasswordHash == "" || !s.Passwords.Verify(password, user.PasswordHash) || user.Status != "pending" || user.EmailVerifiedAt.Valid || user.PasswordResetRequiredAt.Valid {
 		return nil
 	}
 	if err := s.allowRateLimit(ctx, "verify:resend:account", user.ID, 3, time.Hour); err != nil {
@@ -233,6 +233,12 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string, ips ..
 		}
 		return "", e
 	}
+	if u.PasswordHash == "" {
+		allowed, err := s.Store.Queries().CanSetDirectoryPassword(ctx, db.CanSetDirectoryPasswordParams{UserID: u.ID})
+		if err != nil || !allowed {
+			return "", err
+		}
+	}
 	raw, hash, e := opaqueToken("pr_")
 	if e != nil {
 		return "", e
@@ -285,6 +291,19 @@ func (s *Service) ResetPassword(ctx context.Context, raw, password string, ips .
 				return apierr.New("invalid_grant", "password reset token is invalid or expired")
 			}
 			return e
+		}
+		user, err := q.LockUserForStatus(ctx, db.LockUserForStatusParams{ID: v})
+		if err != nil {
+			return err
+		}
+		if user.PasswordHash == "" {
+			allowed, err := q.CanSetDirectoryPassword(ctx, db.CanSetDirectoryPasswordParams{UserID: v})
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return apierr.New("invalid_grant", "password reset token is invalid or expired")
+			}
 		}
 		if e = q.UpdatePassword(ctx, db.UpdatePasswordParams{ID: v, PasswordHash: hash}); e != nil {
 			return e

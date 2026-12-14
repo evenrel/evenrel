@@ -12,7 +12,7 @@ import (
 )
 
 const getUserProfileByID = `-- name: GetUserProfileByID :one
-SELECT id, email, status, email_verified_at, disabled_at, display_name, avatar_url, public_metadata, created_at
+SELECT id, COALESCE(email, '')::text AS email, status, email_verified_at, disabled_at, display_name, avatar_url, public_metadata, created_at
 FROM users
 WHERE id = $1
 LIMIT 1
@@ -58,7 +58,7 @@ SET display_name = COALESCE($1, display_name),
     public_metadata = COALESCE($3::jsonb, public_metadata),
     updated_at = now()
 WHERE id = $4
-RETURNING id, email, status, email_verified_at, disabled_at, display_name, avatar_url, public_metadata, created_at
+RETURNING id, COALESCE(email, '')::text AS email, status, email_verified_at, disabled_at, display_name, avatar_url, public_metadata, created_at
 `
 
 type UpdateUserProfileParams struct {

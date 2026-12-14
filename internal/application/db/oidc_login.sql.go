@@ -17,7 +17,7 @@ WHERE request_hash = $2 AND NOT browser_bound
     AND status = 'pending' AND expires_at > clock_timestamp()
     AND application_id = $3
     AND application_generation = $4
-RETURNING id, redirect_uri, scope, expires_at
+RETURNING id, redirect_uri, scope, expires_at, max_authentication_age
 `
 
 type BindOIDCAuthorizationToBrowserParams struct {
@@ -28,10 +28,11 @@ type BindOIDCAuthorizationToBrowserParams struct {
 }
 
 type BindOIDCAuthorizationToBrowserRow struct {
-	ID          string             `json:"id"`
-	RedirectUri string             `json:"redirect_uri"`
-	Scope       string             `json:"scope"`
-	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	ID                   string             `json:"id"`
+	RedirectUri          string             `json:"redirect_uri"`
+	Scope                string             `json:"scope"`
+	ExpiresAt            pgtype.Timestamptz `json:"expires_at"`
+	MaxAuthenticationAge pgtype.Int4        `json:"max_authentication_age"`
 }
 
 func (q *Queries) BindOIDCAuthorizationToBrowser(ctx context.Context, arg BindOIDCAuthorizationToBrowserParams) (BindOIDCAuthorizationToBrowserRow, error) {
@@ -47,6 +48,7 @@ func (q *Queries) BindOIDCAuthorizationToBrowser(ctx context.Context, arg BindOI
 		&i.RedirectUri,
 		&i.Scope,
 		&i.ExpiresAt,
+		&i.MaxAuthenticationAge,
 	)
 	return i, err
 }
@@ -73,6 +75,37 @@ func (q *Queries) BindOIDCBrowserSession(ctx context.Context, arg BindOIDCBrowse
 		arg.ID,
 		arg.RequestHash,
 		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const bindOIDCExternalLogin = `-- name: BindOIDCExternalLogin :execrows
+UPDATE oidc_login_requests r SET browser_session_id = NULLIF($1::text, ''),
+    browser_attempt_id = NULLIF($2::text, '')
+FROM applications a
+WHERE r.id = $3 AND r.request_hash = $4
+    AND r.browser_bound AND r.status = 'pending' AND r.expires_at > clock_timestamp()
+    AND r.browser_attempt_id IS NULL AND r.browser_session_id IS NULL AND r.browser_sso_state_id IS NULL
+    AND a.id = r.application_id AND a.human_oidc_generation = r.application_generation
+    AND a.human_oidc_enabled AND a.status = 'active' AND (a.visibility <> 'public' OR a.review_status = 'approved')
+`
+
+type BindOIDCExternalLoginParams struct {
+	SessionID   string `json:"session_id"`
+	AttemptID   string `json:"attempt_id"`
+	ID          string `json:"id"`
+	RequestHash []byte `json:"request_hash"`
+}
+
+func (q *Queries) BindOIDCExternalLogin(ctx context.Context, arg BindOIDCExternalLoginParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bindOIDCExternalLogin,
+		arg.SessionID,
+		arg.AttemptID,
+		arg.ID,
+		arg.RequestHash,
 	)
 	if err != nil {
 		return 0, err
@@ -227,7 +260,7 @@ SELECT r.id, r.application_id, a.name AS client_name, a.client_id, r.scope, r.ex
     r.browser_attempt_id, r.browser_session_id,
     COALESCE(sso.connection_id, '')::text AS sso_connection_id,
     COALESCE(attempt.method, '')::text AS sign_in_method,
-    (attempt.password_verified_at IS NOT NULL)::boolean AS needs_totp
+    (attempt.password_verified_at IS NOT NULL OR attempt.external_source_id IS NOT NULL)::boolean AS needs_totp
 FROM oidc_login_requests r
 JOIN applications a ON a.id = r.application_id
 LEFT JOIN sign_in_attempts attempt ON attempt.id = r.browser_attempt_id

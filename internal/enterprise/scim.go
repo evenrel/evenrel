@@ -17,7 +17,6 @@ import (
 	"github.com/evenrel/evenrel/internal/ids"
 	"github.com/evenrel/evenrel/internal/member"
 	"github.com/evenrel/evenrel/internal/secret"
-	"github.com/evenrel/evenrel/internal/security"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -137,20 +136,8 @@ func (s *Service) CreateSCIMUser(ctx context.Context, directoryID string, token 
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		password, err := randomOpaque("scim_pw_")
-		if err != nil {
-			return err
-		}
-		hasher := s.Passwords
-		if hasher.Memory == 0 {
-			hasher = security.DefaultPasswordHasher()
-		}
-		passwordHash, err := hasher.Hash(password)
-		if err != nil {
-			return err
-		}
-		user, err := q.CreateDirectoryProvisionedUser(ctx, db.CreateDirectoryProvisionedUserParams{
-			ID: string(ids.New[ids.UserID]("usr")), Email: in.UserName, EmailNormalized: in.UserName, PasswordHash: passwordHash, DisplayName: in.DisplayName,
+		user, err := q.CreatePasswordlessUser(ctx, db.CreatePasswordlessUserParams{
+			ID: string(ids.New[ids.UserID]("usr")), Email: in.UserName, DisplayName: in.DisplayName,
 		})
 		if err != nil {
 			return err

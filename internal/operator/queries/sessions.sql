@@ -40,9 +40,9 @@ RETURNING id;
 UPDATE operator_sessions SET revoked_at = COALESCE(revoked_at, now()) WHERE id = sqlc.arg(id);
 
 -- name: LockOperatorForRecovery :one
-SELECT u.email, u.status, u.disabled_at, u.password_reset_required_at
+SELECT COALESCE(u.email, '')::text AS email, u.status, u.disabled_at, u.password_reset_required_at
 FROM operators o JOIN users u ON u.id = o.user_id
-WHERE o.user_id = sqlc.arg(user_id)
+WHERE o.user_id = sqlc.arg(user_id) AND u.password_hash IS NOT NULL
 FOR UPDATE OF o, u NOWAIT;
 
 -- name: RevokeOperatorSessionsForUser :execrows

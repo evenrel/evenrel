@@ -37,13 +37,14 @@ type OIDCLoginRequestInput struct {
 }
 
 type OIDCLoginRequest struct {
-	ID          string        `json:"-"`
-	RequestID   secret.String `json:"request_id"`
-	ExpiresAt   time.Time     `json:"expires_at"`
-	ClientID    string        `json:"client_id"`
-	ClientName  string        `json:"client_name"`
-	Scopes      []string      `json:"scopes"`
-	RedirectURI string        `json:"redirect_uri"`
+	RequiresAuthTime bool          `json:"-"`
+	ID               string        `json:"-"`
+	RequestID        secret.String `json:"request_id"`
+	ExpiresAt        time.Time     `json:"expires_at"`
+	ClientID         string        `json:"client_id"`
+	ClientName       string        `json:"client_name"`
+	Scopes           []string      `json:"scopes"`
+	RedirectURI      string        `json:"redirect_uri"`
 }
 
 func (s *Service) StartOIDCLogin(ctx context.Context, in OIDCLoginRequestInput) (OIDCLoginRequest, error) {
@@ -103,7 +104,8 @@ func (s *Service) startOIDCLogin(ctx context.Context, in OIDCLoginRequestInput, 
 			return err
 		}
 		request = OIDCLoginRequest{
-			ID: requestID, RequestID: handle, ExpiresAt: expires.Time, ClientID: client.ClientID,
+			RequiresAuthTime: maxAge.Valid,
+			ID:               requestID, RequestID: handle, ExpiresAt: expires.Time, ClientID: client.ClientID,
 			ClientName: client.Name, Scopes: scopes, RedirectURI: in.RedirectURI,
 		}
 		return nil
@@ -161,7 +163,8 @@ func (s *Service) BindOIDCAuthorizationToBrowser(ctx context.Context, handle sec
 			return invalid
 		}
 		result = OIDCLoginRequest{
-			ID: request.ID, RequestID: cookie, ExpiresAt: request.ExpiresAt.Time, ClientID: client.ClientID,
+			RequiresAuthTime: request.MaxAuthenticationAge.Valid,
+			ID:               request.ID, RequestID: cookie, ExpiresAt: request.ExpiresAt.Time, ClientID: client.ClientID,
 			ClientName: client.Name, Scopes: strings.Split(request.Scope, " "), RedirectURI: request.RedirectUri,
 		}
 		return nil

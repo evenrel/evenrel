@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,14 +66,21 @@ func (s *Service) StepUp(ctx context.Context, raw, code, operation string, diges
 		if err != nil {
 			return err
 		}
-		if err := s.Factors.VerifyTOTPTxRateLimited(ctx, q, current.UserID, "", code, time.Now().UTC()); err != nil {
+		method := "totp"
+		if operation == "me.factors.create" && len(code) == 12 {
+			method = "backup_code"
+			err = s.Factors.ConsumeBackupCodeTx(ctx, q, current.UserID, code)
+		} else {
+			err = s.Factors.VerifyTOTPTxRateLimited(ctx, q, current.UserID, "", code, time.Now().UTC())
+		}
+		if err != nil {
 			if errors.Is(err, factor.ErrInvalidCode) {
 				return apierr.New("UNAUTHENTICATED", "the one-time code is invalid")
 			}
 			return err
 		}
 		_, err = q.SetSessionStepUp(ctx, db.SetSessionStepUpParams{
-			ID: claims.SessionID, Operation: pgtype.Text{String: operation, Valid: true}, Digest: append([]byte(nil), digest...), Method: pgtype.Text{String: "totp", Valid: true},
+			ID: claims.SessionID, Operation: pgtype.Text{String: operation, Valid: true}, Digest: append([]byte(nil), digest...), Method: pgtype.Text{String: method, Valid: true},
 		})
 		if err != nil {
 			return err
@@ -81,12 +89,11 @@ func (s *Service) StepUp(ctx context.Context, raw, code, operation string, diges
 	})
 }
 
-// StepUpFirstTOTP permits password reauthentication only for first-factor
-// enrollment. A persistent method marker prevents the proof from surviving
-// another session's successful TOTP enrollment.
+// StepUpFirstTOTP requires the local password or a fresh external session
+// for a user without one. Enrollment invalidates all outstanding first proofs.
 func (s *Service) StepUpFirstTOTP(ctx context.Context, raw string, password secret.String, digest []byte) error {
-	if len(digest) != sha256.Size || password.Value() == "" {
-		return apierr.New("VALIDATION_FAILED", "a password and canonical request digest are required")
+	if len(digest) != sha256.Size {
+		return apierr.New("VALIDATION_FAILED", "a canonical request digest is required")
 	}
 	if s == nil || s.Store == nil {
 		return apierr.New("UNAVAILABLE", "step-up authentication is unavailable")
@@ -133,7 +140,10 @@ func (s *Service) StepUpFirstTOTP(ctx context.Context, raw string, password secr
 		if count != 0 {
 			return apierr.New("MFA_REQUIRED", "verify an existing authenticator to change factors")
 		}
-		if len(password.Value()) > security.MaxPasswordBytes || !security.DefaultPasswordHasher().Verify(password.Value(), user.PasswordHash) {
+		method := "password"
+		if user.PasswordHash == "" {
+			method = "external"
+		} else if password.Value() == "" || len(password.Value()) > security.MaxPasswordBytes || !security.DefaultPasswordHasher().Verify(password.Value(), user.PasswordHash) {
 			return apierr.New("UNAUTHENTICATED", "the account credentials are invalid")
 		}
 		current, err := q.LockSessionForStepUp(ctx, db.LockSessionForStepUpParams{ID: claims.SessionID})
@@ -143,9 +153,13 @@ func (s *Service) StepUpFirstTOTP(ctx context.Context, raw string, password secr
 		if err != nil {
 			return err
 		}
+		if method == "external" && (password.Value() != "" || !current.ExternalSourceID.Valid ||
+			!slices.Contains(current.AuthMethods, "federated") || !current.AuthTime.Time.After(time.Now().UTC().Add(-5*time.Minute))) {
+			return apierr.New("UNAUTHENTICATED", "sign in again before adding your first authenticator")
+		}
 		if _, err := q.SetSessionStepUp(ctx, db.SetSessionStepUpParams{
 			ID: claims.SessionID, Operation: pgtype.Text{String: "me.factors.create", Valid: true},
-			Digest: append([]byte(nil), digest...), Method: pgtype.Text{String: "password", Valid: true},
+			Digest: append([]byte(nil), digest...), Method: pgtype.Text{String: method, Valid: true},
 		}); err != nil {
 			return err
 		}

@@ -23,4 +23,6 @@ type SignInAttempt struct {
 	Method             string             `json:"method"`
 	PasskeySession     []byte             `json:"passkey_session"`
 	TargetSpaceID      pgtype.Text        `json:"target_space_id"`
+	ExternalSourceID   pgtype.UUID        `json:"external_source_id"`
+	ExternalVersion    pgtype.Int8        `json:"external_version"`
 }

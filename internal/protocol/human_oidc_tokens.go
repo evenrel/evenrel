@@ -174,7 +174,7 @@ func (h HTTP) humanUserInfo(w http.ResponseWriter, r *http.Request, access strin
 	}
 	scopes := strings.Fields(row.Scope)
 	body := map[string]any{"sub": row.UserID}
-	if slices.Contains(scopes, "email") {
+	if row.Email != "" && slices.Contains(scopes, "email") {
 		body["email"], body["email_verified"] = row.Email, row.EmailVerifiedAt.Valid
 	}
 	if slices.Contains(scopes, "profile") {

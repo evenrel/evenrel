@@ -145,7 +145,7 @@ func (s *Service) CompleteSignIn(ctx context.Context, attemptID, password string
 		if user.EmailNormalized != attempt.EmailNormalized {
 			return invalidLocalAttempt()
 		}
-		if !s.Passwords.Verify(password, user.PasswordHash) {
+		if user.PasswordHash == "" || !s.Passwords.Verify(password, user.PasswordHash) {
 			_, err = q.IncrementSignInAttemptFailure(ctx, db.IncrementSignInAttemptFailureParams{ID: attemptID, MaxFailures: int32(maxSignInFailures)})
 			if err != nil {
 				return err
@@ -190,7 +190,7 @@ func (s *Service) CompleteSignIn(ctx context.Context, attemptID, password string
 			challengeExpires = attempt.ExpiresAt.Time
 			return nil
 		}
-		tokens, err = s.finishLocalSignInTx(ctx, q, settings, attemptID, user.ID, memberID, ip, userAgent, 1, []string{"pwd"})
+		tokens, err = s.finishSignInTx(ctx, q, settings, attempt, memberID, ip, userAgent, "")
 		return err
 	})
 	if err != nil {
@@ -231,8 +231,24 @@ func (s *Service) CompleteSignInTOTP(ctx context.Context, attemptID, code string
 		if err != nil {
 			return err
 		}
-		if attempt.Method != "password" || !attempt.PasswordVerifiedAt.Valid || !attempt.UserID.Valid {
-			return apierr.New("invalid_grant", "sign-in attempt is invalid or expired")
+		if !attempt.UserID.Valid {
+			return invalidLocalAttempt()
+		}
+		if attempt.Method == "external" {
+			if !attempt.ExternalSourceID.Valid || !attempt.ExternalVersion.Valid || s.CheckExternalSourceTx == nil {
+				return invalidLocalAttempt()
+			}
+			if err := s.CheckExternalSourceTx(ctx, q, attempt.ExternalSourceID.String(), attempt.ExternalVersion.Int64); err != nil {
+				return err
+			}
+			if _, err := lockExternalUser(ctx, q, attempt.UserID.String); err != nil {
+				return err
+			}
+			if !attempt.ExpiresAt.Time.After(time.Now().UTC()) {
+				return invalidLocalAttempt()
+			}
+		} else if attempt.Method != "password" || !attempt.PasswordVerifiedAt.Valid {
+			return invalidLocalAttempt()
 		}
 		user, err = q.GetUserByID(ctx, db.GetUserByIDParams{ID: attempt.UserID.String})
 		if err != nil {
@@ -251,7 +267,14 @@ func (s *Service) CompleteSignInTOTP(ctx context.Context, attemptID, code string
 		if factorCount == 0 {
 			return apierr.New("invalid_grant", "sign-in attempt is invalid or expired")
 		}
-		if err := s.Sessions.Factors.VerifyTOTPTxRateLimited(ctx, q, user.ID, "", code, time.Now().UTC()); err != nil {
+		method := "otp"
+		if len(code) == 12 {
+			method = "backup_code"
+			err = s.Sessions.Factors.ConsumeBackupCodeTx(ctx, q, user.ID, code)
+		} else {
+			err = s.Sessions.Factors.VerifyTOTPTxRateLimited(ctx, q, user.ID, "", code, time.Now().UTC())
+		}
+		if err != nil {
 			var public *apierr.Error
 			if !errors.Is(err, factor.ErrInvalidCode) && (!errors.As(err, &public) || public.Code != "rate_limited") {
 				return err
@@ -266,7 +289,7 @@ func (s *Service) CompleteSignInTOTP(ctx context.Context, attemptID, code string
 			}
 			return nil
 		}
-		tokens, err = s.finishLocalSignInTx(ctx, q, settings, attemptID, user.ID, memberID, ip, userAgent, 2, []string{"pwd", "otp"})
+		tokens, err = s.finishSignInTx(ctx, q, settings, attempt, memberID, ip, userAgent, method)
 		return err
 	})
 	if err != nil {
@@ -351,7 +374,7 @@ func (s *Service) CompletePasskeySignIn(ctx context.Context, attemptID string, r
 		if err != nil {
 			return err
 		}
-		tokens, err = s.finishLocalSignInTx(ctx, q, settings, attemptID, user.ID, memberID, ip, userAgent, 2, []string{"webauthn"})
+		tokens, err = s.finishSignInTx(ctx, q, settings, attempt, memberID, ip, userAgent, "")
 		if err != nil {
 			return err
 		}
@@ -435,11 +458,30 @@ func WithSignInSessionBinding(ctx context.Context, bind func(context.Context, *d
 	return context.WithValue(ctx, signInSessionBindingKey{}, bind)
 }
 
-func (s *Service) finishLocalSignInTx(ctx context.Context, q *db.Queries, settings session.Settings, attemptID, userID, memberID string, ip net.IP, userAgent string, assurance int, methods []string) (session.Tokens, error) {
+func (s *Service) finishSignInTx(ctx context.Context, q *db.Queries, settings session.Settings, attempt db.SignInAttempt, memberID string, ip net.IP, userAgent, secondFactor string) (session.Tokens, error) {
+	attemptID, userID := attempt.ID, attempt.UserID.String
 	if err := q.ConsumeSignInAttempt(ctx, db.ConsumeSignInAttemptParams{ID: attemptID}); err != nil {
 		return session.Tokens{}, err
 	}
-	tokens, err := s.Sessions.CreateForMemberWithMethodsTx(ctx, q, settings, userID, memberID, ip, userAgent, assurance, methods)
+	var tokens session.Tokens
+	var err error
+	switch attempt.Method {
+	case "external":
+		tokens, err = s.Sessions.CreateForExternalTx(ctx, q, settings, userID, memberID, ip, userAgent, attempt.ExternalSourceID, secondFactor)
+		if err == nil {
+			err = audit.Write(ctx, q, "user", userID, "auth.external.sign_in", attempt.ExternalSourceID.String(), "success")
+		}
+	case "password":
+		methods := []string{"pwd"}
+		if secondFactor != "" {
+			methods = append(methods, secondFactor)
+		}
+		tokens, err = s.Sessions.CreateForMemberWithMethodsTx(ctx, q, settings, userID, memberID, ip, userAgent, len(methods), methods)
+	case "passkey":
+		tokens, err = s.Sessions.CreateForMemberWithMethodsTx(ctx, q, settings, userID, memberID, ip, userAgent, 2, []string{"webauthn"})
+	default:
+		return session.Tokens{}, invalidLocalAttempt()
+	}
 	if err != nil {
 		return session.Tokens{}, err
 	}
