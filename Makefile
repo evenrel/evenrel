@@ -2,7 +2,7 @@ GO ?= go
 SCIM_RACE_TEST = ^TestSCIMDirectoryDeltaThroughPublicProcess$$
 
 .PHONY: gen check web-check web-build go-sdk-check js-sdk-check python-sdk-check dev test build migrate openapi
-.PHONY: check-race check-race-workspace check-race-scim
+.PHONY: check-race check-race-workspace check-race-scim sdk-contract-check
 
 gen:
 	$(GO) tool sqlc generate
@@ -10,13 +10,12 @@ gen:
 	$(GO) run ./internal/tools/schema-snapshot
 	$(GO) run ./internal/tools/openapi
 	cd web && bun install --frozen-lockfile && bun run gen
-	cd sdk && bun install --frozen-lockfile && bun run gen
-	cd sdk/python && uv run --locked datamodel-codegen --input ../../openapi/server.json --input-file-type openapi --output src/evenrel/_generated.py --output-model-type pydantic_v2.BaseModel --target-python-version 3.11 --disable-timestamp --strict-refs --extra-fields forbid --use-standard-collections --use-union-operator --formatters builtin --use-annotated
 
 # Each test package starts its own PostgreSQL container; cap concurrent startups.
 check: export GOFLAGS += -p=4
 check: gen
 	git diff --exit-code
+	$(MAKE) sdk-contract-check
 	$(MAKE) web-check
 	$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted
 	$(MAKE) go-sdk-check
@@ -44,7 +43,12 @@ web-check:
 web-build:
 	cd web && bun install --frozen-lockfile && bun run build
 
-# The root module's ./... pattern stops at the SDK module boundary.
+# Each SDK owns its generator. Check its pinned input against this server.
+sdk-contract-check:
+	git diff --no-index --exit-code --ignore-cr-at-eol openapi/server.json sdk/go/openapi/server.json
+	git diff --no-index --exit-code --ignore-cr-at-eol openapi/server.json sdk/js/openapi/server.json
+	git diff --no-index --exit-code --ignore-cr-at-eol openapi/server.json sdk/python/openapi/server.json
+
 go-sdk-check:
 	$(GO) -C sdk/go mod verify
 	$(GO) -C sdk/go test -race ./...
@@ -52,12 +56,12 @@ go-sdk-check:
 	$(GO) tool govulncheck -C sdk/go ./...
 
 js-sdk-check:
-	cd sdk && bun install --frozen-lockfile && bun run build && bun run test
+	cd sdk/js && bun install --frozen-lockfile --ignore-scripts && bun run build && bun run test
 	node --test sdk/js/test/client.test.mjs
 	$(GO) test -race -tags jssdk ./internal/plane/server ./internal/plane/principal -run "^TestJavaScriptSDK" -count=1
 
 python-sdk-check:
-	cd sdk/python && uv run --locked pyright && uv run --locked pytest -q
+	$(MAKE) -C sdk/python check
 	$(GO) test -race -tags pysdk ./internal/plane/server -run "^TestPythonSDK" -count=1
 
 dev:

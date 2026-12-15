@@ -20,11 +20,12 @@ is for a trusted first-party client. For a third-party application, use
 
 ## Multi-tenant SaaS
 
-Build the [JavaScript SDK](../sdk/js/README.md) once before running either
+Build the [JavaScript SDK](https://github.com/evenrel/evenrel.js) once before running either
 authorization example.
 
 ```sh
-(cd sdk && bun install --frozen-lockfile && bun run build)
+git submodule update --init -- sdk/js
+(cd sdk/js && bun install --frozen-lockfile --ignore-scripts && bun run build)
 go test -tags jssdk ./internal/plane/server -run '^TestJavaScriptSDKAuthorizationExamples$/^multi-tenant-saas$' -v -count=1
 ```
 
@@ -45,7 +46,7 @@ go test -tags jssdk ./internal/plane/server -run '^TestJavaScriptSDKAuthorizatio
 checking `invoice:approve`. The test grants the permission to both the Agent
 and its owner and requires human approval. `APPROVAL_REQUIRED` stops the
 operation. A User JWT is also rejected. The example writes no invoice.
-For a tool that creates an approval request, see the [MCP guide](../sdk/go/README.md#protect-an-mcp-tool).
+For a tool that creates an approval request, see the [MCP guide](https://github.com/evenrel/go-evenrel#protect-an-mcp-tool).
 
 ## Run a client against your test deployment
 

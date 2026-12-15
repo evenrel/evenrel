@@ -21,15 +21,14 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 		"check: gen",
 		"git diff --exit-code",
 		"$(MAKE) web-check",
+		"$(MAKE) sdk-contract-check",
 		"$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted",
 		"$(MAKE) go-sdk-check",
 		"$(MAKE) js-sdk-check",
 		"$(MAKE) python-sdk-check",
-		"cd sdk/python && uv run --locked datamodel-codegen --input ../../openapi/server.json",
-		"cd sdk/python && uv run --locked pyright && uv run --locked pytest -q",
+		"$(MAKE) -C sdk/python check",
 		"$(GO) test -race -tags pysdk ./internal/plane/server",
-		"cd sdk && bun install --frozen-lockfile && bun run gen",
-		"cd sdk && bun install --frozen-lockfile && bun run build && bun run test",
+		"cd sdk/js && bun install --frozen-lockfile --ignore-scripts && bun run build && bun run test",
 		"node --test sdk/js/test/client.test.mjs",
 		"$(GO) test -race -tags jssdk ./internal/plane/server",
 		"$(GO) -C sdk/go mod verify",
@@ -47,6 +46,11 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 	} {
 		if !strings.Contains(makefile, required) {
 			t.Errorf("Makefile is missing check gate %q", required)
+		}
+	}
+	for _, lang := range []string{"go", "js", "python"} {
+		if !strings.Contains(makefile, "git diff --no-index --exit-code --ignore-cr-at-eol openapi/server.json sdk/"+lang+"/openapi/server.json") {
+			t.Errorf("missing server contract comparison for %s", lang)
 		}
 	}
 	webCheck := "web-check:\n\tcd web && bun install --frozen-lockfile && bun run typecheck && bun run test --run && bun run build"

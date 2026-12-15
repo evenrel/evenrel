@@ -301,21 +301,26 @@ decision using a server-side key and installation with `auth.authz:check`.
 Proceed only on an explicit allow. Stop on a denial, invalid token, redirect,
 timeout or other error. Keep application keys out of browser code.
 
-The [Python SDK](../sdk/python/README.md) offers synchronous and asynchronous
+Choose the SDK for your backend. Each repository documents how to install from
+source. To reproduce the exact combination tested with this checkout, run
+`git submodule update --init -- sdk/go sdk/js sdk/python` in the EvenRel
+repository, then `make sdk-contract-check` to compare all three Server API
+snapshots. This step is only needed for cross-repository checks.
+
+The [Python SDK](https://github.com/evenrel/evenrel-py) offers synchronous and asynchronous
 clients for application access token verification, single checks and batch
-checks. Use `uv sync --locked` in `sdk/python` to install dependencies.
+checks. Install the `evenrel` package in your application's virtual environment.
 
-The [JavaScript and TypeScript SDK](../sdk/js/README.md) supports application
+The [JavaScript and TypeScript SDK](https://github.com/evenrel/evenrel.js) supports application
 access token verification and live single and batch checks on Node and Bun.
-Build it with `cd sdk && bun install --frozen-lockfile && bun run build`.
-Keep the API key and this client on the trusted application server.
+Keep `@evenrel/sdk` and its API key on the trusted application server.
 
-The [Go SDK](../sdk/go/README.md) verifies application access tokens
+The [Go SDK](https://github.com/evenrel/go-evenrel) verifies application access tokens
 against a configured issuer and makes single or batch authorization checks
-against the server listener. Its optional [MCP wrapper](../sdk/go/README.md#protect-an-mcp-tool)
+against the server listener. Its optional [MCP wrapper](https://github.com/evenrel/go-evenrel#protect-an-mcp-tool)
 checks Agent permission before running a tool and requests human approval
-when the action requires it. Use the Go module from this checkout and reuse a
-client for its signing-key cache.
+when the action requires it. Import `github.com/evenrel/go-evenrel` as
+`evenrel` and reuse a client for its signing-key cache.
 
 ### Preview a policy change
 

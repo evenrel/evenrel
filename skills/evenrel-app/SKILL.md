@@ -16,6 +16,12 @@ The Invoice SaaS example uses a separate database and calls EvenRel through its 
 [Checkout and setup](../../README.md) · [Principal](../../openapi/principal.json) ·
 [Server](../../openapi/server.json) · [Invoice SaaS](../../examples/invoice-saas/README.md)
 
+For a trusted backend, use the [Go](https://github.com/evenrel/go-evenrel),
+[JavaScript or TypeScript](https://github.com/evenrel/evenrel.js) or
+[Python](https://github.com/evenrel/evenrel-py) SDK. Follow its installation
+guide and pin a version or commit compatible with the instance's Server API.
+Keep these SDKs out of browser bundles.
+
 Choose the protocol for the requested task. For human sign-in, use discovery and the
 registered application callback, validate state, exchange the authorization code with
 PKCE, and validate the ID Token's issuer, audience, nonce, and lifetime against the

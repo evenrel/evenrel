@@ -18,6 +18,7 @@ keep those authorities separate. Application backends use the
 - `store.InTx` is the only transaction entry point.
 - Secrets use `internal/secret.Secret` and must never be logged or returned after creation.
 - Run `make gen` after changing migrations, queries, or API types. Run `make check` before claiming completion.
+- Before SDK checks, run `git submodule update --init -- sdk/go sdk/js sdk/python`. Each SDK owns its generated types and tests. Update its pinned revision after reviewing API changes and run `make sdk-contract-check` against the generated Server API.
 - Do not add an ORM, Redis, message broker, or a second persistence system.
 
 ## Change and verification map

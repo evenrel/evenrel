@@ -17,6 +17,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
       - name: Set up Go
         uses: actions/setup-go@v5
         with:

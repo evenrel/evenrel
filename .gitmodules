@@ -1,0 +1,9 @@
+[submodule "sdk/go"]
+	path = sdk/go
+	url = https://github.com/evenrel/go-evenrel.git
+[submodule "sdk/js"]
+	path = sdk/js
+	url = https://github.com/evenrel/evenrel.js.git
+[submodule "sdk/python"]
+	path = sdk/python
+	url = https://github.com/evenrel/evenrel-py.git

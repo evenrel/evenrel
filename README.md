@@ -55,7 +55,7 @@ PostgreSQL database and runs against the HTTP API.
 | [Operations](openapi/ops.json) | `8082` | Deployment administration |
 | [Health](docs/operations.md) | `8090` | Health, readiness and metrics |
 
-**Application backends** · [Go](sdk/go/README.md) · [JavaScript and TypeScript](sdk/js/README.md) · [Python](sdk/python/README.md)
+**Application backends** · [Go](https://github.com/evenrel/go-evenrel) · [JavaScript and TypeScript](https://github.com/evenrel/evenrel.js) · [Python](https://github.com/evenrel/evenrel-py)
 
 Keep application keys on the server. Verify the token, then ask EvenRel for a
 fresh decision before acting. Only an explicit allow authorizes the action.
@@ -66,6 +66,10 @@ fresh decision before acting. Only an explicit allow authorizes the action.
 - [Configure a deployment](.env.example) and review [upgrades and recovery](docs/operations.md) before going live.
 
 ## Verify a checkout
+
+For the SDK examples and integration tests, run `git submodule update --init -- sdk/go sdk/js sdk/python`
+from the repository root. This selects the SDK revisions tested with this server.
+Running EvenRel itself requires no SDK checkout.
 
 Run `evenrel verify --json` to [check route declarations offline](docs/integration.md#verify-a-checkout).
 For a live check, [verify invoice reads and audit events](examples/invoice-saas/README.md#verify-reads-and-audits).
