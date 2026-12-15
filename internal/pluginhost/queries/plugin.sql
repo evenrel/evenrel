@@ -82,8 +82,9 @@ AND s.callback_base = (SELECT callback_base FROM plugin_sources WHERE id = sqlc.
 SELECT s.id, s.display_name, s.trust_email, s.status, (i.user_id IS NOT NULL)::boolean AS linked
 FROM plugin_sources s LEFT JOIN user_external_identities i
 ON s.id = i.identity_source_id AND i.user_id = sqlc.arg(user_id)
-WHERE (s.status = 'enabled' AND (sqlc.arg(callback_base)::text = '' OR s.callback_base = sqlc.arg(callback_base)))
-    OR i.user_id IS NOT NULL ORDER BY s.display_name, s.id;
+WHERE (sqlc.arg(callback_base)::text = '' OR s.callback_base = sqlc.arg(callback_base))
+    AND (s.status = 'enabled' OR i.user_id IS NOT NULL)
+ORDER BY s.display_name, s.id;
 
 -- name: UserHasPassword :one
 SELECT (coalesce(password_hash, '') <> '')::boolean AS has_password FROM users WHERE id = $1;

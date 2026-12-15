@@ -327,6 +327,9 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	}
 	var historical bool
 	for _, provider := range profile.Providers {
+		if provider.ID == foreign.ID {
+			t.Fatal("account discovery included a binding from a different callback surface")
+		}
 		if provider.ID == alternate.ID {
 			historical = provider.Linked && provider.Status == "uninstalled"
 		}

@@ -183,8 +183,9 @@ const listLoginProviders = `-- name: ListLoginProviders :many
 SELECT s.id, s.display_name, s.trust_email, s.status, (i.user_id IS NOT NULL)::boolean AS linked
 FROM plugin_sources s LEFT JOIN user_external_identities i
 ON s.id = i.identity_source_id AND i.user_id = $1
-WHERE (s.status = 'enabled' AND ($2::text = '' OR s.callback_base = $2))
-    OR i.user_id IS NOT NULL ORDER BY s.display_name, s.id
+WHERE ($2::text = '' OR s.callback_base = $2)
+    AND (s.status = 'enabled' OR i.user_id IS NOT NULL)
+ORDER BY s.display_name, s.id
 `
 
 type ListLoginProvidersParams struct {

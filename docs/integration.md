@@ -99,7 +99,9 @@ The existing email-based passkey flow requires a User with an email address.
    application session after EvenRel returns tokens.
 
 Read `GET /v1/me/providers` in a User session for linked methods and
-`has_password`. A linked provider can be historical. Its `status` may be
+`has_password`. Pass the same `callback_base` as public discovery to limit
+linked methods to this application. Omit it for an account-wide list.
+A linked provider can be historical. Its `status` may be
 `disabled`, `uninstalled` or `revoked`. Use the public list of enabled
 providers for the current callback base to offer sign-in, including when
 reading older responses without `status`. Link via `POST /v1/me/providers/{id}/link/start` and
