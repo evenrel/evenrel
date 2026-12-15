@@ -44,6 +44,10 @@ Stop the stack with `docker compose -f docker-compose.dev.yml down`. The databas
 
 ## Integrate an app or build a management console
 
+Run the [three short examples](examples/README.md) for password and MFA sign-in,
+tenant isolation and Agent approval. Each starts independently with a disposable
+PostgreSQL database and runs against the HTTP API.
+
 | Interface | Port | Use it for |
 | :--- | ---: | :--- |
 | [Principal](openapi/principal.json) | `8080` | Sign-in, OpenID Connect, sessions and Spaces |

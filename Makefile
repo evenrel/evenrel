@@ -54,7 +54,7 @@ go-sdk-check:
 js-sdk-check:
 	cd sdk && bun install --frozen-lockfile && bun run build && bun run test
 	node --test sdk/js/test/client.test.mjs
-	$(GO) test -race -tags jssdk ./internal/plane/server -run "^TestJavaScriptSDK" -count=1
+	$(GO) test -race -tags jssdk ./internal/plane/server ./internal/plane/principal -run "^TestJavaScriptSDK" -count=1
 
 python-sdk-check:
 	cd sdk/python && uv run --locked pyright && uv run --locked pytest -q
