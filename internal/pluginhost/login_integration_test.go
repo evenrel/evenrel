@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/evenrel/evenrel/internal/account"
+	"github.com/evenrel/evenrel/internal/apierr"
 	"github.com/evenrel/evenrel/internal/authorization"
 	"github.com/evenrel/evenrel/internal/db"
 	"github.com/evenrel/evenrel/internal/factor"
@@ -213,13 +214,126 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	rollback := change("rollback")
 	rollback.Version = "1.0.0"
 	row = mustApply(rollback)
+	impact := func(id string) RemovalImpact {
+		t.Helper()
+		list, err := List(ctx, st.Queries())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID == id && item.RemovalImpact != nil {
+				return *item.RemovalImpact
+			}
+		}
+		t.Fatal("missing impact preview")
+		return RemovalImpact{}
+	}
+	if got := impact(row.ID); got != (RemovalImpact{LinkedUsers: 1, UsersWithoutAlternative: 1, ActiveSessions: 2}) {
+		t.Fatalf("unexpected removal impact: %+v", got)
+	}
+	for _, action := range []string{"disable", "uninstall"} {
+		var conflict *apierr.Error
+		if _, err := apply(change(action)); !errors.As(err, &conflict) || conflict.Code != "CONFLICT" {
+			t.Fatalf("%s allowed losing the last login method: %v", action, err)
+		}
+	}
+	if _, active, err := sessions.Introspect(ctx, first.Tokens.AccessToken, security.DefaultApplicationAudience); err != nil || !active {
+		t.Fatalf("blocked disable revoked a session: %v", err)
+	}
+	// A different callback surface must not count as a usable fallback.
+	foreign := mustApply(other)
+	foreign = mustApply(Change{Action: "enable", ID: foreign.ID, Revision: foreign.Revision})
+	link := func(source Installation) account.ExternalLogin {
+		t.Helper()
+		proof := account.ExternalLogin{SourceID: source.ID, Subject: "alternate", Version: source.Revision}
+		if err := accounts.LinkExternal(ctx, first.User.ID, first.Tokens.SessionID, proof); err != nil {
+			t.Fatal(err)
+		}
+		return proof
+	}
+	link(foreign)
+	if got := impact(row.ID); got.UsersWithoutAlternative != 1 {
+		t.Fatal("a login on an unrelated callback surface bypassed protection")
+	}
+	backup := install
+	backup.Manifest = bytes.ReplaceAll(bytes.ReplaceAll(raw, []byte("Example"), []byte("Backup")), []byte("example.login"), []byte("backup.login"))
+	backup.Signature = ed25519.Sign(private, backup.Manifest)
+	backupManifest, err := plugin.Verify(backup.Manifest, public, backup.Signature)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup.TrustDigest = backupManifest.TrustDigest()
+	alternate := mustApply(backup)
+	setAlternate := func(action string) Change {
+		return Change{Action: action, ID: alternate.ID, Revision: alternate.Revision}
+	}
+	alternate = mustApply(setAlternate("enable"))
+	backupLogin := link(alternate)
+	if got := impact(row.ID); got.UsersWithoutAlternative != 0 {
+		t.Fatal("a linked fallback on this callback surface was ignored")
+	}
+	// Both previews allow withdrawal. Only one transaction can commit.
+	type outcome struct {
+		item Installation
+		err  error
+	}
+	startBoth := make(chan struct{})
+	done := make(chan outcome, 2)
+	for _, request := range []Change{change("disable"), setAlternate("disable")} {
+		go func() {
+			<-startBoth
+			item, err := apply(request)
+			done <- outcome{item, err}
+		}()
+	}
+	close(startBoth)
+	success, failure := <-done, <-done
+	if success.err != nil {
+		success, failure = failure, success
+	}
+	var conflict *apierr.Error
+	if success.err != nil || !errors.As(failure.err, &conflict) || conflict.Code != "CONFLICT" {
+		t.Fatalf("concurrent withdrawals: %v, %v", success.err, failure.err)
+	}
+	if success.item.ID == row.ID {
+		row = success.item
+		row = mustApply(change("enable"))
+	} else {
+		alternate = success.item
+		alternate = mustApply(setAlternate("enable"))
+		backupLogin.Version = alternate.Revision
+	}
 	c = begin()
 	row = mustApply(change("disable"))
 	invalidCallback(c)
 	if _, active, err := sessions.Introspect(ctx, first.Tokens.AccessToken, security.DefaultApplicationAudience); err != nil || active {
 		t.Fatalf("session survived disable: %v", err)
 	}
+	migrated, err := accounts.AuthenticateExternal(ctx, backupLogin)
+	if err != nil || migrated.User.ID != first.User.ID || migrated.Tokens == nil {
+		t.Fatalf("alternative login lost the original user: %v", err)
+	}
+	if _, err := apply(setAlternate("uninstall")); err == nil {
+		t.Fatal("a disabled historical binding counted as a fallback")
+	}
 	row = mustApply(change("enable"))
+	alternate = mustApply(setAlternate("uninstall"))
+	if got := impact(alternate.ID); got.LinkedUsers != 1 || got.ActiveSessions != 0 {
+		t.Fatalf("uninstall lost the binding or kept live sessions: %+v", got)
+	}
+	profile, err := svc.Discover(ctx, first.User.ID, install.CallbackBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var historical bool
+	for _, provider := range profile.Providers {
+		if provider.ID == alternate.ID {
+			historical = provider.Linked && provider.Status == "uninstalled"
+		}
+	}
+	if !historical {
+		t.Fatal("the user cannot distinguish an uninstalled method from an available one")
+	}
 	again, err = accounts.AuthenticateExternal(ctx, complete(begin()))
 	if err != nil || again.User.ID != first.User.ID {
 		t.Fatalf("rollback lost the user: %v", err)

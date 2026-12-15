@@ -156,13 +156,16 @@ func TestPluginManagementListAndDenials(t *testing.T) {
 		if r.Method != "GET" || r.URL.RequestURI() != "/ops/v1/plugins" || r.Header.Get("Authorization") != "Bearer fixture-session" {
 			t.Error("list must use a single authenticated GET")
 		}
-		_, _ = io.WriteString(w, `{"data":[{"id":"source","revision":8,"client_secret":"fixture-response"}]}`)
+		_, _ = io.WriteString(w, `{"data":[{"id":"source","revision":8,"client_secret":"fixture-response","removal_impact":{"linked_users":4,"users_without_alternative":2,"active_sessions":1}}]}`)
 	}))
 	defer server.Close()
 	out, err := invokePluginOps(t, `{"access_token":"fixture-session"}`, "list", "--ops-url", server.URL)
 	var list []pluginhost.Installation
 	if err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list) != 1 || list[0].ID != "source" {
 		t.Fatal("could not list installations")
+	}
+	if list[0].RemovalImpact == nil || *list[0].RemovalImpact != (pluginhost.RemovalImpact{LinkedUsers: 4, UsersWithoutAlternative: 2, ActiveSessions: 1}) {
+		t.Fatal("the CLI dropped the removal impact")
 	}
 	for _, bad := range []string{"", `{}`, `{"access_token":"fixture-session","unexpected":true}`, `{"access_token":"fixture-session"}`} {
 		if _, err := invokePluginOps(t, bad, "enable", "--id", "source", "--revision", "1", "--ops-url", server.URL); err == nil {

@@ -76,10 +76,34 @@ it again preserves identity bindings. Uninstalling clears the credential and
 retires the source permanently. Reinstallation generates a fresh namespace.
 Neither operation removes Users, Space installations or deployed services.
 
+Before retiring a provider, run `evenrel plugin list --ops-url "$OPS_ORIGIN"`
+with the Operator session on stdin. Each installation's `removal_impact`
+reports linked Users, Users without an alternative and live sessions from
+that source. The counts include historical bindings and suspended accounts
+so a later return to service is possible. They reveal no names or subjects.
+
+1. Enable a second approved provider on the same callback base. For a
+   migration, give it a distinct display name. Ask affected Users to
+   [link it from their current account](integration.md#provider-sign-in-from-a-backend)
+   and confirm a fresh sign-in resolves to the same User ID.
+2. Wait for `users_without_alternative` to reach zero. The check accepts an
+   enabled linked source on this callback base or an email and local password
+   with no forced reset. It conservatively excludes passkeys because availability
+   depends on the sign-in surface. Neither TOTP nor a backup code replaces
+   the first factor. Test the alternative with the actual application.
+3. Disable first, verify access, then uninstall with the new revision. Every
+   withdrawal checks again in the transaction. On HTTP 409 reread the counts
+   and finish migration. To recover after a planned disable, enable that same
+   source and restart sign-in. Never reuse an earlier callback or MFA attempt.
+
 On publisher key compromise, run `evenrel plugin revoke-key` with the independently
 verified public key and fingerprint. All versions under that key are blocked.
 Active installations using it are revoked, credentials cleared and their sessions
-revoked. Review the audit log and upstream authorizations. Reapply revocations
+revoked, even for Users without a fallback. A single-source preview cannot
+predict the combined impact across the publisher. Users with an independent
+method can sign in and link a newly approved provider. Without that proof
+the account stays inaccessible. Never restore a revoked key or relink by
+email. Review the audit log and upstream authorizations. Reapply revocations
 before restoring traffic from a database backup taken before the incident.
 
 The login-method and plugin migrations allow null email and password columns.

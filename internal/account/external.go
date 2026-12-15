@@ -277,6 +277,9 @@ func (s *Service) UnlinkExternal(ctx context.Context, userID, sessionID, sourceI
 		return apierr.New("STEP_UP_REQUIRED", "verify your authenticator before removing a provider")
 	}
 	return s.Store.InTx(ctx, func(q *db.Queries) error {
+		if err := q.LockPluginUnlink(ctx); err != nil {
+			return err
+		}
 		u, err := lockExternalUser(ctx, q, userID)
 		if err != nil {
 			return err

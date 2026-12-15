@@ -36,7 +36,7 @@ func externalFixture(t *testing.T) (*Service, ExternalLogin, ExternalLogin) {
 	`); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := st.Queries().ListPluginSources(ctx)
+	rows, err := st.Queries().ListPluginSources(ctx, db.ListPluginSourcesParams{})
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("test sources: %v", err)
 	}
@@ -63,9 +63,9 @@ func externalFixture(t *testing.T) (*Service, ExternalLogin, ExternalLogin) {
 			return err
 		},
 	}
-	first := ExternalLogin{SourceID: rows[0].ID.String(), Version: 1, Subject: "caseSensitive", AllowRegistration: true}
+	first := ExternalLogin{SourceID: rows[0].PluginSource.ID.String(), Version: 1, Subject: "caseSensitive", AllowRegistration: true}
 	second := first
-	second.SourceID = rows[1].ID.String()
+	second.SourceID = rows[1].PluginSource.ID.String()
 	return accounts, first, second
 }
 

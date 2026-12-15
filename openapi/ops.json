@@ -358,6 +358,9 @@
           "redirect_uri": {
             "type": "string"
           },
+          "removal_impact": {
+            "$ref": "#/components/schemas/RemovalImpact"
+          },
           "revision": {
             "format": "int64",
             "type": "integer"
@@ -825,6 +828,29 @@
         },
         "required": [
           "data"
+        ],
+        "type": "object"
+      },
+      "RemovalImpact": {
+        "additionalProperties": false,
+        "properties": {
+          "active_sessions": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "linked_users": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "users_without_alternative": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "linked_users",
+          "users_without_alternative",
+          "active_sessions"
         ],
         "type": "object"
       },

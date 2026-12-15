@@ -38,16 +38,23 @@ type Change struct {
 	Version              string        `json:"version,omitempty" maxLength:"48"`
 }
 type Installation struct {
-	ID                   string `json:"id"`
-	PluginID             string `json:"plugin_id"`
-	Name                 string `json:"name"`
-	Version              string `json:"version"`
-	PublisherFingerprint string `json:"publisher_fingerprint"`
-	TrustDigest          string `json:"trust_digest"`
-	TrustEmail           bool   `json:"trust_email"`
-	RedirectURI          string `json:"redirect_uri"`
-	Status               string `json:"status"`
-	Revision             int64  `json:"revision"`
+	ID                   string         `json:"id"`
+	PluginID             string         `json:"plugin_id"`
+	Name                 string         `json:"name"`
+	Version              string         `json:"version"`
+	PublisherFingerprint string         `json:"publisher_fingerprint"`
+	TrustDigest          string         `json:"trust_digest"`
+	TrustEmail           bool           `json:"trust_email"`
+	RedirectURI          string         `json:"redirect_uri"`
+	Status               string         `json:"status"`
+	Revision             int64          `json:"revision"`
+	RemovalImpact        *RemovalImpact `json:"removal_impact,omitempty"`
+}
+
+type RemovalImpact struct {
+	LinkedUsers             int64 `json:"linked_users"`
+	UsersWithoutAlternative int64 `json:"users_without_alternative"`
+	ActiveSessions          int64 `json:"active_sessions"`
 }
 
 func fingerprint(key []byte) string {
@@ -55,16 +62,25 @@ func fingerprint(key []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 func describe(r db.PluginSource) Installation {
-	return Installation{r.ID.String(), r.PluginID, r.DisplayName, r.Version, fingerprint(r.Publisher), r.TrustDigest, r.TrustEmail, callback(r), r.Status, r.Revision}
+	return Installation{
+		ID: r.ID.String(), PluginID: r.PluginID, Name: r.DisplayName, Version: r.Version,
+		PublisherFingerprint: fingerprint(r.Publisher), TrustDigest: r.TrustDigest, TrustEmail: r.TrustEmail,
+		RedirectURI: callback(r), Status: r.Status, Revision: r.Revision,
+	}
 }
 func List(ctx context.Context, q *db.Queries) ([]Installation, error) {
-	rows, err := q.ListPluginSources(ctx)
+	rows, err := q.ListPluginSources(ctx, db.ListPluginSourcesParams{})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Installation, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, describe(r))
+		item := describe(r.PluginSource)
+		item.RemovalImpact = &RemovalImpact{
+			LinkedUsers: r.LinkedUsers, UsersWithoutAlternative: r.UsersWithoutAlternative,
+			ActiveSessions: r.ActiveSessions,
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -179,6 +195,15 @@ func (s *Service) update(ctx context.Context, q *db.Queries, c Change) (db.Plugi
 		}
 		row.Status = "enabled"
 	case "disable", "uninstall":
+		// Check again after locking this source. Sign-ins and links hold a
+		// shared source lock, so this includes any that just committed.
+		impact, err := q.ListPluginSources(ctx, db.ListPluginSourcesParams{SourceID: key})
+		if err != nil {
+			return empty, err
+		}
+		if len(impact) != 1 || impact[0].UsersWithoutAlternative != 0 {
+			return empty, apierr.New("CONFLICT", "link an alternative sign-in method for every affected user before removing this provider")
+		}
 		row.Status = "disabled"
 		if c.Action == "uninstall" {
 			row.Status = "uninstalled"
@@ -245,6 +270,11 @@ func (s *Service) Apply(ctx context.Context, q *db.Queries, actor string, c Chan
 	}
 	if c.Action != "rollback" && c.Version != "" || (c.Action == "install" || c.Action == "revoke-key") && (c.ID != "" || c.Revision != 0) {
 		return Installation{}, reject("unexpected installation target or version")
+	}
+	if c.Action == "disable" || c.Action == "uninstall" || c.Action == "revoke-key" {
+		if err := q.LockPluginWithdrawal(ctx); err != nil {
+			return Installation{}, err
+		}
 	}
 	switch c.Action {
 	case "install":

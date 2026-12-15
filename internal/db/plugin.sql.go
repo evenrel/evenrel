@@ -180,7 +180,7 @@ func (q *Queries) InstallPluginSource(ctx context.Context, arg InstallPluginSour
 }
 
 const listLoginProviders = `-- name: ListLoginProviders :many
-SELECT s.id, s.display_name, s.trust_email, (i.user_id IS NOT NULL)::boolean AS linked
+SELECT s.id, s.display_name, s.trust_email, s.status, (i.user_id IS NOT NULL)::boolean AS linked
 FROM plugin_sources s LEFT JOIN user_external_identities i
 ON s.id = i.identity_source_id AND i.user_id = $1
 WHERE (s.status = 'enabled' AND ($2::text = '' OR s.callback_base = $2))
@@ -196,6 +196,7 @@ type ListLoginProvidersRow struct {
 	ID          pgtype.UUID `json:"id"`
 	DisplayName string      `json:"display_name"`
 	TrustEmail  bool        `json:"trust_email"`
+	Status      string      `json:"status"`
 	Linked      bool        `json:"linked"`
 }
 
@@ -212,6 +213,7 @@ func (q *Queries) ListLoginProviders(ctx context.Context, arg ListLoginProviders
 			&i.ID,
 			&i.DisplayName,
 			&i.TrustEmail,
+			&i.Status,
 			&i.Linked,
 		); err != nil {
 			return nil, err
@@ -225,31 +227,63 @@ func (q *Queries) ListLoginProviders(ctx context.Context, arg ListLoginProviders
 }
 
 const listPluginSources = `-- name: ListPluginSources :many
-SELECT id, publisher, plugin_id, version, display_name, trust_digest, client_id, callback_base, trust_email, encrypted_secret, status, revision FROM plugin_sources ORDER BY display_name, id
+SELECT s.id, s.publisher, s.plugin_id, s.version, s.display_name, s.trust_digest, s.client_id, s.callback_base, s.trust_email, s.encrypted_secret, s.status, s.revision, count(i.user_id) AS linked_users,
+    count(i.user_id) FILTER (WHERE
+        (COALESCE(u.password_hash, '') = '' OR COALESCE(u.email_normalized, '') = ''
+            OR u.password_reset_required_at IS NOT NULL)
+        AND NOT EXISTS (
+            SELECT 1 FROM user_external_identities alt
+            JOIN plugin_sources provider ON provider.id = alt.identity_source_id
+            WHERE alt.user_id = i.user_id AND provider.status = 'enabled'
+                AND provider.id <> s.id AND provider.callback_base = s.callback_base
+        )
+    ) AS users_without_alternative,
+    (SELECT count(*) FROM sessions sess WHERE sess.external_source_id = s.id
+        AND sess.revoked_at IS NULL AND sess.expires_at > now()) AS active_sessions
+FROM plugin_sources s
+LEFT JOIN user_external_identities i ON i.identity_source_id = s.id
+LEFT JOIN users u ON u.id = i.user_id
+WHERE $1::uuid IS NULL OR s.id = $1::uuid
+GROUP BY s.id
+ORDER BY s.display_name, s.id
 `
 
-func (q *Queries) ListPluginSources(ctx context.Context) ([]PluginSource, error) {
-	rows, err := q.db.Query(ctx, listPluginSources)
+type ListPluginSourcesParams struct {
+	SourceID pgtype.UUID `json:"source_id"`
+}
+
+type ListPluginSourcesRow struct {
+	PluginSource            PluginSource `json:"plugin_source"`
+	LinkedUsers             int64        `json:"linked_users"`
+	UsersWithoutAlternative int64        `json:"users_without_alternative"`
+	ActiveSessions          int64        `json:"active_sessions"`
+}
+
+func (q *Queries) ListPluginSources(ctx context.Context, arg ListPluginSourcesParams) ([]ListPluginSourcesRow, error) {
+	rows, err := q.db.Query(ctx, listPluginSources, arg.SourceID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []PluginSource{}
+	items := []ListPluginSourcesRow{}
 	for rows.Next() {
-		var i PluginSource
+		var i ListPluginSourcesRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.Publisher,
-			&i.PluginID,
-			&i.Version,
-			&i.DisplayName,
-			&i.TrustDigest,
-			&i.ClientID,
-			&i.CallbackBase,
-			&i.TrustEmail,
-			&i.EncryptedSecret,
-			&i.Status,
-			&i.Revision,
+			&i.PluginSource.ID,
+			&i.PluginSource.Publisher,
+			&i.PluginSource.PluginID,
+			&i.PluginSource.Version,
+			&i.PluginSource.DisplayName,
+			&i.PluginSource.TrustDigest,
+			&i.PluginSource.ClientID,
+			&i.PluginSource.CallbackBase,
+			&i.PluginSource.TrustEmail,
+			&i.PluginSource.EncryptedSecret,
+			&i.PluginSource.Status,
+			&i.PluginSource.Revision,
+			&i.LinkedUsers,
+			&i.UsersWithoutAlternative,
+			&i.ActiveSessions,
 		); err != nil {
 			return nil, err
 		}
@@ -304,6 +338,26 @@ func (q *Queries) LockPluginSource(ctx context.Context, arg LockPluginSourcePara
 		&i.Revision,
 	)
 	return i, err
+}
+
+const lockPluginUnlink = `-- name: LockPluginUnlink :exec
+SELECT pg_advisory_xact_lock_shared(723615832003)
+`
+
+func (q *Queries) LockPluginUnlink(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPluginUnlink)
+	return err
+}
+
+const lockPluginWithdrawal = `-- name: LockPluginWithdrawal :exec
+SELECT pg_advisory_xact_lock(723615832003)
+`
+
+// A source withdrawal must never count a fallback that is concurrently
+// withdrawn. Unlinks share the gate with each other and lock their own user.
+func (q *Queries) LockPluginWithdrawal(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPluginWithdrawal)
+	return err
 }
 
 const revokePluginPublisher = `-- name: RevokePluginPublisher :exec

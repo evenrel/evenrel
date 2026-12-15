@@ -3577,6 +3577,9 @@
           "name": {
             "type": "string"
           },
+          "status": {
+            "type": "string"
+          },
           "trusted_email": {
             "type": "boolean"
           }

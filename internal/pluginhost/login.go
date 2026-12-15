@@ -36,6 +36,7 @@ type Provider struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Linked       bool   `json:"linked"`
+	Status       string `json:"status,omitempty"`
 	TrustedEmail bool   `json:"trusted_email"`
 }
 type Discovery struct {
@@ -54,7 +55,7 @@ func (s *Service) Discover(ctx context.Context, user, base string) (Discovery, e
 		return out, err
 	}
 	for _, r := range rows {
-		out.Providers = append(out.Providers, Provider{ID: r.ID.String(), Name: r.DisplayName, Linked: r.Linked, TrustedEmail: r.TrustEmail})
+		out.Providers = append(out.Providers, Provider{ID: r.ID.String(), Name: r.DisplayName, Linked: r.Linked, Status: r.Status, TrustedEmail: r.TrustEmail})
 	}
 	if user != "" {
 		out.HasPassword, err = q.UserHasPassword(ctx, db.UserHasPasswordParams{ID: user})

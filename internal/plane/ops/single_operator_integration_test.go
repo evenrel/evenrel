@@ -198,6 +198,11 @@ func TestSingleOperatorCompletesEveryOperationOverHTTPS(t *testing.T) {
 	if !bytes.Contains(listed, []byte(m.ID)) || bytes.Contains(listed, []byte(install.ClientSecret.Value())) {
 		t.Fatal("missing installation or exposed credential")
 	}
+	var preview pluginListOutput
+	if json.Unmarshal(listed, &preview.Body) != nil || len(preview.Body.Data) != 1 ||
+		preview.Body.Data[0].RemovalImpact == nil || *preview.Body.Data[0].RemovalImpact != (pluginhost.RemovalImpact{}) {
+		t.Fatal("a new installation did not report an empty removal impact")
+	}
 	permission := fields{"key": "invoice:review"}
 	mutate("ops.permissions.create", "", permission, permission)
 	call("ops.permissions.list", "", "", nil, http.StatusOK)

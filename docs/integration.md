@@ -99,7 +99,10 @@ The existing email-based passkey flow requires a User with an email address.
    application session after EvenRel returns tokens.
 
 Read `GET /v1/me/providers` in a User session for linked methods and
-`has_password`. Link via `POST /v1/me/providers/{id}/link/start` and
+`has_password`. A linked provider can be historical. Its `status` may be
+`disabled`, `uninstalled` or `revoked`. Use the public list of enabled
+providers for the current callback base to offer sign-in, including when
+reading older responses without `status`. Link via `POST /v1/me/providers/{id}/link/start` and
 `POST /v1/me/providers/{id}/link/complete` within the same session.
 Remove a link via `DELETE /v1/me/providers/{id}`. Start and removal require TOTP
 step-up for `me.providers.link` and `me.providers.unlink` respectively, with

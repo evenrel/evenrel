@@ -116,6 +116,10 @@ evenrel plugin list --ops-url "$OPS_ORIGIN"
 
 Refresh the revision after each change. The same CLI provides `disable`,
 `rotate-secret`, `upgrade`, `rollback`, `uninstall` and `revoke-key`.
+Before a planned disable or uninstall, check `removal_impact` in the
+list and [migrate affected Users](../docs/operations.md#manage-sign-in-plugins).
+An emergency key revocation permanently blocks every version signed by that key,
+even when a User cannot sign in another way.
 Inspect each operation with `--help` and the [operations API](../openapi/ops.json).
 
 The host binds a fresh state, PKCE verifier and OIDC nonce to a browser,

@@ -138,6 +138,9 @@ func managePlugin(ctx context.Context, origin string, change pluginhost.Change, 
 		}
 		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode/100 != 2 {
+			if path == "plugins" && res.StatusCode == http.StatusConflict && (change.Action == "disable" || change.Action == "uninstall") {
+				return errors.New("provider change blocked (HTTP 409), run plugin list and check removal_impact before retrying")
+			}
 			return fmt.Errorf("%s failed (HTTP %d), check access, request and current revision", path, res.StatusCode)
 		}
 		if result != nil && json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(result) != nil {
