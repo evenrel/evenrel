@@ -17,7 +17,7 @@ check: gen
 	git diff --exit-code
 	$(MAKE) sdk-contract-check
 	$(MAKE) web-check
-	$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted
+	$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted --submodule sdk/go --submodule sdk/js --submodule sdk/python
 	$(MAKE) go-sdk-check
 	$(MAKE) js-sdk-check
 	$(MAKE) python-sdk-check

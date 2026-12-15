@@ -22,7 +22,7 @@ func TestMakeCheckContainsRequiredGates(t *testing.T) {
 		"git diff --exit-code",
 		"$(MAKE) web-check",
 		"$(MAKE) sdk-contract-check",
-		"$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted",
+		"$(GO) run ./cmd/evenrel verify app-keys --json --repository . --client-dist web/dist/hosted --submodule sdk/go --submodule sdk/js --submodule sdk/python",
 		"$(MAKE) go-sdk-check",
 		"$(MAKE) js-sdk-check",
 		"$(MAKE) python-sdk-check",

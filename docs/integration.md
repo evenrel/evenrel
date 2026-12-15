@@ -371,10 +371,14 @@ keys in its output and the local Git index and tracked files. For example, run t
 command in the EvenRel checkout after building hosted sign-in.
 
 ```sh
-evenrel verify app-keys --json --repository . --client-dist web/dist/hosted
+evenrel verify app-keys --json --repository . --client-dist web/dist/hosted --submodule sdk/go --submodule sdk/js --submodule sdk/python
 ```
 
 Use a trusted repository root and a relative build directory inside it. This
+command rejects submodules by default. For a repository that uses them, list
+each first-level path with `--submodule`. Each checkout must match the commit
+in the parent index, with no staged differences or nested submodules. The
+check scans each index and its tracked files without fetching anything. This
 read-only check needs Git 2.45 or later. It disables lazy fetching and prints
 neither filenames nor key material. A match or incomplete check exits with
 status 1. Remove any exposed key, rotate it and rebuild. The check excludes
