@@ -127,9 +127,11 @@ source, callback, purpose and configuration revision. Consume that state
 once before calling `Manifest.Exchange`. Enforce a unique
 `(identity_source_id, subject)` binding. Pairwise subjects may differ for
 clients under a single issuer. A new client ID, publisher or trust digest
-requires a separate approval and identity source. Rotate the client secret
-or upgrade a trusted release in place to retain existing bindings. Revoke
-a compromised publisher key and disable affected authentication sources.
+requires a separate approval and identity source. For a same-name replacement,
+verify a different sign-in method before switching installations. Rotate the
+client secret or upgrade a trusted release in place to retain existing bindings.
+Revoking a compromised publisher key permanently revokes its active sources
+and their sessions.
 
 See [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 and [OAuth security best current practice](https://www.rfc-editor.org/rfc/rfc9700.html).

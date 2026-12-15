@@ -68,7 +68,9 @@ Treat request bodies and callback query strings as sensitive in proxies and logs
 
 The deployment data key encrypts client secrets and pending challenge payloads.
 Rotate a client secret in place. A version change is allowed only within the
-same signed trust policy. For a different client, sector, callback base, mapping
+same signed trust policy. Secret rotation, upgrade and rollback preserve
+existing sessions and token refresh. Restart pending sign-ins after a change.
+For a different client, sector, callback base, mapping
 or network policy, approve a new source and let users link it explicitly. Establish
 another working sign-in method for affected users before planned retirement.
 Disabling revokes sessions from that source and rejects pending exchanges. Enabling
@@ -82,8 +84,9 @@ reports linked Users, Users without an alternative and live sessions from
 that source. The counts include historical bindings and suspended accounts
 so a later return to service is possible. They reveal no names or subjects.
 
-1. Enable a second approved provider on the same callback base. For a
-   migration, give it a distinct display name. Ask affected Users to
+1. Verify an independent sign-in method for each affected User. If needed,
+   enable another approved provider with a different signed name on the
+   same callback base. Ask Users to
    [link it from their current account](integration.md#provider-sign-in-from-a-backend)
    and confirm a fresh sign-in resolves to the same User ID.
 2. Wait for `users_without_alternative` to reach zero. The check accepts an
@@ -91,10 +94,23 @@ so a later return to service is possible. They reveal no names or subjects.
    with no forced reset. It conservatively excludes passkeys because availability
    depends on the sign-in surface. Neither TOTP nor a backup code replaces
    the first factor. Test the alternative with the actual application.
-3. Disable first, verify access, then uninstall with the new revision. Every
-   withdrawal checks again in the transaction. On HTTP 409 reread the counts
-   and finish migration. To recover after a planned disable, enable that same
-   source and restart sign-in. Never reuse an earlier callback or MFA attempt.
+3. Disable first. Every withdrawal checks again in the transaction. On
+   HTTP 409 reread the counts and finish migration. Keep the original
+   installation disabled until fresh sign-ins work for the intended Users.
+   Then uninstall with its latest revision.
+
+For a **same-name replacement**, such as a new Google client ID, stage the
+new installation disabled and register its new callback. Only one enabled
+source per callback base can have that name, ignoring case. The name is
+signed and has no installation override. Complete steps 1 and 2 before
+disabling the original source. Enable the replacement, then have Users
+sign in with the independent method and link the new source to their
+existing account. Verify the original User ID before uninstalling the old
+source. Keep the independent method available throughout the switch.
+
+To roll back a planned switch, check the replacement's own removal impact
+before disabling it, then enable the original installation. Previously
+revoked sessions stay revoked. Start a fresh sign-in.
 
 On publisher key compromise, run `evenrel plugin revoke-key` with the independently
 verified public key and fingerprint. All versions under that key are blocked.

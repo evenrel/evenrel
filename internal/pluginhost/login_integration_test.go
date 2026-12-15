@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -180,12 +181,34 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	if err != nil || first.Tokens == nil || first.User.Email != "" || first.User.ID == "" {
 		t.Fatalf("registration failed: %v", err)
 	}
+	refresh := func(tokens *session.Tokens, methods ...string) {
+		t.Helper()
+		next, err := sessions.Refresh(ctx, tokens.RefreshToken)
+		if err != nil || next.SessionID != tokens.SessionID || next.RefreshToken == "" || next.RefreshToken == tokens.RefreshToken {
+			t.Fatalf("refresh did not rotate within the original session: %v", err)
+		}
+		claims, active, err := sessions.Introspect(ctx, next.AccessToken, security.DefaultApplicationAudience)
+		if err != nil || !active || claims.Subject != first.User.ID || claims.SessionID != next.SessionID ||
+			claims.Assurance != len(methods) || !slices.Equal(claims.AMR, methods) {
+			t.Fatalf("refresh changed the user or authentication evidence: %v", err)
+		}
+		*tokens = next
+	}
+	rejectRefresh := func(tokens *session.Tokens) {
+		t.Helper()
+		next, err := sessions.Refresh(ctx, tokens.RefreshToken)
+		var rejected *apierr.Error
+		if !errors.As(err, &rejected) || rejected.Code != "invalid_grant" || next.AccessToken != "" || next.RefreshToken != "" {
+			t.Fatal("a retired sign-in method did not reject refresh with invalid_grant")
+		}
+	}
 	c = begin()
 	rotate := change("rotate-secret")
 	expectedSecret = random()
 	rotate.ClientSecret = secret.New(expectedSecret)
 	row = mustApply(rotate)
 	invalidCallback(c)
+	refresh(first.Tokens, "federated")
 	if _, err := accounts.AuthenticateExternal(ctx, login); err == nil {
 		t.Fatal("account accepted stale configuration")
 	}
@@ -200,7 +223,10 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	}
 	upgrade.Manifest = bytes.Replace(raw, []byte("1.0.0"), []byte("1.0.1"), 1)
 	upgrade.Signature = ed25519.Sign(private, upgrade.Manifest)
+	c = begin()
 	row = mustApply(upgrade)
+	invalidCallback(c)
+	refresh(first.Tokens, "federated")
 	upgrade.Revision = row.Revision
 	upgrade.Manifest = raw
 	upgrade.Signature = install.Signature
@@ -208,12 +234,16 @@ func TestAuthenticationLifecycle(t *testing.T) {
 		t.Fatal("downgrade accepted as upgrade")
 	}
 	again, err := accounts.AuthenticateExternal(ctx, complete(begin()))
-	if err != nil || again.User.ID != first.User.ID {
+	if err != nil || again.User.ID != first.User.ID || again.Tokens == nil {
 		t.Fatalf("upgrade lost the user: %v", err)
 	}
 	rollback := change("rollback")
 	rollback.Version = "1.0.0"
+	c = begin()
 	row = mustApply(rollback)
+	invalidCallback(c)
+	refresh(first.Tokens, "federated")
+	refresh(again.Tokens, "federated")
 	impact := func(id string) RemovalImpact {
 		t.Helper()
 		list, err := List(ctx, st.Queries())
@@ -239,6 +269,14 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	}
 	if _, active, err := sessions.Introspect(ctx, first.Tokens.AccessToken, security.DefaultApplicationAudience); err != nil || !active {
 		t.Fatalf("blocked disable revoked a session: %v", err)
+	}
+	replacement := install
+	replacement.ClientID = "replacement"
+	staged := mustApply(replacement)
+	enableReplacement := Change{Action: "enable", ID: staged.ID, Revision: staged.Revision}
+	var duplicateName *apierr.Error
+	if _, err := apply(enableReplacement); !errors.As(err, &duplicateName) || duplicateName.Code != "VALIDATION_FAILED" {
+		t.Fatal("expected a name conflict on the same callback base")
 	}
 	// A different callback surface must not count as a usable fallback.
 	foreign := mustApply(other)
@@ -309,6 +347,7 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	if _, active, err := sessions.Introspect(ctx, first.Tokens.AccessToken, security.DefaultApplicationAudience); err != nil || active {
 		t.Fatalf("session survived disable: %v", err)
 	}
+	rejectRefresh(first.Tokens)
 	migrated, err := accounts.AuthenticateExternal(ctx, backupLogin)
 	if err != nil || migrated.User.ID != first.User.ID || migrated.Tokens == nil {
 		t.Fatalf("alternative login lost the original user: %v", err)
@@ -316,8 +355,21 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	if _, err := apply(setAlternate("uninstall")); err == nil {
 		t.Fatal("a disabled historical binding counted as a fallback")
 	}
+	staged = mustApply(enableReplacement)
+	rebind := account.ExternalLogin{SourceID: staged.ID, Subject: "new-pairwise-subject", Version: staged.Revision}
+	if err := accounts.LinkExternal(ctx, first.User.ID, migrated.Tokens.SessionID, rebind); err != nil {
+		t.Fatal(err)
+	}
+	rebound, err := accounts.AuthenticateExternal(ctx, rebind)
+	if err != nil || rebound.User.ID != first.User.ID || rebound.Tokens == nil {
+		t.Fatalf("replacement did not resolve to the original user: %v", err)
+	}
+	mustApply(Change{Action: "disable", ID: staged.ID, Revision: staged.Revision})
+	rejectRefresh(rebound.Tokens)
 	row = mustApply(change("enable"))
+	rejectRefresh(again.Tokens)
 	alternate = mustApply(setAlternate("uninstall"))
+	rejectRefresh(migrated.Tokens)
 	if got := impact(alternate.ID); got.LinkedUsers != 1 || got.ActiveSessions != 0 {
 		t.Fatalf("uninstall lost the binding or kept live sessions: %+v", got)
 	}
@@ -338,7 +390,7 @@ func TestAuthenticationLifecycle(t *testing.T) {
 		t.Fatal("the user cannot distinguish an uninstalled method from an available one")
 	}
 	again, err = accounts.AuthenticateExternal(ctx, complete(begin()))
-	if err != nil || again.User.ID != first.User.ID {
+	if err != nil || again.User.ID != first.User.ID || again.Tokens == nil {
 		t.Fatalf("rollback lost the user: %v", err)
 	}
 	device, err := sessions.Factors.BeginTOTP(ctx, first.User.ID, "")
@@ -370,6 +422,8 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	if err != nil || recovered.Tokens == nil || recovered.User.ID != first.User.ID {
 		t.Fatalf("backup code recovery failed: %v", err)
 	}
+	refresh(verified.Tokens, "federated", "otp")
+	refresh(recovered.Tokens, "federated", "backup_code")
 	pending := secondStep()
 	c = begin()
 	mustApply(Change{Action: "revoke-key", PublicKey: public, PublisherFingerprint: fingerprint(public)})
@@ -384,6 +438,7 @@ func TestAuthenticationLifecycle(t *testing.T) {
 		if _, active, err := sessions.Introspect(ctx, session.AccessToken, security.DefaultApplicationAudience); err != nil || active {
 			t.Fatalf("session survived revocation: %v", err)
 		}
+		rejectRefresh(session)
 	}
 	if _, err := apply(install); err == nil {
 		t.Fatal("revoked publisher reinstalled")
