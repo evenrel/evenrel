@@ -101,6 +101,31 @@ child needs its own allowed root. Check the list and audit records
 after a lost response. A rotation leaves the previous secret valid for up to 24
 hours. Revocation invalidates all versions of the selected key immediately.
 
+## Renew a managed application key
+
+Set `expires_at` to a future RFC 3339 timestamp within 365 days. Display
+the UTC deadline, remaining time and revocation separately. The rotate endpoint
+changes the secret and preserves expiry. It cannot revive an expired key.
+Track expiry outside the application itself. For example, evaluate it daily
+and notify the owner 30, 14 and 7 days before expiry. Use shorter thresholds
+for short-lived keys. Alert if the monitor stops reporting.
+
+Use the publisher's authorized workflow to issue a separate replacement.
+A human publisher needs a fresh, request-bound step-up. A delegated Agent
+needs its own valid authorization within its owner's current authority.
+Track the Agent's own expiry. Never give the application permission to
+manage keys just to renew itself, or schedule unattended human sign-ins.
+A monitor may raise an alert without having permission to issue credentials.
+
+Compare application, grants,
+`allow_subject_assertion`, installation restrictions, descendant flags and
+source IP ranges. Stop on a mismatch or revocation. Keep human credentials
+and MFA factors out of application processes. Persist the issuance receipt
+and secret separately. If the result is uncertain, reconcile with the key
+list and audit before issuing again. Probe a real authorized read with the
+replacement and verify every client has adopted it. Retain bounded overlap
+for rollback, then revoke the previous key. Never restore a compromised key.
+
 Exercise the Operator and Space workflows with real APIs on a clean development
 instance. Verify permitted queries and a supported mutation, a Member from another
 Space or Group, credentials sent to a different plane, loss of authority, and an

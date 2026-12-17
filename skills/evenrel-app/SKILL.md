@@ -52,6 +52,26 @@ publisher. A Member ID assertion requires explicit `allow_subject_assertion`.
 Simulate one human or Agent Member at a time in the resource Space. Check
 viewer access independently before making a query on someone else's behalf.
 
+## Keep authorization available
+
+A successful sign-in can be followed by a failed resource list when the
+backend application key expires. Monitor authorization separately from
+sign-in, process health and browser sessions. In a dedicated test Space,
+verify the expected application and an explicit allow and deny for read
+actions that require no approval. Checks can write audit records. Never
+supply a one-time approval to a probe. Alert on a missed check, failed
+renewal or unexpected outcome.
+Never turn dependency failures into an empty inventory or an implicit allow.
+
+For managed keys, record the owner, key ID, UTC expiry and every consumer
+including workers. Keep the secret in a server-side secret store. Schedule
+replacement before expiry with time for review and rollback. Rotating a
+secret keeps the key's original expiry. For a new lifetime, have the
+publisher issue a separate key with the same approved restrictions. Validate
+the new key, switch consumers atomically and verify each before retiring the
+old key. Test this with a running process and concurrent requests. Never
+recover a revoked credential by automatically granting the same access.
+
 Use a disposable development instance for checks. Verify a complete sign-in and a
 protected operation, including denied requests, revoked authority, service outages,
 and absent or invalid tokens. Check that application credentials stay out of browser
