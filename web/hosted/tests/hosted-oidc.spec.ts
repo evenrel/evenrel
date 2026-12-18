@@ -39,6 +39,7 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   await expect(page.getByText("Example Relying Party")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create an account" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Continue with Example" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const signInShots = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
   if (signInShots) {
@@ -101,6 +102,14 @@ test("desktop password and TOTP sign-in approves at the relying party", async ({
 test("mobile password sign-in denies at the relying party", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 667 });
   await signIn(page, "DENY");
+});
+
+test("the hosted shell explains how to restart on an unmatched path", async ({ page }) => {
+  await page.addInitScript(() => history.replaceState(null, "", "/oidc/"));
+  await page.goto(fixture("DENY_URL"));
+  await expect(page.getByRole("heading", { name: "Sign-in unavailable" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText("Open the application you want to use and start sign-in there.");
+  await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
 test("installed providers preserve the hosted interaction and require a compatible request", async ({ page }) => {
