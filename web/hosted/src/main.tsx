@@ -12,6 +12,41 @@ const queryClient = new QueryClient({
   },
 });
 
+// Size the surrounding panel from the live step. Never keep an outgoing
+// password form or a snapshot of its fields around for a crossfade.
+function followStepSize(step: HTMLDivElement | null) {
+  const panel = step?.parentElement;
+  if (!step || !panel || !window.ResizeObserver || !panel.animate) return;
+  const motion = matchMedia("(prefers-reduced-motion: no-preference) and (width > 30rem)");
+  let height = step.offsetHeight;
+  let resize: Animation | undefined;
+  const cancel = () => resize?.cancel();
+  const revealControl = (event: FocusEvent) => {
+    if (event.target instanceof HTMLElement && event.target.tabIndex >= 0) cancel();
+  };
+  const observer = new ResizeObserver(() => {
+    const next = step.offsetHeight;
+    if (next === height) return;
+    const from = resize?.playState === "running" ? panel.offsetHeight : panel.offsetHeight + height - next;
+    height = next;
+    cancel();
+    if (!motion.matches || from === panel.offsetHeight) return;
+    resize = panel.animate([
+      { height: from + "px", overflow: "clip" },
+      { height: panel.offsetHeight + "px", overflow: "clip" },
+    ], { duration: 200, easing: "cubic-bezier(.2, .7, .2, 1)" });
+  });
+  observer.observe(step);
+  step.addEventListener("focusin", revealControl);
+  motion.addEventListener("change", cancel);
+  return () => {
+    observer.disconnect();
+    step.removeEventListener("focusin", revealControl);
+    motion.removeEventListener("change", cancel);
+    cancel();
+  };
+}
+
 function AuthorizationPage() {
   const request = useQuery({
     queryKey: ["authorize", window.location.search],
@@ -121,7 +156,7 @@ function SignIn({ initial }: { initial: Interaction }) {
         ) : (
           <p>Enter the code from your EvenRel verification email.</p>
         )}
-        <form key={registrationStep} method="post" onSubmit={onSubmitRegistration}>
+        <form key={registrationStep} method="post" onSubmit={onSubmitRegistration} aria-busy={pending}>
           {creating ? (
             <>
               <label htmlFor="registration-email">Email address</label>
@@ -171,7 +206,7 @@ function SignIn({ initial }: { initial: Interaction }) {
           {createsWorkspace && <li>Create a separate workspace for you</li>}
         </ul>
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="actions">
+        <div className="actions" aria-busy={pending}>
           <Button type="button" className="button button--secondary" disabled={pending} onClick={() => giveConsent("deny")}>Deny</Button>
           <Button type="button" className="button" disabled={pending} onClick={() => giveConsent("approve")}>
             {pending ? "Returning to application…" : createsWorkspace ? "Allow sign-in and workspace creation" : "Allow sign-in"}
@@ -289,7 +324,7 @@ function SignIn({ initial }: { initial: Interaction }) {
           </Button>
         )}
         {showProviders && methods.data?.map((method) => (
-          <Button key={method.id} type="button" className="button button--secondary" disabled={pending}
+          <Button key={method.id} type="button" className="button button--secondary provider" disabled={pending}
             onClick={() => void run(async () => { setOpening(method.id); await startProvider(id, method.id); }, true)}>
             {opening === method.id ? "Opening " + method.name + "…" : "Continue with " + method.name}
           </Button>
@@ -320,12 +355,14 @@ createRoot(document.getElementById("root")!).render(
             </svg>
             EvenRel
           </p>
-          <Routes>
-            <Route path="/oauth/authorize" element={<AuthorizationPage />} />
-            <Route path="/oidc/upstream" element={<UpstreamPage />} />
-            <Route path="/oidc/providers/:provider/callback" element={<UpstreamPage />} />
-            <Route path="*" element={<SignInFailure message="Open the application you want to use and start sign-in there." />} />
-          </Routes>
+          <div className="sign-in__step" ref={followStepSize}>
+            <Routes>
+              <Route path="/oauth/authorize" element={<AuthorizationPage />} />
+              <Route path="/oidc/upstream" element={<UpstreamPage />} />
+              <Route path="/oidc/providers/:provider/callback" element={<UpstreamPage />} />
+              <Route path="*" element={<SignInFailure message="Open the application you want to use and start sign-in there." />} />
+            </Routes>
+          </div>
         </section>
       </main>
     </BrowserRouter>
