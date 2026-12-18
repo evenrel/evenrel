@@ -8,6 +8,9 @@ function fixture(name: string): string {
 }
 
 async function signIn(page: Page, mode: "APPROVE" | "DENY") {
+  const reduced = mode === "DENY";
+  await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
+  const entryAnimation = reduced ? "none" : "sign-in-arrive";
   const pageErrors: Error[] = [];
   page.on("pageerror", (error) => pageErrors.push(error));
   const response = await page.goto(fixture(mode + "_URL"));
@@ -39,11 +42,12 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   await expect(page.getByText("Example Relying Party")).toBeVisible();
   await expect(page.getByRole("button", { name: "Create an account" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Continue with Example" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue with Example" })).toHaveCSS("animation-name", entryAnimation);
   await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const signInShots = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
   if (signInShots) {
-    await page.screenshot({ path: join(signInShots, mode.toLowerCase() + "-provider.png"), fullPage: true });
+    await page.screenshot({ path: join(signInShots, mode.toLowerCase() + "-provider.png"), fullPage: true, animations: "disabled" });
   }
   const script = await page.locator("script[src]").getAttribute("src");
   expect(script).toMatch(/^\/oidc\/assets\//);
@@ -66,10 +70,17 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
   await page.getByLabel("Email address").fill(fixture(mode + "_EMAIL"));
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   const password = page.getByLabel("Password");
+  await expect(password).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeFocused();
+  await expect(page.locator("form")).toHaveCSS("animation-name", entryAnimation);
+  await page.keyboard.press("Tab");
+  await expect(password).toBeFocused();
+  await expect(password).toBeInViewport({ ratio: 1 });
   if (mode === "APPROVE") {
     await password.fill("incorrect-synthetic-password");
     await password.press("Enter");
     await expect(page.getByRole("alert")).toHaveText("Check your password and try again.");
+    await expect(page.getByRole("alert")).toHaveCSS("animation-name", entryAnimation);
     await expect(password).toHaveValue("");
   }
   await password.fill(fixture(mode + "_PASSWORD"));
@@ -80,12 +91,13 @@ async function signIn(page: Page, mode: "APPROVE" | "DENY") {
     await page.getByRole("button", { name: "Verify code" }).click();
   }
   await expect(page.getByRole("heading", { name: "Allow sign-in?" })).toBeVisible();
+  await expect(page.getByRole("list")).toHaveCSS("animation-name", entryAnimation);
   await expect(page.getByText(fixture(mode + "_EMAIL"), { exact: true })).toBeVisible();
   await expect(page.getByText("Your email address and verification status")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const screenshotDirectory = process.env.EVENREL_HOSTED_BROWSER_SCREENSHOTS;
   if (screenshotDirectory) {
-    await page.screenshot({ path: join(screenshotDirectory, mode.toLowerCase() + "-consent.png") });
+    await page.screenshot({ path: join(screenshotDirectory, mode.toLowerCase() + "-consent.png"), animations: "disabled" });
   }
 
   await page.getByRole("button", { name: mode === "APPROVE" ? "Allow sign-in" : "Deny" }).click();

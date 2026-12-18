@@ -37,6 +37,10 @@
   overflow-wrap: anywhere;
 }
 
+.sign-in__step {
+  display: flow-root;
+}
+
 .wordmark {
   @apply mb-8 flex items-center text-xl leading-none;
   gap: .27em;
@@ -173,8 +177,40 @@ input:focus-visible,
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  @keyframes sign-in-arrive {
+    from {
+      opacity: .7;
+      translate: 0 5px;
+    }
+  }
+
+  @keyframes sign-in-pulse {
+    50% { opacity: .55; }
+  }
+
+  .wordmark,
+  .sign-in__step > :not(.passkey-actions),
+  .passkey-actions > * {
+    animation: sign-in-arrive 190ms cubic-bezier(.2, .7, .2, 1);
+  }
+
+  .sign-in__panel:has(h1[role="status"], [aria-busy="true"]) .wordmark svg {
+    animation: sign-in-pulse 1s 300ms 3;
+  }
+
+  .provider,
+  form > [role="status"],
+  .error {
+    animation: sign-in-arrive 140ms ease-out;
+  }
+
   input, .button, .change-email {
-    transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+    transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease,
+      opacity 120ms ease, scale 100ms ease;
+  }
+
+  .button:active:not(:disabled) {
+    scale: .99;
   }
 }
 
