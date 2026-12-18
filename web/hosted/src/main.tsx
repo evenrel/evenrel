@@ -271,12 +271,6 @@ function SignIn({ initial }: { initial: Interaction }) {
       <p>{step === "totp" ? "Enter your six-digit authenticator code or a backup code." : <>Continue to <strong>{clientName}</strong>.</>}</p>
       <form key={step} onSubmit={onSubmit} aria-busy={pending}>
         {step === "identify" && emailVerified && <p role="status">Email verified. Sign in to continue.</p>}
-        {showProviders && methods.data?.map((method) => (
-          <Button key={method.id} type="button" className="button button--secondary" disabled={pending}
-            onClick={() => void run(async () => { setOpening(method.id); await startProvider(id, method.id); }, true)}>
-            {opening === method.id ? "Opening " + method.name + "…" : "Continue with " + method.name}
-          </Button>
-        ))}
         <label htmlFor={step}>{label}</label>
         <input id={step} name="value" defaultValue={step === "identify" ? registrationEmail : undefined}
           required disabled={pending} {...field} />
@@ -294,6 +288,12 @@ function SignIn({ initial }: { initial: Interaction }) {
             {checking === "passkey" ? "Checking…" : "Sign in with a passkey"}
           </Button>
         )}
+        {showProviders && methods.data?.map((method) => (
+          <Button key={method.id} type="button" className="button button--secondary" disabled={pending}
+            onClick={() => void run(async () => { setOpening(method.id); await startProvider(id, method.id); }, true)}>
+            {opening === method.id ? "Opening " + method.name + "…" : "Continue with " + method.name}
+          </Button>
+        ))}
         {step === "identify" && interaction.registration_available && !emailVerified && (
           <Button type="button" className="change-email" disabled={pending} onClick={() => showRegistration("register")}>
             Create an account
@@ -314,11 +314,17 @@ createRoot(document.getElementById("root")!).render(
     <BrowserRouter>
       <main className="sign-in">
         <section className="sign-in__panel" aria-label="EvenRel sign-in">
-          <p className="wordmark">EvenRel</p>
+          <p className="wordmark">
+            <svg aria-hidden="true" viewBox="0 0 32 32" width="24" height="24" fill="currentColor">
+              <path d="M2 24V15A13 13 0 0 1 15 2H24A10 10 0 0 1 14 12H12V14A10 10 0 0 1 2 24ZM30 8V17A13 13 0 0 1 17 30H8A10 10 0 0 1 18 20H20V18A10 10 0 0 1 30 8Z" />
+            </svg>
+            EvenRel
+          </p>
           <Routes>
             <Route path="/oauth/authorize" element={<AuthorizationPage />} />
             <Route path="/oidc/upstream" element={<UpstreamPage />} />
             <Route path="/oidc/providers/:provider/callback" element={<UpstreamPage />} />
+            <Route path="*" element={<SignInFailure message="Open the application you want to use and start sign-in there." />} />
           </Routes>
         </section>
       </main>
