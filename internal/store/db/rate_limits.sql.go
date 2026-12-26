@@ -27,11 +27,45 @@ func (q *Queries) ConsumeRateLimit(ctx context.Context, arg ConsumeRateLimitPara
 	return count, err
 }
 
-const pruneRateLimitBuckets = `-- name: PruneRateLimitBuckets :exec
-DELETE FROM rate_limit_buckets WHERE window_start < now() - interval '2 days'
+const consumeRegistrationRateLimit = `-- name: ConsumeRegistrationRateLimit :one
+WITH previous AS (
+    DELETE FROM rate_limit_buckets AS legacy
+    WHERE legacy.bucket_key = $3 AND legacy.window_start = $2
+    RETURNING legacy.count
+)
+INSERT INTO rate_limit_buckets (bucket_key, window_start, count)
+VALUES ($1, $2, 1 + COALESCE((SELECT count FROM previous), 0))
+ON CONFLICT (bucket_key, window_start) DO UPDATE
+SET count = rate_limit_buckets.count + EXCLUDED.count
+RETURNING count
 `
 
-func (q *Queries) PruneRateLimitBuckets(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, pruneRateLimitBuckets)
-	return err
+type ConsumeRegistrationRateLimitParams struct {
+	BucketKey   string             `json:"bucket_key"`
+	WindowStart pgtype.Timestamptz `json:"window_start"`
+	PreviousKey string             `json:"previous_key"`
+}
+
+// Carry the active counter forward once when replacing a legacy email key.
+func (q *Queries) ConsumeRegistrationRateLimit(ctx context.Context, arg ConsumeRegistrationRateLimitParams) (int32, error) {
+	row := q.db.QueryRow(ctx, consumeRegistrationRateLimit, arg.BucketKey, arg.WindowStart, arg.PreviousKey)
+	var count int32
+	err := row.Scan(&count)
+	return count, err
+}
+
+const pruneRateLimitBuckets = `-- name: PruneRateLimitBuckets :execrows
+DELETE FROM rate_limit_buckets WHERE (bucket_key, window_start) IN (
+    SELECT bucket_key, window_start FROM rate_limit_buckets
+    WHERE window_start <= statement_timestamp() - interval '48 hours'
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) PruneRateLimitBuckets(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneRateLimitBuckets)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

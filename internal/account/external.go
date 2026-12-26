@@ -110,8 +110,8 @@ func (s *Service) AuthenticateExternal(ctx context.Context, in ExternalLogin) (A
 			}
 			attempt, err := q.CreateExternalSignInAttempt(ctx, db.CreateExternalSignInAttemptParams{
 				ID: string(ids.New[ids.SignInAttemptID]("sia")), UserID: id, EmailNormalized: u.EmailNormalized,
-				Ip: nullableText(rateIdentity(ip)), UserAgent: nullableText(in.UserAgent), TargetSpaceID: nullableText(in.SpaceID),
-				SourceID: identity.SourceID, Version: in.Version, ExpiresAt: pgTime(time.Now().UTC().Add(signInAttemptLifetime)),
+				TargetSpaceID: nullableText(in.SpaceID),
+				SourceID:      identity.SourceID, Version: in.Version, ExpiresAt: pgTime(time.Now().UTC().Add(signInAttemptLifetime)),
 			})
 			if err != nil {
 				return err

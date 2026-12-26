@@ -40,11 +40,11 @@ WHERE session_id IN (SELECT id FROM revoked) AND revoked_at IS NULL;
 
 -- name: CreateExternalSignInAttempt :one
 INSERT INTO sign_in_attempts (
-    id, user_id, email_normalized, ip, user_agent, expires_at, target_space_id,
+    id, user_id, email_normalized, expires_at, target_space_id,
     method, external_source_id, external_version
 )
 VALUES (
-    sqlc.arg(id), sqlc.arg(user_id)::text, sqlc.arg(email_normalized), sqlc.narg(ip), sqlc.narg(user_agent),
+    sqlc.arg(id), sqlc.arg(user_id)::text, sqlc.arg(email_normalized),
     sqlc.arg(expires_at), sqlc.narg(target_space_id), 'external', sqlc.arg(source_id)::uuid, sqlc.arg(version)::bigint
 )
 RETURNING *;

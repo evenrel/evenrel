@@ -21,6 +21,18 @@ UPDATE password_reset_tokens SET consumed_at = now() WHERE token_hash = sqlc.arg
 -- name: GetPasswordResetTokenUser :one
 SELECT user_id FROM password_reset_tokens WHERE token_hash = sqlc.arg(token_hash) AND consumed_at IS NULL AND expires_at > now();
 
+-- name: DeleteExpiredEmailVerificationTokens :execrows
+DELETE FROM email_verification_tokens WHERE id IN (
+    SELECT id FROM email_verification_tokens WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+);
+
+-- name: DeleteExpiredPasswordResetTokens :execrows
+DELETE FROM password_reset_tokens WHERE id IN (
+    SELECT id FROM password_reset_tokens WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+);
+
 -- name: CanSetDirectoryPassword :one
 -- SCIM permits the existing mailbox-based first password flow. A verified
 -- address from a login plugin alone cannot authorize password creation.

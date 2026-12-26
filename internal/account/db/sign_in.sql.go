@@ -28,11 +28,11 @@ func (q *Queries) ConsumeSignInAttempt(ctx context.Context, arg ConsumeSignInAtt
 
 const createPasskeySignInAttempt = `-- name: CreatePasskeySignInAttempt :one
 INSERT INTO sign_in_attempts (
-    id, user_id, email_normalized, ip, user_agent, expires_at, method, passkey_session, target_space_id
+    id, user_id, email_normalized, expires_at, method, passkey_session, target_space_id
 )
 VALUES (
     $1, $2, $3,
-    $4, $5, $6, 'passkey', $7, $8
+    $4, 'passkey', $5, $6
 )
 RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 `
@@ -41,8 +41,6 @@ type CreatePasskeySignInAttemptParams struct {
 	ID              string             `json:"id"`
 	UserID          pgtype.Text        `json:"user_id"`
 	EmailNormalized string             `json:"email_normalized"`
-	Ip              pgtype.Text        `json:"ip"`
-	UserAgent       pgtype.Text        `json:"user_agent"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
 	PasskeySession  []byte             `json:"passkey_session"`
 	TargetSpaceID   pgtype.Text        `json:"target_space_id"`
@@ -53,8 +51,6 @@ func (q *Queries) CreatePasskeySignInAttempt(ctx context.Context, arg CreatePass
 		arg.ID,
 		arg.UserID,
 		arg.EmailNormalized,
-		arg.Ip,
-		arg.UserAgent,
 		arg.ExpiresAt,
 		arg.PasskeySession,
 		arg.TargetSpaceID,
@@ -83,11 +79,11 @@ func (q *Queries) CreatePasskeySignInAttempt(ctx context.Context, arg CreatePass
 
 const createSignInAttempt = `-- name: CreateSignInAttempt :one
 INSERT INTO sign_in_attempts (
-    id, user_id, email_normalized, ip, user_agent, expires_at, target_space_id
+    id, user_id, email_normalized, expires_at, target_space_id
 )
 VALUES (
     $1, $2, $3,
-    $4, $5, $6, $7
+    $4, $5
 )
 RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 `
@@ -96,8 +92,6 @@ type CreateSignInAttemptParams struct {
 	ID              string             `json:"id"`
 	UserID          pgtype.Text        `json:"user_id"`
 	EmailNormalized string             `json:"email_normalized"`
-	Ip              pgtype.Text        `json:"ip"`
-	UserAgent       pgtype.Text        `json:"user_agent"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
 	TargetSpaceID   pgtype.Text        `json:"target_space_id"`
 }
@@ -107,8 +101,6 @@ func (q *Queries) CreateSignInAttempt(ctx context.Context, arg CreateSignInAttem
 		arg.ID,
 		arg.UserID,
 		arg.EmailNormalized,
-		arg.Ip,
-		arg.UserAgent,
 		arg.ExpiresAt,
 		arg.TargetSpaceID,
 	)
@@ -255,4 +247,27 @@ type MarkSignInPasswordVerifiedParams struct {
 func (q *Queries) MarkSignInPasswordVerified(ctx context.Context, arg MarkSignInPasswordVerifiedParams) error {
 	_, err := q.db.Exec(ctx, markSignInPasswordVerified, arg.ID)
 	return err
+}
+
+const scrubExpiredSignInAttempts = `-- name: ScrubExpiredSignInAttempts :execrows
+WITH expired AS (
+    SELECT id FROM sign_in_attempts
+    WHERE expires_at <= statement_timestamp()
+      AND (user_id IS NOT NULL OR email_normalized <> '' OR ip IS NOT NULL
+           OR user_agent IS NOT NULL OR target_space_id IS NOT NULL OR passkey_session <> '{}'::jsonb)
+    ORDER BY expires_at, id
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+UPDATE sign_in_attempts AS a
+SET user_id = NULL, email_normalized = '', ip = NULL, user_agent = NULL, target_space_id = NULL,
+    passkey_session = CASE WHEN a.method = 'passkey' THEN '{}'::jsonb END
+FROM expired WHERE a.id = expired.id
+`
+
+func (q *Queries) ScrubExpiredSignInAttempts(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, scrubExpiredSignInAttempts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

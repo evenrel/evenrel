@@ -45,3 +45,9 @@ WHERE scope_hash = sqlc.arg(scope_hash)
   AND path = sqlc.arg(path)
   AND idempotency_key = sqlc.arg(idempotency_key)
   AND expires_at <= now();
+
+-- name: DeleteExpiredIdempotencyKeys :execrows
+DELETE FROM idempotency_keys WHERE id IN (
+    SELECT id FROM idempotency_keys WHERE expires_at <= statement_timestamp()
+    ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+);

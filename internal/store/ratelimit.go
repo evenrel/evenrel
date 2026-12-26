@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"strings"
 	"time"
 
 	"github.com/evenrel/evenrel/internal/db"
@@ -23,11 +26,18 @@ func (r RateLimiter) Allow(ctx context.Context, key string, limit int, window ti
 	start := now().UTC().Truncate(window)
 	var count int32
 	err := r.Store.InTx(ctx, func(q *db.Queries) error {
-		row, e := q.ConsumeRateLimit(ctx, db.ConsumeRateLimitParams{BucketKey: key, WindowStart: pgtype.Timestamptz{Time: start, Valid: true}})
-		if e == nil {
-			count = row
+		windowStart := pgtype.Timestamptz{Time: start, Valid: true}
+		var err error
+		if strings.HasPrefix(key, "register:") {
+			sum := sha256.Sum256([]byte(key))
+			count, err = q.ConsumeRegistrationRateLimit(ctx, db.ConsumeRegistrationRateLimitParams{
+				PreviousKey: key, WindowStart: windowStart,
+				BucketKey: "registration:" + base64.RawURLEncoding.EncodeToString(sum[:]),
+			})
+		} else {
+			count, err = q.ConsumeRateLimit(ctx, db.ConsumeRateLimitParams{BucketKey: key, WindowStart: windowStart})
 		}
-		return e
+		return err
 	})
 	if err != nil {
 		return false, 0, err

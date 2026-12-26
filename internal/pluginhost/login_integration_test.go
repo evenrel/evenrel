@@ -161,7 +161,20 @@ func TestAuthenticationLifecycle(t *testing.T) {
 			t.Fatal("accepted invalid callback")
 		}
 	}
+	expired := begin()
+	if _, err := st.Pool.Exec(ctx, "UPDATE plugin_challenges SET expires_at=now() WHERE state_digest=$1", hash(expired.State.Value())); err != nil {
+		t.Fatal(err)
+	}
 	c := begin()
+	if err := st.ExpireTemporaryData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var intact bool
+	err = st.Pool.QueryRow(ctx, "SELECT count(*)=1 AND bool_and(state_digest=$1) FROM plugin_challenges", hash(c.State.Value())).Scan(&intact)
+	if err != nil || !intact {
+		t.Fatalf("expired plugin state retained or pending state lost: %v", err)
+	}
+	invalidCallback(expired)
 	bad := c
 	bad.Binding = secret.New(random())
 	invalidCallback(bad)

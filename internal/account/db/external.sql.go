@@ -13,12 +13,12 @@ import (
 
 const createExternalSignInAttempt = `-- name: CreateExternalSignInAttempt :one
 INSERT INTO sign_in_attempts (
-    id, user_id, email_normalized, ip, user_agent, expires_at, target_space_id,
+    id, user_id, email_normalized, expires_at, target_space_id,
     method, external_source_id, external_version
 )
 VALUES (
-    $1, $2::text, $3, $4, $5,
-    $6, $7, 'external', $8::uuid, $9::bigint
+    $1, $2::text, $3,
+    $4, $5, 'external', $6::uuid, $7::bigint
 )
 RETURNING id, user_id, email_normalized, ip, user_agent, failed_attempts, expires_at, consumed_at, locked_at, created_at, password_verified_at, method, passkey_session, target_space_id, external_source_id, external_version
 `
@@ -27,8 +27,6 @@ type CreateExternalSignInAttemptParams struct {
 	ID              string             `json:"id"`
 	UserID          string             `json:"user_id"`
 	EmailNormalized string             `json:"email_normalized"`
-	Ip              pgtype.Text        `json:"ip"`
-	UserAgent       pgtype.Text        `json:"user_agent"`
 	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
 	TargetSpaceID   pgtype.Text        `json:"target_space_id"`
 	SourceID        pgtype.UUID        `json:"source_id"`
@@ -40,8 +38,6 @@ func (q *Queries) CreateExternalSignInAttempt(ctx context.Context, arg CreateExt
 		arg.ID,
 		arg.UserID,
 		arg.EmailNormalized,
-		arg.Ip,
-		arg.UserAgent,
 		arg.ExpiresAt,
 		arg.TargetSpaceID,
 		arg.SourceID,

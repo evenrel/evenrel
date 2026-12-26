@@ -2334,3 +2334,10 @@ CREATE TABLE plugin_challenges (
     expires_at timestamptz NOT NULL DEFAULT now() + interval '5 minutes'
 );
 CREATE INDEX plugin_challenges_expiry ON plugin_challenges(expires_at);
+
+
+-- Include consumed and locked attempts. Once scrubbed, rows leave this index.
+-- The original active-attempt index only covers unfinished challenges.
+CREATE INDEX sign_in_attempts_pending_scrub_idx ON sign_in_attempts (expires_at, id)
+WHERE user_id IS NOT NULL OR email_normalized <> '' OR ip IS NOT NULL
+   OR user_agent IS NOT NULL OR target_space_id IS NOT NULL OR passkey_session <> '{}'::jsonb;

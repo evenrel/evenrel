@@ -15,6 +15,7 @@ import (
 	"github.com/evenrel/evenrel/internal/ids"
 	"github.com/evenrel/evenrel/internal/security"
 	"github.com/evenrel/evenrel/internal/session"
+	"github.com/evenrel/evenrel/internal/store"
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -57,8 +58,8 @@ func (s *Service) BeginPasskeySignIn(ctx context.Context, in LoginInput) (SignIn
 	}
 	attempt, err := s.Store.Queries().CreatePasskeySignInAttempt(ctx, db.CreatePasskeySignInAttemptParams{
 		ID: string(ids.New[ids.SignInAttemptID]("sia")), UserID: userID,
-		EmailNormalized: email, Ip: nullableText(rateIdentity(in.IP)), UserAgent: nullableText(in.UserAgent),
-		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}, PasskeySession: sessionData,
+		EmailNormalized: email,
+		ExpiresAt:       pgtype.Timestamptz{Time: expiresAt, Valid: true}, PasskeySession: sessionData,
 		TargetSpaceID: nullableText(in.SpaceID),
 	})
 	if err != nil {
@@ -89,8 +90,8 @@ func (s *Service) BeginSignIn(ctx context.Context, in LoginInput) (SignInChallen
 	expiresAt := time.Now().UTC().Add(signInAttemptLifetime)
 	attempt, err := s.Store.Queries().CreateSignInAttempt(ctx, db.CreateSignInAttemptParams{
 		ID: string(ids.New[ids.SignInAttemptID]("sia")), UserID: userID,
-		EmailNormalized: email, Ip: nullableText(rateIdentity(in.IP)), UserAgent: nullableText(in.UserAgent),
-		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true}, TargetSpaceID: nullableText(in.SpaceID),
+		EmailNormalized: email,
+		ExpiresAt:       pgtype.Timestamptz{Time: expiresAt, Valid: true}, TargetSpaceID: nullableText(in.SpaceID),
 	})
 	if err != nil {
 		return SignInChallenge{}, err
@@ -495,6 +496,22 @@ func (s *Service) finishSignInTx(ctx context.Context, q *db.Queries, settings se
 
 func invalidLocalAttempt() error {
 	return apierr.New("invalid_grant", "sign-in attempt is invalid or expired")
+}
+
+// ScrubExpiredSignInAttempts leaves the workflow ID and outcome available to
+// OIDC and replay checks. Each batch releases its row locks before the next.
+func (s *Service) ScrubExpiredSignInAttempts(ctx context.Context) error {
+	// River can run before the first readiness probe, including on an older schema.
+	if err := store.CheckMigrationVersion(ctx, s.Store.Pool); err != nil {
+		return err
+	}
+	for range 10 {
+		n, err := s.Store.Queries().ScrubExpiredSignInAttempts(ctx)
+		if err != nil || n == 0 {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) allowSignInAttemptRateLimits(ctx context.Context, attemptID string, ip net.IP) error {

@@ -120,6 +120,36 @@ func (q *Queries) CreatePasswordResetToken(ctx context.Context, arg CreatePasswo
 	return err
 }
 
+const deleteExpiredEmailVerificationTokens = `-- name: DeleteExpiredEmailVerificationTokens :execrows
+DELETE FROM email_verification_tokens WHERE id IN (
+    SELECT id FROM email_verification_tokens WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) DeleteExpiredEmailVerificationTokens(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredEmailVerificationTokens)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredPasswordResetTokens = `-- name: DeleteExpiredPasswordResetTokens :execrows
+DELETE FROM password_reset_tokens WHERE id IN (
+    SELECT id FROM password_reset_tokens WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) DeleteExpiredPasswordResetTokens(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredPasswordResetTokens)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const expirePendingEmailVerificationTokens = `-- name: ExpirePendingEmailVerificationTokens :exec
 UPDATE email_verification_tokens SET expires_at = clock_timestamp()
 WHERE user_id = $1 AND consumed_at IS NULL AND expires_at > clock_timestamp()

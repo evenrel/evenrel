@@ -226,6 +226,7 @@ func TestExternalMFARecoveryAndRevisionChecks(t *testing.T) {
 		t.Fatalf("existing factor could be bypassed: %v", err)
 	}
 	var boundAttempt string
+	first.IPString, first.UserAgent = "192.0.2.25", "test/browser"
 	first.BindBrowser = func(_ context.Context, _ *db.Queries, attempt, sid string) error {
 		if attempt == "" || sid != "" {
 			return errors.New("session issued before MFA")
@@ -237,6 +238,7 @@ func TestExternalMFARecoveryAndRevisionChecks(t *testing.T) {
 	if err != nil || pending.NextStep != "totp" || pending.Tokens != nil || pending.AttemptID != boundAttempt {
 		t.Fatalf("MFA binding: %v", err)
 	}
+	assertNoAttemptNetworkDetails(t, s, pending.AttemptID)
 	if _, err := s.CompleteSignIn(ctx, pending.AttemptID, "", nil, ""); !hasAccountCode(err, "invalid_grant") {
 		t.Fatalf("external sign-in accepted a password: %v", err)
 	}
@@ -258,6 +260,20 @@ func TestExternalMFARecoveryAndRevisionChecks(t *testing.T) {
 		if err := s.Store.Pool.QueryRow(ctx, "SELECT external_source_id::text FROM sessions WHERE id=$1", result.Tokens.SessionID).Scan(&source); err != nil || source != first.SourceID {
 			t.Fatalf("lost source on MFA completion: %v", err)
 		}
+	}
+	verify(mfa, "otp")
+	if _, err := s.Store.Pool.Exec(ctx, "UPDATE sign_in_attempts SET expires_at=now() WHERE id=$1", pending.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ScrubExpiredSignInAttempts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var minimized bool
+	err = s.Store.Pool.QueryRow(ctx, `SELECT user_id IS NULL AND email_normalized='' AND consumed_at IS NOT NULL
+		AND external_source_id=$2 AND external_version=$3 FROM sign_in_attempts WHERE id=$1`,
+		pending.AttemptID, first.SourceID, first.Version).Scan(&minimized)
+	if err != nil || !minimized {
+		t.Fatalf("external MFA attempt cleanup: %v", err)
 	}
 	verify(mfa, "otp")
 	codes, err := s.Sessions.Factors.GenerateBackupCodesForUser(ctx, a.User.ID, 5)

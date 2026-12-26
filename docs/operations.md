@@ -231,6 +231,116 @@ Publish the verification TXT record under `_evenrel` for new domain checks.
 People with a sign-in flow in progress may need to restart it after the
 interaction cookie changes. Use the new metric names in alert rules.
 
+## Expired sign-in attempts
+
+Sign-in attempts expire after five minutes for a passkey and ten minutes for
+a password or external login awaiting MFA. Expiry blocks further use even
+when the worker is offline. New attempts omit the IP address and user agent.
+
+River schedules `sign_in_attempt_expiry` at startup and every minute. After
+expiry, it clears the normalized email, user ID, target Space ID, temporary
+passkey state and any IP address or user agent written by older versions.
+Each job handles up to ten batches of 1,000 attempts, skipping rows locked
+by other transactions. Backlogs, locks and outages can delay cleanup.
+The workflow ID, timestamps, outcome, method, failure count and any
+external source ID and revision remain. OIDC requests can still reference
+the attempt. This operation does not erase sessions, audit events, logs,
+backups or third-party records.
+
+Use this read-only check after upgrades and isolated restores. Investigate
+an increasing backlog or a persistent oldest timestamp by checking the
+River worker, failed jobs and database locks.
+
+```sql
+SELECT count(*) AS pending, min(expires_at) AS oldest_expiry
+FROM sign_in_attempts
+WHERE expires_at <= statement_timestamp()
+  AND (user_id IS NOT NULL OR email_normalized <> '' OR ip IS NOT NULL
+       OR user_agent IS NOT NULL OR target_space_id IS NOT NULL OR passkey_session <> '{}'::jsonb);
+```
+
+## Temporary records
+
+River schedules `temporary_data_expiry` on startup and once a minute.
+The application role removes eligible rows from the live database in up
+to ten batches of 1,000 per table per run. It skips locked rows and
+retries on later runs. Credentials stop working at expiry independently
+of cleanup. An outage, backlog or lock can delay actual removal.
+
+| Record | Eligible for removal | Purpose and boundary |
+| --- | --- | --- |
+| Authenticator app setup | Five minutes after setup starts | The encrypted setup key is cleared on confirmation. The receipt allows a retry until expiry. The enrolled factor remains. |
+| Passkey registration | Five minutes after the challenge starts | The temporary name, session data and references expire even if registration succeeds. The credential remains. |
+| Authentication plugin request | Five minutes after the request starts | A matching callback consumes the state immediately. Abandoned requests include encrypted exchange data and binding digests. Identity links remain. |
+| Email verification | 24 hours after issuance or earlier invalidation on replacement | Removes the token digest and user reference, including spent links. The account remains. |
+| Password reset | One hour after issuance | Removes the token digest and user reference, including spent links. Session revocations remain. |
+| API replay cache | 24 hours after reservation or renewal | Removes the request digest, key, path and cached response. Check the operation's result before retrying outside the replay window. |
+| Rate limits | 48 hours after the counter window starts | Removes old counters and their keys. The retention window covers every current limit window. |
+
+Registration and invitation registration share an email digest for rate
+limiting. Treat digests as personal data. A new attempt carries forward
+the current window's previous count and replaces its plaintext key.
+Other legacy keys expire on the same 48-hour schedule.
+
+Encrypted delivery jobs have separate retention. River keeps completed
+and cancelled jobs for 24 hours after finalization and discarded jobs for
+seven days. Pending retries, mail already delivered, provider records,
+database backups and logs have separate lifecycles. Restrict access to
+database history and keep query parameters out of logs.
+
+Use an aggregate query to check overdue rows after a restore or upgrade.
+Run it away from peak traffic as the check can scan tables. Compare results
+across successive worker runs. Check River failures and database locks if
+the oldest overdue rows persist.
+
+```sql
+SELECT source, count(*) AS pending, min(expires) AS oldest_expiry
+FROM (
+    SELECT 'totp' AS source, expires_at AS expires FROM totp_enrollments
+    UNION ALL SELECT 'passkey', expires_at FROM passkey_challenges
+    UNION ALL SELECT 'plugin', expires_at FROM plugin_challenges
+    UNION ALL SELECT 'verify', expires_at FROM email_verification_tokens
+    UNION ALL SELECT 'reset', expires_at FROM password_reset_tokens
+    UNION ALL SELECT 'replay', expires_at FROM idempotency_keys
+    UNION ALL SELECT 'limit', window_start + interval '48 hours' FROM rate_limit_buckets
+) AS records
+WHERE expires <= statement_timestamp()
+GROUP BY source;
+```
+
+## Upgrade from schema 0098
+
+Migration 0099 adds an index on expiry time and attempt ID for rows still
+holding temporary details. The previous index omits consumed and locked
+attempts. Using it alone would require repeated scans of historical rows.
+Building the new index blocks writes to `sign_in_attempts` until commit.
+Readiness requires the exact embedded migration version. Plan a coordinated
+cutover for this change. The same-schema rolling procedure below applies
+again once all replicas support the new schema, registration counter
+format and both River jobs.
+
+1. Rehearse on an isolated restored copy. Measure index build time, disk
+   usage and cleanup backlog. Take a verified backup and prepare a fallback
+   build that understands migration 0099, digest-based registration
+   counters, `sign_in_attempt_expiry` and `temporary_data_expiry`. Review
+   the above removal schedule and any preservation duties before starting
+   workers. Rows already removed cannot be recovered by switching binaries.
+2. Drain requests and stop existing replicas and workers. Run
+   [the migration job](#separate-production-database-credentials) with
+   bounded PostgreSQL lock and statement timeouts based on the rehearsal.
+   The migration changes no existing rows.
+3. Check the applied version and index validity. If lock acquisition failed
+   and 0098 remains current, restart the previous deployment or resolve the
+   lock and retry. For an interrupted connection, first check the committed
+   state. Never mark a version as applied by hand.
+4. After 0099 commits, start the compatible build. The worker checks the
+   schema version before clearing expired details. Check `/readyz`, sign-in,
+   session refresh, authorization and the backlog before reopening traffic.
+5. If startup fails after migration, use the compatible fallback or a forward
+   fix. A 0098 binary fails readiness. Cleared fields cannot be recovered
+   by switching binaries. After an isolated restore, reapply revocations and
+   check cleanup progress before routing traffic to that database.
+
 ## Rolling updates
 
 Keep the public issuer and client URLs stable. For one instance, run the

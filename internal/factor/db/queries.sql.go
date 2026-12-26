@@ -224,6 +224,36 @@ func (q *Queries) DeleteBackupCodes(ctx context.Context, arg DeleteBackupCodesPa
 	return err
 }
 
+const deleteExpiredPasskeyChallenges = `-- name: DeleteExpiredPasskeyChallenges :execrows
+DELETE FROM passkey_challenges WHERE id IN (
+    SELECT id FROM passkey_challenges WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) DeleteExpiredPasskeyChallenges(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredPasskeyChallenges)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredTOTPEnrollments = `-- name: DeleteExpiredTOTPEnrollments :execrows
+DELETE FROM totp_enrollments WHERE id IN (
+    SELECT id FROM totp_enrollments WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+`
+
+func (q *Queries) DeleteExpiredTOTPEnrollments(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredTOTPEnrollments)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteFactor = `-- name: DeleteFactor :exec
 DELETE FROM factors
 WHERE id = $1 AND user_id = $2

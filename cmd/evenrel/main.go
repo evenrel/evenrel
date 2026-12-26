@@ -306,6 +306,12 @@ func serve(ctx context.Context) error {
 	agentSvc.StepUp = sessionSvc
 	factorSvc.StepUp = sessionSvc
 	accounts := &account.Service{Store: st, Passwords: security.DefaultPasswordHasher(), Sessions: sessionSvc, Settings: settings, Limiter: limiter, Authorization: authorizationSvc, Mailer: mailSvc}
+	if err := st.Jobs.RegisterSignInAttemptExpiry(accounts); err != nil {
+		return fmt.Errorf("configure sign-in attempt expiry job: %w", err)
+	}
+	if err := st.Jobs.RegisterTemporaryDataExpiry(st); err != nil {
+		return fmt.Errorf("configure temporary data expiry job: %w", err)
+	}
 	apps := &application.Service{Store: st, Authorization: authorizationSvc, StepUp: sessionSvc, HMACKeys: parseKeys(c.SessionHMACKeys),
 		WorkspaceBootstrap: application.WorkspaceBootstrapPolicy{
 			ApplicationID: c.WorkspaceBootstrapApp, OwnerPermissions: c.WorkspaceBootstrapGrants,

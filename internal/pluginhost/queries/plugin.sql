@@ -97,5 +97,8 @@ VALUES ($1,$2,$3,$4,$5);
 DELETE FROM plugin_challenges WHERE state_digest = $1 AND source_id = $2 AND binding_digest = $3
 AND expires_at > clock_timestamp() RETURNING *;
 
--- name: ExpirePluginChallenges :exec
-DELETE FROM plugin_challenges WHERE expires_at < now();
+-- name: ExpirePluginChallenges :execrows
+DELETE FROM plugin_challenges WHERE state_digest IN (
+    SELECT state_digest FROM plugin_challenges WHERE expires_at <= statement_timestamp()
+    ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+);

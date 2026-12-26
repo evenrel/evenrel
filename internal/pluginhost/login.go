@@ -206,9 +206,6 @@ func (s *Service) BeginAuthentication(ctx context.Context, id string, p Purpose,
 		if err != nil {
 			return invalid()
 		}
-		if err := q.ExpirePluginChallenges(ctx); err != nil {
-			return err
-		}
 		if err := q.SavePluginChallenge(ctx, db.SavePluginChallengeParams{StateDigest: hash(state), SourceID: key, Revision: row.Revision, BindingDigest: hash(in.Binding.Value()), Payload: payload}); err != nil {
 			return err
 		}

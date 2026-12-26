@@ -134,6 +134,25 @@ trusted ranges. Principal transport limits and account sign-in and recovery use 
 An empty setting or an unusable chain uses the socket peer. Application key source restrictions
 and the server and operations listeners keep using their own socket peers.
 
+### Sign-in data
+
+Explain how your deployment uses sign-in data before asking people to sign in.
+EvenRel uses the client address for rate limiting. Password, passkey and
+external MFA challenges do not save the address or browser user agent in the
+attempt record. A successful session can still contain both values so people
+can recognize their devices.
+
+Attempts can hold the normalized email, user and Space identifiers, and
+temporary passkey data. [Expired attempt cleanup](operations.md#expired-sign-in-attempts)
+also covers abandoned attempts and addresses entered for unknown accounts.
+Authenticator and passkey setup challenges and abandoned authentication
+plugin requests expire after five minutes. Verification links expire after
+24 hours and password reset links after one hour. Spent links cannot be
+reused. See [temporary records](operations.md#temporary-records) for the
+separate cleanup windows for rate limits, API replay and mail delivery.
+Describe session and audit retention, log access, backup expiry and how to
+request access or deletion separately for your deployment.
+
 ## Bootstrap workspaces
 
 To enable workspace bootstrap, set `EVENREL_WORKSPACE_BOOTSTRAP_APPLICATION_ID`

@@ -78,6 +78,18 @@ WHERE totp_enrollments.user_id = sqlc.arg(user_id) AND totp_enrollments.expires_
 -- name: DeleteTOTPEnrollment :exec
 DELETE FROM totp_enrollments WHERE user_id = sqlc.arg(user_id);
 
+-- name: DeleteExpiredTOTPEnrollments :execrows
+DELETE FROM totp_enrollments WHERE id IN (
+    SELECT id FROM totp_enrollments WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+);
+
+-- name: DeleteExpiredPasskeyChallenges :execrows
+DELETE FROM passkey_challenges WHERE id IN (
+    SELECT id FROM passkey_challenges WHERE expires_at <= statement_timestamp()
+    LIMIT 1000 FOR UPDATE SKIP LOCKED
+);
+
 -- name: CreatePasskeyChallenge :exec
 INSERT INTO passkey_challenges (id, user_id, session_id, name, session_data, expires_at)
 VALUES (sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(session_id), sqlc.arg(name), sqlc.arg(session_data), sqlc.arg(expires_at));

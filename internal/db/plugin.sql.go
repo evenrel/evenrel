@@ -70,13 +70,19 @@ func (q *Queries) CountActiveExternalSources(ctx context.Context, arg CountActiv
 	return count, err
 }
 
-const expirePluginChallenges = `-- name: ExpirePluginChallenges :exec
-DELETE FROM plugin_challenges WHERE expires_at < now()
+const expirePluginChallenges = `-- name: ExpirePluginChallenges :execrows
+DELETE FROM plugin_challenges WHERE state_digest IN (
+    SELECT state_digest FROM plugin_challenges WHERE expires_at <= statement_timestamp()
+    ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
 `
 
-func (q *Queries) ExpirePluginChallenges(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, expirePluginChallenges)
-	return err
+func (q *Queries) ExpirePluginChallenges(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, expirePluginChallenges)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getPluginRelease = `-- name: GetPluginRelease :one

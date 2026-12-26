@@ -72,6 +72,40 @@ func (w *SAMLBrowserExpiryWorker) Work(ctx context.Context, _ *river.Job[SAMLBro
 	return w.Service.ExpireSAMLArtifacts(ctx)
 }
 
+type SignInAttemptExpiryService interface {
+	ScrubExpiredSignInAttempts(context.Context) error
+}
+
+type SignInAttemptExpiryArgs struct{}
+
+func (SignInAttemptExpiryArgs) Kind() string { return "sign_in_attempt_expiry" }
+
+type SignInAttemptExpiryWorker struct {
+	river.WorkerDefaults[SignInAttemptExpiryArgs]
+	Service SignInAttemptExpiryService
+}
+
+func (w *SignInAttemptExpiryWorker) Work(ctx context.Context, _ *river.Job[SignInAttemptExpiryArgs]) error {
+	return w.Service.ScrubExpiredSignInAttempts(ctx)
+}
+
+type TemporaryDataExpiryService interface {
+	ExpireTemporaryData(context.Context) error
+}
+
+type TemporaryDataExpiryArgs struct{}
+
+func (TemporaryDataExpiryArgs) Kind() string { return "temporary_data_expiry" }
+
+type TemporaryDataExpiryWorker struct {
+	river.WorkerDefaults[TemporaryDataExpiryArgs]
+	Service TemporaryDataExpiryService
+}
+
+func (w *TemporaryDataExpiryWorker) Work(ctx context.Context, _ *river.Job[TemporaryDataExpiryArgs]) error {
+	return w.Service.ExpireTemporaryData(ctx)
+}
+
 // Client is the process-local River producer. Workers are added by the
 // capability that owns a job; this producer is safe to use from business
 // transactions without opening a second connection.
@@ -139,6 +173,42 @@ func (c *Client) RegisterSAMLBrowserExpiry(service SAMLBrowserExpiryService) err
 	c.river.PeriodicJobs().Add(river.NewPeriodicJob(
 		river.PeriodicInterval(time.Minute),
 		func() (river.JobArgs, *river.InsertOpts) { return SAMLBrowserExpiryArgs{}, nil },
+		&river.PeriodicJobOpts{RunOnStart: true},
+	))
+	return nil
+}
+
+func (c *Client) RegisterSignInAttemptExpiry(service SignInAttemptExpiryService) error {
+	if c == nil || c.pool == nil || c.river == nil || service == nil {
+		return fmt.Errorf("sign-in attempt expiry service is not configured")
+	}
+	if err := c.ensureWorkers(); err != nil {
+		return err
+	}
+	if err := river.AddWorkerSafely(c.workers, &SignInAttemptExpiryWorker{Service: service}); err != nil {
+		return err
+	}
+	c.river.PeriodicJobs().Add(river.NewPeriodicJob(
+		river.PeriodicInterval(time.Minute),
+		func() (river.JobArgs, *river.InsertOpts) { return SignInAttemptExpiryArgs{}, nil },
+		&river.PeriodicJobOpts{RunOnStart: true},
+	))
+	return nil
+}
+
+func (c *Client) RegisterTemporaryDataExpiry(service TemporaryDataExpiryService) error {
+	if c == nil || c.pool == nil || c.river == nil || service == nil {
+		return fmt.Errorf("temporary data expiry service is not configured")
+	}
+	if err := c.ensureWorkers(); err != nil {
+		return err
+	}
+	if err := river.AddWorkerSafely(c.workers, &TemporaryDataExpiryWorker{Service: service}); err != nil {
+		return err
+	}
+	c.river.PeriodicJobs().Add(river.NewPeriodicJob(
+		river.PeriodicInterval(time.Minute),
+		func() (river.JobArgs, *river.InsertOpts) { return TemporaryDataExpiryArgs{}, nil },
 		&river.PeriodicJobOpts{RunOnStart: true},
 	))
 	return nil
