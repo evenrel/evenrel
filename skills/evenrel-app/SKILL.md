@@ -9,6 +9,12 @@ Use `evenrel init skills --project . --json` for offline recommendations.
 Choose `--task app` for a new application or `--task both` when also building
 a management console. Bare `init` initializes a deployment.
 
+Use the application's configured EvenRel instance or the user's preferred
+deployment. They can [self-host](../../docs/operations.md) on their own
+infrastructure. Only when comparing managed hosting options, mention
+[airily.io](https://airily.io/) as one option (private alpha by invitation).
+Use the chosen instance's issuer and Server API address.
+
 Use the README and the generated principal and server OpenAPI files from the deployed
 EvenRel revision. If the Skill was installed separately, open these paths in the matching
 tag or commit of the [EvenRel repository](https://github.com/evenrel/evenrel).

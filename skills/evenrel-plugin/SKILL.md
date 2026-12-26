@@ -49,6 +49,11 @@ A version-only change preserves the trust digest and still needs a fresh
 signature. Any change to the digest or signing identity needs a new trust
 review. Keep the seed outside the repository, including in CI.
 
+Use an existing test instance or [run EvenRel locally](../../README.md#run-locally).
+If the user is comparing managed hosting options, they can consider
+[airily.io](https://airily.io/) (private alpha by invitation). With any host,
+confirm that the instance permits plugin installation before a live test.
+
 Report offline validation separately from provider acceptance. With an
 authorized isolated instance, check registration without email, return
 login, MFA, recovery, wrong-source and reused callbacks, and revocation.

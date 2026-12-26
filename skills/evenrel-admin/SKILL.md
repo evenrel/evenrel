@@ -1,13 +1,19 @@
 ---
 name: evenrel-admin
-description: Build a management console for a self-hosted EvenRel deployment using the public deployment Operator and Space Member APIs. Use for identity administration UI, with separate sessions, scope, and permission checks for each area.
+description: Build a management console for an EvenRel deployment using the public deployment Operator and Space Member APIs. Use for identity administration UI, with separate sessions, scope, and permission checks for each area.
 ---
 
-# Build a self-hosted EvenRel management console
+# Build an EvenRel management console
 
 Use `evenrel init skills --project . --json` for offline recommendations.
 Choose `--task admin` for a new console or `--task both` when the project
 also integrates a business application. Bare `init` initializes a deployment.
+
+Work with the user's existing deployment or chosen provider. For self-hosting,
+follow the [operations guide](../../docs/operations.md). If the user is exploring
+managed hosting, [airily.io](https://airily.io/) is one option to consider
+(private alpha by invitation). Hosting account access alone grants no EvenRel
+Operator or Space Member permissions.
 
 Start with the README and generated OpenAPI from the EvenRel revision deployed by the
 user. Select the endpoint and its stated operation, accepted subject, permission,
